@@ -1,9 +1,6 @@
 //! Identification segment (`HKIDN`).
 
-use crate::{
-    segments::{Segment, SegmentPayload},
-    wire::SegmentWriter,
-};
+use crate::{segments::SegmentPayload, wire::SegmentWriter};
 
 /// Identification payload (`HKIDN` version 2).
 ///
@@ -23,23 +20,20 @@ pub struct Hkidn {
 }
 
 impl Hkidn {
-    /// Creates an identification segment for a German bank.
-    pub fn new<T, U, V>(seg_num: u16, bank_code: T, customer_id: U, system_id: V) -> Segment<Self>
+    /// Creates an identification payload for a German bank.
+    pub fn new<T, U, V>(bank_code: T, customer_id: U, system_id: V) -> Self
     where
         T: Into<String>,
         U: Into<String>,
         V: Into<String>,
     {
-        Segment::new(
-            seg_num,
-            Self {
-                country: "280".to_owned(),
-                bank_code: bank_code.into(),
-                customer_id: customer_id.into(),
-                system_id: system_id.into(),
-                system_id_status: 1,
-            },
-        )
+        Self {
+            country: "280".to_owned(),
+            bank_code: bank_code.into(),
+            customer_id: customer_id.into(),
+            system_id: system_id.into(),
+            system_id_status: 1,
+        }
     }
 }
 
@@ -58,11 +52,14 @@ impl SegmentPayload for Hkidn {
 #[cfg(test)]
 mod tests {
     use super::Hkidn;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::{
+        segments::Segment,
+        wire::{MessageWriter, parse_segments},
+    };
 
     #[test]
     fn serializes_to_wire_format() {
-        let idn = Hkidn::new(3, "12345678", "testuser", "0");
+        let idn = Segment::new(3, Hkidn::new("12345678", "testuser", "0"));
         let mut buf = Vec::new();
         idn.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -71,7 +68,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let idn = Hkidn::new(3, "12345678", "testuser", "0");
+        let idn = Segment::new(3, Hkidn::new("12345678", "testuser", "0"));
         let mut buf = Vec::new();
         idn.write_to(&mut MessageWriter::new(&mut buf));
 

@@ -1,9 +1,6 @@
 //! Synchronization segment (`HKSYN`).
 
-use crate::{
-    segments::{Segment, SegmentPayload},
-    wire::SegmentWriter,
-};
+use crate::{segments::SegmentPayload, wire::SegmentWriter};
 
 /// Synchronization mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,14 +35,11 @@ pub struct Hksyn {
 }
 
 impl Hksyn {
-    /// Creates a synchronization segment requesting a new system ID.
-    pub fn new_system_id(seg_num: u16) -> Segment<Self> {
-        Segment::new(
-            seg_num,
-            Self {
-                mode: SynchronizationMode::NewSystemId,
-            },
-        )
+    /// Creates a synchronization payload requesting a new system ID.
+    pub fn new_system_id() -> Self {
+        Self {
+            mode: SynchronizationMode::NewSystemId,
+        }
     }
 }
 
@@ -61,11 +55,14 @@ impl SegmentPayload for Hksyn {
 #[cfg(test)]
 mod tests {
     use super::Hksyn;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::{
+        segments::Segment,
+        wire::{MessageWriter, parse_segments},
+    };
 
     #[test]
     fn serializes_to_wire_format() {
-        let syn = Hksyn::new_system_id(3);
+        let syn = Segment::new(3, Hksyn::new_system_id());
         let mut buf = Vec::new();
         syn.write_to(&mut MessageWriter::new(&mut buf));
         assert_eq!(buf, b"HKSYN:3:3+0'");
@@ -73,7 +70,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let syn = Hksyn::new_system_id(3);
+        let syn = Segment::new(3, Hksyn::new_system_id());
         let mut buf = Vec::new();
         syn.write_to(&mut MessageWriter::new(&mut buf));
 

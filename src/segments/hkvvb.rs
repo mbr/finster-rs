@@ -1,9 +1,6 @@
 //! Processing preparation segment (`HKVVB`).
 
-use crate::{
-    segments::{Segment, SegmentPayload},
-    wire::SegmentWriter,
-};
+use crate::{segments::SegmentPayload, wire::SegmentWriter};
 
 /// Dialog language.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,22 +42,19 @@ pub struct Hkvvb {
 }
 
 impl Hkvvb {
-    /// Creates a processing preparation segment requesting fresh BPD/UPD.
-    pub fn new<T, U>(seg_num: u16, product_name: T, product_version: U) -> Segment<Self>
+    /// Creates a processing preparation payload requesting fresh BPD/UPD.
+    pub fn new<T, U>(product_name: T, product_version: U) -> Self
     where
         T: Into<String>,
         U: Into<String>,
     {
-        Segment::new(
-            seg_num,
-            Self {
-                bpd_version: 0,
-                upd_version: 0,
-                language: Language::German,
-                product_name: product_name.into(),
-                product_version: product_version.into(),
-            },
-        )
+        Self {
+            bpd_version: 0,
+            upd_version: 0,
+            language: Language::German,
+            product_name: product_name.into(),
+            product_version: product_version.into(),
+        }
     }
 }
 
@@ -80,11 +74,14 @@ impl SegmentPayload for Hkvvb {
 #[cfg(test)]
 mod tests {
     use super::Hkvvb;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::{
+        segments::Segment,
+        wire::{MessageWriter, parse_segments},
+    };
 
     #[test]
     fn serializes_to_wire_format() {
-        let vvb = Hkvvb::new(4, "finster", "0.1.0");
+        let vvb = Segment::new(4, Hkvvb::new("finster", "0.1.0"));
         let mut buf = Vec::new();
         vvb.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -93,7 +90,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let vvb = Hkvvb::new(4, "finster", "0.1.0");
+        let vvb = Segment::new(4, Hkvvb::new("finster", "0.1.0"));
         let mut buf = Vec::new();
         vvb.write_to(&mut MessageWriter::new(&mut buf));
 
