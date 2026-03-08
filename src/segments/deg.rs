@@ -75,7 +75,7 @@ pub struct SecurityIdDetails {
 
 impl SecurityIdDetails {
     /// Creates identification details for a software client with `ISS` (issuer) role.
-    pub fn software(system_id: impl Into<String>) -> Self {
+    pub fn software<T: Into<String>>(system_id: T) -> Self {
         Self {
             role: SecurityRole::Iss,
             cid: None,
@@ -131,7 +131,7 @@ pub struct SecurityDatetime {
 
 impl SecurityDatetime {
     /// Creates a security timestamp (`STZ` type).
-    pub fn security_time(date: impl Into<String>, time: impl Into<String>) -> Self {
+    pub fn security_time<T: Into<String>, U: Into<String>>(date: T, time: U) -> Self {
         Self {
             datetime_type: DatetimeType::Stz,
             date: date.into(),
@@ -190,7 +190,7 @@ pub struct KeyName {
 
 impl KeyName {
     /// Creates a signature key name for German banks.
-    pub fn signature(bank_code: impl Into<String>, user_id: impl Into<String>) -> Self {
+    pub fn signature<T: Into<String>, U: Into<String>>(bank_code: T, user_id: U) -> Self {
         Self {
             country: "280".to_owned(),
             bank_code: bank_code.into(),
@@ -202,7 +202,7 @@ impl KeyName {
     }
 
     /// Creates an encryption key name for German banks.
-    pub fn encryption(bank_code: impl Into<String>, user_id: impl Into<String>) -> Self {
+    pub fn encryption<T: Into<String>, U: Into<String>>(bank_code: T, user_id: U) -> Self {
         Self {
             country: "280".to_owned(),
             bank_code: bank_code.into(),
@@ -237,7 +237,7 @@ pub struct UserSignature {
 
 impl UserSignature {
     /// Creates a signature with PIN only (one-step authentication).
-    pub fn pin_only(pin: impl Into<String>) -> Self {
+    pub fn pin_only<T: Into<String>>(pin: T) -> Self {
         Self {
             pin: pin.into(),
             tan: None,
@@ -245,7 +245,7 @@ impl UserSignature {
     }
 
     /// Creates a signature with both PIN and TAN (two-step authentication).
-    pub fn with_tan(pin: impl Into<String>, tan: impl Into<String>) -> Self {
+    pub fn with_tan<T: Into<String>, U: Into<String>>(pin: T, tan: U) -> Self {
         Self {
             pin: pin.into(),
             tan: Some(tan.into()),

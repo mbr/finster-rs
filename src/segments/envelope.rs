@@ -41,7 +41,7 @@ impl Hnhbk {
     /// Creates a new message header for dialog initialization.
     ///
     /// The `dialog_id` should be "0" for the first message, then use the bank-assigned ID.
-    pub fn new(dialog_id: impl Into<String>, message_number: u16) -> Self {
+    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16) -> Self {
         Self {
             seg_num: 1,
             message_size: 0,

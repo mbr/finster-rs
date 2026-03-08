@@ -403,13 +403,14 @@ pub struct Hnvsk {
 
 impl Hnvsk {
     /// Creates an encryption header for PIN/TAN one-step authentication.
-    pub fn pin_tan(
-        bank_code: impl Into<String>,
-        user_id: impl Into<String>,
-        system_id: impl Into<String>,
-        date: impl Into<String>,
-        time: impl Into<String>,
-    ) -> Self {
+    pub fn pin_tan<T, U, V, W, X>(bank_code: T, user_id: U, system_id: V, date: W, time: X) -> Self
+    where
+        T: Into<String>,
+        U: Into<String>,
+        V: Into<String>,
+        W: Into<String>,
+        X: Into<String>,
+    {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
         Self {
@@ -527,16 +528,24 @@ pub struct Hnshk {
 impl Hnshk {
     /// Creates a signature header for one-step PIN authentication.
     #[allow(clippy::too_many_arguments)]
-    pub fn one_step(
+    pub fn one_step<T, U, V, W, X, Y>(
         seg_num: u16,
-        security_reference: impl Into<String>,
+        security_reference: T,
         security_ref_number: u32,
-        bank_code: impl Into<String>,
-        user_id: impl Into<String>,
-        system_id: impl Into<String>,
-        date: impl Into<String>,
-        time: impl Into<String>,
-    ) -> Self {
+        bank_code: U,
+        user_id: V,
+        system_id: W,
+        date: X,
+        time: Y,
+    ) -> Self
+    where
+        T: Into<String>,
+        U: Into<String>,
+        V: Into<String>,
+        W: Into<String>,
+        X: Into<String>,
+        Y: Into<String>,
+    {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
         Self {
@@ -597,10 +606,10 @@ pub struct Hnsha {
 
 impl Hnsha {
     /// Creates a signature footer with PIN only (one-step authentication).
-    pub fn pin_only(
+    pub fn pin_only<T: Into<String>, U: Into<String>>(
         seg_num: u16,
-        security_reference: impl Into<String>,
-        pin: impl Into<String>,
+        security_reference: T,
+        pin: U,
     ) -> Self {
         Self {
             seg_num,
@@ -611,11 +620,11 @@ impl Hnsha {
     }
 
     /// Creates a signature footer with PIN and TAN (two-step authentication).
-    pub fn with_tan(
+    pub fn with_tan<T: Into<String>, U: Into<String>, V: Into<String>>(
         seg_num: u16,
-        security_reference: impl Into<String>,
-        pin: impl Into<String>,
-        tan: impl Into<String>,
+        security_reference: T,
+        pin: U,
+        tan: V,
     ) -> Self {
         Self {
             seg_num,
