@@ -43,7 +43,7 @@ impl Hnhbk {
         };
         let seg = Seg::new(1, placeholder);
         let mut buf = Vec::new();
-        seg.to_raw().write(&mut buf);
+        seg.write(&mut buf);
 
         Seg::new(
             1,
@@ -116,7 +116,7 @@ mod tests {
     fn hnhbk_serializes_to_wire_format() {
         let header = Hnhbk::new("0", 1, 0);
         let mut buf = Vec::new();
-        header.to_raw().write(&mut buf);
+        header.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNHBK:1:3+"));
         assert!(wire.contains("+300+0+1'"));
@@ -127,7 +127,7 @@ mod tests {
         let mut header = Hnhbk::new("ABC123", 2, 0);
         header.inner.reference_message = Some((1, "ABC123".to_owned()));
         let mut buf = Vec::new();
-        header.to_raw().write(&mut buf);
+        header.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.contains("+ABC123:1'"));
     }
@@ -136,7 +136,7 @@ mod tests {
     fn hnhbk_round_trip() {
         let header = Hnhbk::new("DIALOG1", 3, 100);
         let mut buf = Vec::new();
-        header.to_raw().write(&mut buf);
+        header.write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -149,7 +149,7 @@ mod tests {
     fn hnhbs_serializes_to_wire_format() {
         let trailer = Seg::new(5, Hnhbs::new(1));
         let mut buf = Vec::new();
-        trailer.to_raw().write(&mut buf);
+        trailer.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert_eq!(wire, "HNHBS:5:1+1'");
     }
@@ -158,7 +158,7 @@ mod tests {
     fn hnhbs_round_trip() {
         let trailer = Seg::new(4, Hnhbs::new(2));
         let mut buf = Vec::new();
-        trailer.to_raw().write(&mut buf);
+        trailer.write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -172,7 +172,7 @@ mod tests {
         let body = b"HNHBS:2:1+1'";
         let header = Hnhbk::new("0", 1, body.len());
         let mut full_msg = Vec::new();
-        header.to_raw().write(&mut full_msg);
+        header.write(&mut full_msg);
         full_msg.extend_from_slice(body);
         assert_eq!(full_msg.len(), header.inner.message_size as usize);
     }

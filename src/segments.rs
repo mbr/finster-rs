@@ -2,7 +2,7 @@
 //!
 //! This module provides strongly-typed representations of FinTS segments. Payload types implement
 //! [`Segment`] to provide type identifier, version, and serialization. Wrap payloads in [`Seg`]
-//! to add a segment number and serialize via [`Seg::to_raw()`].
+//! to add a segment number and serialize via [`Seg::write()`].
 
 use crate::wire::{RawDe, RawDeg, RawSegment};
 
@@ -19,7 +19,24 @@ pub trait Segment {
     const VERSION: u16;
 
     /// Returns the payload DEGs (everything after the segment header).
+    ///
+    /// Override [`Segment::write()`] instead if custom serialization is needed.
     fn to_degs(&self) -> Vec<RawDeg>;
+
+    /// Writes the segment to the output buffer.
+    ///
+    /// The default implementation writes the segment header followed by [`Segment::to_degs()`]
+    /// using escaped encoding. Override this for binary or custom serialization.
+    fn write(&self, seg_num: u16, out: &mut Vec<u8>) {
+        let header = RawDeg(vec![
+            RawDe(Self::TYPE.as_bytes().to_vec()),
+            RawDe(seg_num.to_string().into_bytes()),
+            RawDe(Self::VERSION.to_string().into_bytes()),
+        ]);
+        let mut degs = vec![header];
+        degs.extend(self.to_degs());
+        RawSegment(degs).write(out);
+    }
 }
 
 /// A segment with its position in the message.
@@ -39,7 +56,15 @@ impl<T: Segment> Seg<T> {
         Self { seg_num, inner }
     }
 
+    /// Writes the segment to the output buffer.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        self.inner.write(self.seg_num, out);
+    }
+
     /// Serializes to a [`RawSegment`].
+    ///
+    /// Prefer [`Seg::write()`] for serialization. This method is useful for inspection or when
+    /// a [`RawSegment`] is specifically needed.
     pub fn to_raw(&self) -> RawSegment {
         let header = RawDeg(vec![
             RawDe(T::TYPE.as_bytes().to_vec()),

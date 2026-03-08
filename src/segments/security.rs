@@ -430,49 +430,40 @@ impl Segment for Hnvsk {
     }
 }
 
-/// Encrypted data container segment (`HNVSD` version 1).
+/// Encrypted data container payload (`HNVSD` version 1).
 ///
-/// Contains the serialized inner segments as binary data. Uses special binary format (`@NNN@`)
-/// rather than escaped text.
-///
-/// Unlike other segments, `HNVSD` does not implement [`Segment`] because its payload requires
-/// binary encoding. Use [`Hnvsd::write()`] directly instead of `to_raw().write()`.
+/// Contains the serialized inner segments as binary data. Overrides [`Segment::write()`] to use
+/// binary format (`@NNN@`) rather than escaped text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsd {
-    /// Segment number (typically 999).
-    pub seg_num: u16,
     /// Serialized inner segments.
     inner_data: Vec<u8>,
 }
 
 impl Hnvsd {
-    /// Segment type identifier.
-    pub const TYPE: &'static str = "HNVSD";
-
-    /// Segment version.
-    pub const VERSION: u16 = 1;
-
     /// Creates an encrypted data container with the given inner segments.
-    pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Self {
-        Self {
-            seg_num,
-            inner_data,
-        }
+    pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Seg<Self> {
+        Seg::new(seg_num, Self { inner_data })
     }
 
     /// Returns the inner data bytes.
     pub fn inner_data(&self) -> &[u8] {
         &self.inner_data
     }
+}
 
-    /// Writes the segment to the output buffer using binary format for inner data.
-    ///
-    /// Unlike other segments that use [`Segment::to_raw()`], `HNVSD` must use binary format
-    /// (`@NNN@data`) for the inner segments to preserve delimiters without escaping.
-    pub fn write(&self, out: &mut Vec<u8>) {
+impl Segment for Hnvsd {
+    const TYPE: &'static str = "HNVSD";
+    const VERSION: u16 = 1;
+
+    fn to_degs(&self) -> Vec<RawDeg> {
+        vec![RawDeg(vec![RawDe(self.inner_data.clone())])]
+    }
+
+    fn write(&self, seg_num: u16, out: &mut Vec<u8>) {
         out.extend_from_slice(Self::TYPE.as_bytes());
         out.push(b':');
-        out.extend_from_slice(self.seg_num.to_string().as_bytes());
+        out.extend_from_slice(seg_num.to_string().as_bytes());
         out.push(b':');
         out.extend_from_slice(Self::VERSION.to_string().as_bytes());
         out.push(b'+');
@@ -654,7 +645,7 @@ mod tests {
     fn hnvsk_serializes_to_wire_format() {
         let enc = Hnvsk::pin_tan("12345678", "testuser", "0", "20240301", "120000");
         let mut buf = Vec::new();
-        enc.to_raw().write(&mut buf);
+        enc.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNVSK:998:3+PIN:1+998+1+"));
         assert!(wire.contains(":12345678:testuser:"));
@@ -664,7 +655,7 @@ mod tests {
     fn hnvsk_round_trip() {
         let enc = Hnvsk::pin_tan("12345678", "testuser", "0", "20240301", "120000");
         let mut buf = Vec::new();
-        enc.to_raw().write(&mut buf);
+        enc.write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -702,7 +693,7 @@ mod tests {
             2, "REF123", 1, "12345678", "testuser", "0", "20240301", "120000",
         );
         let mut buf = Vec::new();
-        sig.to_raw().write(&mut buf);
+        sig.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNSHK:2:4+PIN:1+999+REF123+1+1+"));
     }
@@ -713,7 +704,7 @@ mod tests {
             2, "REF123", 1, "12345678", "testuser", "0", "20240301", "120000",
         );
         let mut buf = Vec::new();
-        sig.to_raw().write(&mut buf);
+        sig.write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -725,7 +716,7 @@ mod tests {
     fn hnsha_pin_only_serializes() {
         let footer = Hnsha::pin_only(5, "REF123", "secret");
         let mut buf = Vec::new();
-        footer.to_raw().write(&mut buf);
+        footer.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNSHA:5:2+REF123++secret'"));
     }
@@ -734,7 +725,7 @@ mod tests {
     fn hnsha_with_tan_serializes() {
         let footer = Hnsha::with_tan(5, "REF123", "secret", "123456");
         let mut buf = Vec::new();
-        footer.to_raw().write(&mut buf);
+        footer.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.contains("+secret:123456'"));
     }
@@ -743,7 +734,7 @@ mod tests {
     fn hnsha_round_trip() {
         let footer = Hnsha::pin_only(5, "REF123", "secret");
         let mut buf = Vec::new();
-        footer.to_raw().write(&mut buf);
+        footer.write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -760,14 +751,14 @@ mod tests {
         let hnsha = Hnsha::pin_only(3, "SECREF", "mypin");
 
         let mut inner = Vec::new();
-        hnshk.to_raw().write(&mut inner);
-        hnsha.to_raw().write(&mut inner);
+        hnshk.write(&mut inner);
+        hnsha.write(&mut inner);
 
         let hnvsk = Hnvsk::pin_tan("12345678", "user", "0", "20240301", "120000");
         let hnvsd = Hnvsd::new(999, inner);
 
         let mut msg = Vec::new();
-        hnvsk.to_raw().write(&mut msg);
+        hnvsk.write(&mut msg);
         hnvsd.write(&mut msg);
 
         let segments = parse_segments(&msg).expect("parse succeeds");
