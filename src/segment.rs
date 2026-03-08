@@ -2,64 +2,83 @@
 
 use crate::wire::{ParseError, RawDeg, RawSegment};
 
-/// A parsed FinTS segment with typed header access.
+/// A parsed FinTS segment with typed header fields.
 ///
-/// Wraps a [`RawSegment`] and provides convenience methods for accessing the segment header
-/// (type, number, version, reference) and individual data elements.
+/// The header (segment type, number, version, optional reference) is parsed and stored directly.
+/// Data element groups following the header are accessible via [`Self::deg`] and [`Self::de`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Segment {
-    /// The underlying raw segment data.
-    raw: RawSegment,
+    /// Segment type identifier (e.g., "HNHBK", "HIRMG").
+    seg_type: String,
+    /// Segment number within the message.
+    seg_num: u16,
+    /// Segment version.
+    version: u16,
+    /// Reference to another segment, if present.
+    reference: Option<u16>,
+    /// Data element groups following the header.
+    data: Vec<RawDeg>,
 }
 
 impl Segment {
     /// Creates a segment from raw wire format data.
     ///
-    /// Validates that the segment has a properly formed header: first DEG with at least 3 DEs
-    /// where the segment type is valid UTF-8 and segment number/version are valid integers.
+    /// Parses the header (first DEG) which must contain at least segment type, number, and
+    /// version. An optional fourth element is parsed as a reference to another segment.
     ///
     /// # Errors
     ///
     /// Returns [`ParseError::InvalidSegmentHeader`] if the header DEG is missing or malformed.
     pub fn from_raw(raw: RawSegment) -> Result<Self, ParseError> {
-        let header = raw.0.first().ok_or(ParseError::InvalidSegmentHeader)?;
+        let mut degs = raw.0.into_iter();
+        let header = degs.next().ok_or(ParseError::InvalidSegmentHeader)?;
         if header.0.len() < 3 {
             return Err(ParseError::InvalidSegmentHeader);
         }
-        std::str::from_utf8(&header.0[0].0).map_err(|_| ParseError::InvalidSegmentHeader)?;
-        parse_u16(&header.0[1].0).ok_or(ParseError::InvalidSegmentHeader)?;
-        parse_u16(&header.0[2].0).ok_or(ParseError::InvalidSegmentHeader)?;
-        Ok(Self { raw })
+        let seg_type = std::str::from_utf8(&header.0[0].0)
+            .map_err(|_| ParseError::InvalidSegmentHeader)?
+            .to_owned();
+        let seg_num = parse_u16(&header.0[1].0).ok_or(ParseError::InvalidSegmentHeader)?;
+        let version = parse_u16(&header.0[2].0).ok_or(ParseError::InvalidSegmentHeader)?;
+        let reference = header.0.get(3).and_then(|de| parse_u16(&de.0));
+        let data = degs.collect();
+        Ok(Self {
+            seg_type,
+            seg_num,
+            version,
+            reference,
+            data,
+        })
     }
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").
     pub fn seg_type(&self) -> &str {
-        std::str::from_utf8(&self.raw.0[0].0[0].0).expect("validated in from_raw")
+        &self.seg_type
     }
 
     /// Returns the segment number within the message.
     pub fn seg_num(&self) -> u16 {
-        parse_u16(&self.raw.0[0].0[1].0).expect("validated in from_raw")
+        self.seg_num
     }
 
     /// Returns the segment version.
     pub fn version(&self) -> u16 {
-        parse_u16(&self.raw.0[0].0[2].0).expect("validated in from_raw")
+        self.version
     }
 
     /// Returns the reference segment number, if present.
     pub fn reference(&self) -> Option<u16> {
-        self.raw.0[0].0.get(3).and_then(|de| parse_u16(&de.0))
+        self.reference
     }
 
-    /// Returns the data element group at the given index, if present.
+    /// Returns a data element group by index (0 = first DEG after header).
     pub fn deg(&self, index: usize) -> Option<&RawDeg> {
-        self.raw.0.get(index)
+        self.data.get(index)
     }
 
-    /// Returns the bytes of a specific data element within a DEG.
+    /// Returns the bytes of a data element (0-indexed DEGs after header).
     pub fn de(&self, deg: usize, de: usize) -> Option<&[u8]> {
-        self.raw.0.get(deg)?.0.get(de).map(|d| d.0.as_slice())
+        self.data.get(deg)?.0.get(de).map(|d| d.0.as_slice())
     }
 }
 
@@ -142,9 +161,9 @@ mod tests {
         let raw = raw_seg(&[&[b"SEG", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
         let seg = Segment::from_raw(raw).expect("valid segment");
 
-        assert_eq!(seg.de(1, 0), Some(b"foo".as_slice()));
-        assert_eq!(seg.de(1, 1), Some(b"bar".as_slice()));
-        assert_eq!(seg.de(2, 0), Some(b"baz".as_slice()));
-        assert_eq!(seg.de(3, 0), None);
+        assert_eq!(seg.de(0, 0), Some(b"foo".as_slice()));
+        assert_eq!(seg.de(0, 1), Some(b"bar".as_slice()));
+        assert_eq!(seg.de(1, 0), Some(b"baz".as_slice()));
+        assert_eq!(seg.de(2, 0), None);
     }
 }
