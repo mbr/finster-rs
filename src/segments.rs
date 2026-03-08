@@ -19,9 +19,18 @@
 //! | [`Hnvsd`](hnvsd::Hnvsd) | Encrypted data container holding inner segments as binary. |
 //! | [`Hnshk`](hnshk::Hnshk) | Signature header beginning a signed block. |
 //! | [`Hnsha`](hnsha::Hnsha) | Signature footer with PIN and optional TAN. |
+//!
+//! # Business Segments
+//!
+//! | Segment | Description |
+//! |---------|-------------|
+//! | [`Hkidn`](hkidn::Hkidn) | Customer identification for dialog initialization. |
+//! | [`Hkvvb`](hkvvb::Hkvvb) | Processing preparation with product info and cached versions. |
 
 use crate::wire::{MessageWriter, SegmentWriter};
 
+pub mod hkidn;
+pub mod hkvvb;
 pub mod hnhbk;
 pub mod hnhbs;
 pub mod hnsha;
