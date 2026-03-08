@@ -82,25 +82,43 @@ fn main() {
     };
 
     // Handle response through dialog state machine
-    match dialog.handle(&decoded) {
-        Ok(Output::Initialized {
-            system_id,
-            bank_name,
-        }) => {
-            println!("=== Dialog Initialized ===");
-            println!("  System ID: {}", system_id);
-            if let Some(name) = bank_name {
-                println!("  Bank: {}", name);
-            }
-        }
-        Ok(Output::Ended) => {
-            println!("Dialog ended.");
-        }
-        Ok(Output::Unknown { segments }) => {
-            println!("Unknown response, segments: {:?}", segments);
-        }
+    let outputs = match dialog.handle(&decoded) {
+        Ok(outputs) => outputs,
         Err(e) => {
             eprintln!("Dialog error: {}", e);
+            return;
+        }
+    };
+
+    println!("=== Outputs ===");
+    for output in outputs {
+        match output {
+            Output::Initialized {
+                system_id,
+                bank_name,
+            } => {
+                println!("Initialized: system_id={}", system_id);
+                if let Some(name) = bank_name {
+                    println!("  bank={}", name);
+                }
+            }
+            Output::Ended => {
+                println!("Ended");
+            }
+            Output::Message {
+                code,
+                text,
+                reference,
+            } => {
+                if let Some(r) = reference {
+                    println!("Message[{}]: {} - {}", r, code, text);
+                } else {
+                    println!("Message: {} - {}", code, text);
+                }
+            }
+            Output::UnknownSegment(seg) => {
+                println!("Unknown: {}", seg.seg_type());
+            }
         }
     }
 }

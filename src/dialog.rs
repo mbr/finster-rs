@@ -220,11 +220,17 @@ pub enum Output {
     },
     /// Dialog ended.
     Ended,
-    /// Response not recognized.
-    Unknown {
-        /// Parsed segments from the response.
-        segments: Vec<ParsedSegment>,
+    /// Response message from HIRMG/HIRMS.
+    Message {
+        /// Response code (e.g., "0020", "3920").
+        code: String,
+        /// Human-readable message text.
+        text: String,
+        /// Segment number this message refers to, if from HIRMS.
+        reference: Option<u16>,
     },
+    /// Segment not recognized.
+    UnknownSegment(ParsedSegment),
 }
 
 /// Errors that can occur during dialog processing.
@@ -358,8 +364,8 @@ impl Dialog {
     /// Handles a response from the bank.
     ///
     /// Parses the response, checks for errors, updates internal bookkeeping (dialog ID, system ID,
-    /// message number), and returns an [`Output`] based on the response content.
-    pub fn handle(&mut self, data: &[u8]) -> Result<Output, DialogError> {
+    /// message number), and returns outputs for each logical response in the message.
+    pub fn handle(&mut self, data: &[u8]) -> Result<Vec<Output>, DialogError> {
         let outer_segments = parse_message(data)?;
 
         // Extract dialog_id from HNHBK (outer)
@@ -379,54 +385,74 @@ impl Dialog {
             .ok_or(DialogError::MissingSegment("HNVSD data"))?;
         let segments = parse_message(inner_data)?;
 
-        // Check HIRMG/HIRMS for errors
-        for seg in segments
-            .iter()
-            .filter(|s| s.seg_type() == "HIRMG" || s.seg_type() == "HIRMS")
-        {
-            self.check_response_segment(seg)?;
+        let mut outputs = Vec::new();
+        let mut bank_name = None;
+        let mut has_hibpa = false;
+
+        // Process each segment
+        for seg in segments {
+            match seg.seg_type() {
+                "HIRMG" | "HIRMS" => {
+                    self.process_response_segment(&seg, &mut outputs)?;
+                }
+                "HISYN" => {
+                    if self.system_id.is_none()
+                        && let Some(sys_id) = seg.de(0, 0)
+                    {
+                        self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
+                    }
+                }
+                "HIBPA" => {
+                    has_hibpa = true;
+                    bank_name = seg
+                        .de(2, 0)
+                        .map(|b| String::from_utf8_lossy(b).into_owned());
+                }
+                _ => {
+                    outputs.push(Output::UnknownSegment(seg));
+                }
+            }
         }
 
-        // Extract system_id from HISYN if present and we don't have one
-        if self.system_id.is_none()
-            && let Some(hisyn) = segments.iter().find(|s| s.seg_type() == "HISYN")
-            && let Some(sys_id) = hisyn.de(0, 0)
-        {
-            self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
-        }
-
-        self.sequencer.advance();
-
-        // Determine output based on response content
-        if let Some(hibpa) = segments.iter().find(|s| s.seg_type() == "HIBPA") {
-            let bank_name = hibpa
-                .de(2, 0)
-                .map(|b| String::from_utf8_lossy(b).into_owned());
-            return Ok(Output::Initialized {
+        // Add Initialized after all segments processed (so system_id is available)
+        if has_hibpa {
+            outputs.push(Output::Initialized {
                 system_id: self.system_id.clone().unwrap_or_else(|| "0".to_owned()),
                 bank_name,
             });
         }
 
-        // Unknown response type
-        Ok(Output::Unknown { segments })
+        self.sequencer.advance();
+        Ok(outputs)
     }
 
-    /// Checks a response segment for errors.
-    fn check_response_segment(&self, seg: &ParsedSegment) -> Result<(), DialogError> {
+    /// Extracts response messages from HIRMG/HIRMS, erroring on 9xxx codes.
+    fn process_response_segment(
+        &self,
+        seg: &ParsedSegment,
+        outputs: &mut Vec<Output>,
+    ) -> Result<(), DialogError> {
+        let reference = seg.reference();
         let mut deg_idx = 0;
         while let Some(code_bytes) = seg.de(deg_idx, 0) {
-            let code = String::from_utf8_lossy(code_bytes);
+            let code = String::from_utf8_lossy(code_bytes).into_owned();
+            let text = seg
+                .de(deg_idx, 2)
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .unwrap_or_default();
+
             if code.starts_with('9') {
-                let message = seg
-                    .de(deg_idx, 2)
-                    .map(|b| String::from_utf8_lossy(b).into_owned())
-                    .unwrap_or_default();
                 return Err(DialogError::BankError {
-                    code: code.into_owned(),
-                    message,
+                    code,
+                    message: text,
                 });
             }
+
+            outputs.push(Output::Message {
+                code,
+                text,
+                reference,
+            });
             deg_idx += 1;
         }
         Ok(())
