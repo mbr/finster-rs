@@ -13,13 +13,37 @@ pub const MAX_BINARY_LENGTH: usize = 100 * 1024 * 1024;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawDe(pub Vec<u8>);
 
+#[cfg(test)]
+impl RawDe {
+    /// Creates a data element from a byte slice (for tests).
+    pub fn from_slice(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+}
+
 /// A raw data element group containing one or more data elements.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawDeg(pub Vec<RawDe>);
 
+#[cfg(test)]
+impl RawDeg {
+    /// Creates a DEG from nested byte slices (for tests).
+    pub fn from_slices(des: &[&[u8]]) -> Self {
+        Self(des.iter().map(|d| RawDe::from_slice(d)).collect())
+    }
+}
+
 /// A raw segment containing one or more data element groups.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawSegment(pub Vec<RawDeg>);
+
+#[cfg(test)]
+impl RawSegment {
+    /// Creates a segment from nested byte slices (for tests).
+    pub fn from_slices(degs: &[&[&[u8]]]) -> Self {
+        Self(degs.iter().map(|des| RawDeg::from_slices(des)).collect())
+    }
+}
 
 /// Errors that can occur during wire format parsing.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -164,32 +188,26 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ParseError, RawDe, RawDeg, RawSegment, parse_segments};
-
-    fn de(bytes: &[u8]) -> RawDe {
-        RawDe(bytes.to_vec())
-    }
-
-    fn deg(des: &[&[u8]]) -> RawDeg {
-        RawDeg(des.iter().map(|d| de(d)).collect())
-    }
-
-    fn seg(degs: &[&[&[u8]]]) -> RawSegment {
-        RawSegment(degs.iter().map(|d| deg(d)).collect())
-    }
+    use super::{ParseError, RawSegment, parse_segments};
 
     #[test]
     fn parses_simple_segment() {
         let input = b"HNHBK:1:3+data'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"HNHBK", b"1", b"3"], &[b"data"]])]);
+        assert_eq!(
+            result,
+            vec![RawSegment::from_slices(&[
+                &[b"HNHBK", b"1", b"3"],
+                &[b"data"]
+            ])]
+        );
     }
 
     #[test]
     fn handles_escaped_delimiters() {
         let input = b"a?+b?:c?'d??e'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"a+b:c'd?e"]])]);
+        assert_eq!(result, vec![RawSegment::from_slices(&[&[b"a+b:c'd?e"]])]);
     }
 
     #[test]
@@ -198,7 +216,11 @@ mod tests {
         let result = parse_segments(input).expect("parse failed");
         assert_eq!(
             result,
-            vec![seg(&[&[b"prefix"], &[b"hello"], &[b"suffix"]])]
+            vec![RawSegment::from_slices(&[
+                &[b"prefix"],
+                &[b"hello"],
+                &[b"suffix"]
+            ])]
         );
     }
 
@@ -206,7 +228,7 @@ mod tests {
     fn binary_data_preserves_delimiters() {
         let input = b"@7@a+b:c'd'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"a+b:c'd"]])]);
+        assert_eq!(result, vec![RawSegment::from_slices(&[&[b"a+b:c'd"]])]);
     }
 
     #[test]
@@ -250,8 +272,8 @@ mod tests {
         assert_eq!(
             result,
             vec![
-                seg(&[&[b"SEG1", b"1", b"2"]]),
-                seg(&[&[b"SEG2", b"3", b"4"], &[b"data"]]),
+                RawSegment::from_slices(&[&[b"SEG1", b"1", b"2"]]),
+                RawSegment::from_slices(&[&[b"SEG2", b"3", b"4"], &[b"data"]]),
             ]
         );
     }
@@ -260,14 +282,17 @@ mod tests {
     fn handles_empty_elements() {
         let input = b"a::b++c'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"a", b"", b"b"], &[], &[b"c"]])]);
+        assert_eq!(
+            result,
+            vec![RawSegment::from_slices(&[&[b"a", b"", b"b"], &[], &[b"c"]])]
+        );
     }
 
     #[test]
     fn parses_zero_length_binary() {
         let input = b"a:@0@'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"a", b""]])]);
+        assert_eq!(result, vec![RawSegment::from_slices(&[&[b"a", b""]])]);
     }
 
     #[test]
@@ -288,14 +313,14 @@ mod tests {
     fn preserves_trailing_empty_de() {
         let input = b"a:+'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"a", b""], &[]])]);
+        assert_eq!(result, vec![RawSegment::from_slices(&[&[b"a", b""], &[]])]);
     }
 
     #[test]
     fn leading_colon_produces_two_empty_des() {
         let input = b":+'";
         let result = parse_segments(input).expect("parse failed");
-        assert_eq!(result, vec![seg(&[&[b"", b""], &[]])]);
+        assert_eq!(result, vec![RawSegment::from_slices(&[&[b"", b""], &[]])]);
     }
 
     #[test]

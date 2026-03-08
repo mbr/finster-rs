@@ -97,19 +97,11 @@ fn parse_u16(bytes: &[u8]) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::Segment;
-    use crate::wire::{ParseError, RawDe, RawDeg, RawSegment};
-
-    fn raw_seg(degs: &[&[&[u8]]]) -> RawSegment {
-        RawSegment(
-            degs.iter()
-                .map(|des| RawDeg(des.iter().map(|d| RawDe(d.to_vec())).collect()))
-                .collect(),
-        )
-    }
+    use crate::wire::{ParseError, RawSegment};
 
     #[test]
     fn extracts_header_fields() {
-        let raw = raw_seg(&[&[b"HNHBK", b"1", b"3"], &[b"000000000123"]]);
+        let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1", b"3"], &[b"000000000123"]]);
         let seg = Segment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.seg_type(), "HNHBK");
@@ -120,7 +112,7 @@ mod tests {
 
     #[test]
     fn extracts_optional_reference() {
-        let raw = raw_seg(&[&[b"HIRMS", b"3", b"2", b"2"]]);
+        let raw = RawSegment::from_slices(&[&[b"HIRMS", b"3", b"2", b"2"]]);
         let seg = Segment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.seg_type(), "HIRMS");
@@ -138,7 +130,7 @@ mod tests {
 
     #[test]
     fn error_on_incomplete_header() {
-        let raw = raw_seg(&[&[b"HNHBK", b"1"]]);
+        let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1"]]);
         assert_eq!(
             Segment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentVersion)
@@ -147,7 +139,7 @@ mod tests {
 
     #[test]
     fn error_on_invalid_seg_num() {
-        let raw = raw_seg(&[&[b"HNHBK", b"abc", b"3"]]);
+        let raw = RawSegment::from_slices(&[&[b"HNHBK", b"abc", b"3"]]);
         assert_eq!(
             Segment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentNumber)
@@ -156,7 +148,7 @@ mod tests {
 
     #[test]
     fn error_on_invalid_version() {
-        let raw = raw_seg(&[&[b"HNHBK", b"1", b""]]);
+        let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1", b""]]);
         assert_eq!(
             Segment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentVersion)
@@ -165,7 +157,7 @@ mod tests {
 
     #[test]
     fn accesses_deg_and_de() {
-        let raw = raw_seg(&[&[b"SEG", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
+        let raw = RawSegment::from_slices(&[&[b"SEG", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
         let seg = Segment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.de(0, 0), Some(b"foo".as_slice()));
