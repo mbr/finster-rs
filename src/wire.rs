@@ -13,6 +13,29 @@ pub const MAX_BINARY_LENGTH: usize = 100 * 1024 * 1024;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawDe(pub Vec<u8>);
 
+impl RawDe {
+    /// Writes bytes, escaping `+`, `:`, `'`, `?` with a `?` prefix.
+    pub fn write_escaped(&self, out: &mut Vec<u8>) {
+        for &b in &self.0 {
+            match b {
+                b'+' | b':' | b'\'' | b'?' => {
+                    out.push(b'?');
+                    out.push(b);
+                }
+                _ => out.push(b),
+            }
+        }
+    }
+
+    /// Writes bytes with `@NNN@` binary prefix (no escaping).
+    pub fn write_binary(&self, out: &mut Vec<u8>) {
+        out.push(b'@');
+        out.extend_from_slice(self.0.len().to_string().as_bytes());
+        out.push(b'@');
+        out.extend_from_slice(&self.0);
+    }
+}
+
 #[cfg(test)]
 impl RawDe {
     /// Creates a data element from a byte slice (for tests).
@@ -25,6 +48,18 @@ impl RawDe {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawDeg(pub Vec<RawDe>);
 
+impl RawDeg {
+    /// Writes DEs separated by `:`, using escaped mode.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        for (i, de) in self.0.iter().enumerate() {
+            if i > 0 {
+                out.push(b':');
+            }
+            de.write_escaped(out);
+        }
+    }
+}
+
 #[cfg(test)]
 impl RawDeg {
     /// Creates a DEG from nested byte slices (for tests).
@@ -36,6 +71,19 @@ impl RawDeg {
 /// A raw segment containing one or more data element groups.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawSegment(pub Vec<RawDeg>);
+
+impl RawSegment {
+    /// Writes DEGs separated by `+`, terminated by `'`.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        for (i, deg) in self.0.iter().enumerate() {
+            if i > 0 {
+                out.push(b'+');
+            }
+            deg.write(out);
+        }
+        out.push(b'\'');
+    }
+}
 
 #[cfg(test)]
 impl RawSegment {
@@ -186,9 +234,18 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
     Ok(segments)
 }
 
+/// Serializes multiple segments to wire format bytes.
+pub fn serialize_segments(segments: &[RawSegment]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for segment in segments {
+        segment.write(&mut out);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ParseError, RawSegment, parse_segments};
+    use super::{ParseError, RawSegment, parse_segments, serialize_segments};
 
     #[test]
     fn parses_simple_segment() {
@@ -328,5 +385,88 @@ mod tests {
         let input = b"@104857601@";
         let result = parse_segments(input);
         assert_eq!(result, Err(ParseError::BinaryDataTooLarge));
+    }
+
+    #[test]
+    fn serialize_simple_segment() {
+        let segments = vec![RawSegment::from_slices(&[
+            &[b"HNHBK", b"1", b"3"],
+            &[b"data"],
+        ])];
+        assert_eq!(serialize_segments(&segments), b"HNHBK:1:3+data'");
+    }
+
+    #[test]
+    fn serialize_escapes_metacharacters() {
+        let segments = vec![RawSegment::from_slices(&[&[b"a+b:c'd?e"]])];
+        assert_eq!(serialize_segments(&segments), b"a?+b?:c?'d??e'");
+    }
+
+    #[test]
+    fn serialize_empty_elements() {
+        let segments = vec![RawSegment::from_slices(&[&[b"a", b"", b"b"], &[], &[b"c"]])];
+        assert_eq!(serialize_segments(&segments), b"a::b++c'");
+    }
+
+    #[test]
+    fn serialize_trailing_empty_de() {
+        let segments = vec![RawSegment::from_slices(&[&[b"a", b""], &[]])];
+        assert_eq!(serialize_segments(&segments), b"a:+'");
+    }
+
+    #[test]
+    fn serialize_leading_empty_des() {
+        let segments = vec![RawSegment::from_slices(&[&[b"", b""], &[]])];
+        assert_eq!(serialize_segments(&segments), b":+'");
+    }
+
+    #[test]
+    fn serialize_multiple_segments() {
+        let segments = vec![
+            RawSegment::from_slices(&[&[b"SEG1", b"1", b"2"]]),
+            RawSegment::from_slices(&[&[b"SEG2", b"3", b"4"], &[b"data"]]),
+        ];
+        assert_eq!(serialize_segments(&segments), b"SEG1:1:2'SEG2:3:4+data'");
+    }
+
+    #[test]
+    fn write_binary_format() {
+        use super::RawDe;
+
+        let de = RawDe::from_slice(b"hello");
+        let mut out = Vec::new();
+        de.write_binary(&mut out);
+        assert_eq!(out, b"@5@hello");
+
+        let de_with_delims = RawDe::from_slice(b"a+b:c'd");
+        let mut out = Vec::new();
+        de_with_delims.write_binary(&mut out);
+        assert_eq!(out, b"@7@a+b:c'd");
+    }
+
+    #[test]
+    fn round_trip_preserves_structure() {
+        for input in [
+            &b"HNHBK:1:3+data'"[..],
+            b"a?+b?:c?'d??e'",
+            b"a::b++c'",
+            b"SEG1:1:2'SEG2:3:4+data'",
+        ] {
+            let parsed = parse_segments(input).expect("parse failed");
+            let serialized = serialize_segments(&parsed);
+            assert_eq!(serialized, input);
+            let reparsed = parse_segments(&serialized).expect("reparse failed");
+            assert_eq!(reparsed, parsed);
+        }
+    }
+
+    #[test]
+    fn round_trip_binary_produces_escaped() {
+        let input = b"@7@a+b:c'd'";
+        let parsed = parse_segments(input).expect("parse failed");
+        let serialized = serialize_segments(&parsed);
+        assert_eq!(serialized, b"a?+b?:c?'d'");
+        let reparsed = parse_segments(&serialized).expect("reparse failed");
+        assert_eq!(reparsed, parsed);
     }
 }
