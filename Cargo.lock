@@ -78,6 +78,7 @@ dependencies = [
  "base64",
  "itoa",
  "jiff",
+ "rand",
  "reqwest",
  "sec",
  "serde",

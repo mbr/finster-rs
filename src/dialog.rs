@@ -20,6 +20,7 @@
 //! assert!(init_msg.starts_with(b"HNHBK:1:3+"));
 //! ```
 
+use rand::Rng;
 use sec::Secret;
 use thiserror::Error;
 
@@ -56,6 +57,11 @@ impl DialogBuilder {
 
     /// Builds the dialog and returns the initialization message.
     pub fn initialize(self) -> (Vec<u8>, Dialog) {
+        self.initialize_with(&mut rand::rng(), &jiff::Zoned::now())
+    }
+
+    /// Builds the dialog and returns the initialization message using provided RNG and timestamp.
+    pub fn initialize_with<R: Rng>(self, rng: &mut R, now: &jiff::Zoned) -> (Vec<u8>, Dialog) {
         let product_id = self.product_id.unwrap_or_else(|| PRODUCT_ID.to_owned());
 
         let mut dialog = Dialog {
@@ -69,7 +75,7 @@ impl DialogBuilder {
             security_ref_number: 1,
         };
 
-        let init_msg = dialog.build_init_message();
+        let init_msg = dialog.build_init_message(rng, now);
         (init_msg, dialog)
     }
 }
@@ -199,10 +205,9 @@ impl Dialog {
     }
 
     /// Builds the initialization message.
-    fn build_init_message(&mut self) -> Vec<u8> {
-        let now = jiff::Zoned::now();
+    fn build_init_message<R: Rng>(&mut self, rng: &mut R, now: &jiff::Zoned) -> Vec<u8> {
         let datetime = now.datetime();
-        let security_reference = format!("{}", now.timestamp().as_millisecond() % 100_000_000);
+        let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
         let system_id_str = self.system_id.as_deref().unwrap_or("0");
 
         // Inner segments: HNSHK + HKIDN + HKVVB + [HKSYN] + HNSHA
