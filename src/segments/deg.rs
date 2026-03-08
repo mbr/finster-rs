@@ -1,4 +1,4 @@
-//! Shared data element group types used by multiple segments.
+//! Shared data element group (DEG) types used by multiple segments.
 //!
 //! These structures represent common DEGs that appear in security and envelope segments.
 
@@ -21,7 +21,7 @@ pub enum SecurityProfile {
 }
 
 impl SecurityProfile {
-    /// Serializes to a raw DEG.
+    /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
         let (method, version): (&[u8], &[u8]) = match self {
             Self::PinTanOneStep => (b"PIN", b"1"),
@@ -59,9 +59,9 @@ impl SecurityRole {
 
 /// Identifies the party responsible for a security operation (signing or encryption).
 ///
-/// Used in HNVSK and HNSHK segments to identify who created the signature or encryption. For
-/// software clients using PIN/TAN, this typically contains the ISS role, no CID, and either "0"
-/// (first connection) or a bank-assigned system ID (subsequent connections).
+/// Used in `HNVSK` and `HNSHK` segments to identify who created the signature or encryption. For
+/// software clients using PIN/TAN, this typically contains the `ISS` role, no CID, and either
+/// `"0"` (first connection) or a bank-assigned system ID (subsequent connections).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SecurityIdDetails {
     /// Party's role in the security operation.
@@ -74,7 +74,7 @@ pub struct SecurityIdDetails {
 }
 
 impl SecurityIdDetails {
-    /// Creates identification details for a software client with ISS (issuer) role.
+    /// Creates identification details for a software client with `ISS` (issuer) role.
     pub fn software(system_id: impl Into<String>) -> Self {
         Self {
             role: SecurityRole::Iss,
@@ -83,7 +83,7 @@ impl SecurityIdDetails {
         }
     }
 
-    /// Serializes to a raw DEG.
+    /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
         RawDeg(vec![
             RawDe(self.role.as_bytes().to_vec()),
@@ -130,7 +130,7 @@ pub struct SecurityDatetime {
 }
 
 impl SecurityDatetime {
-    /// Creates a security timestamp (STZ type).
+    /// Creates a security timestamp (`STZ` type).
     pub fn security_time(date: impl Into<String>, time: impl Into<String>) -> Self {
         Self {
             datetime_type: DatetimeType::Stz,
@@ -139,7 +139,7 @@ impl SecurityDatetime {
         }
     }
 
-    /// Serializes to a raw DEG.
+    /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
         RawDeg(vec![
             RawDe(self.datetime_type.as_bytes().to_vec()),
@@ -213,7 +213,7 @@ impl KeyName {
         }
     }
 
-    /// Serializes to a raw DEG.
+    /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
         RawDeg(vec![
             RawDe(self.country.as_bytes().to_vec()),
@@ -252,7 +252,7 @@ impl UserSignature {
         }
     }
 
-    /// Serializes to a raw DEG.
+    /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
         let mut des = vec![RawDe(self.pin.as_bytes().to_vec())];
         if let Some(tan) = &self.tan {

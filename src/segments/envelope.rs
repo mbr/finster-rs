@@ -1,23 +1,23 @@
-//! Message envelope segments (HNHBK, HNHBS).
+//! Message envelope segments (`HNHBK`, `HNHBS`).
 //!
-//! Every FinTS message begins with HNHBK (header) and ends with HNHBS (trailer). These segments
-//! frame the message and provide routing/sequencing information.
+//! Every FinTS message begins with `HNHBK` (header) and ends with `HNHBS` (trailer). These
+//! segments frame the message and provide routing/sequencing information.
 
 use crate::wire::{RawDe, RawDeg, RawSegment};
 
 /// Segment type identifier for message header.
 pub const HNHBK_TYPE: &str = "HNHBK";
 
-/// Segment version for HNHBK.
+/// Segment version for `HNHBK`.
 pub const HNHBK_VERSION: u16 = 3;
 
 /// Segment type identifier for message trailer.
 pub const HNHBS_TYPE: &str = "HNHBS";
 
-/// Segment version for HNHBS.
+/// Segment version for `HNHBS`.
 pub const HNHBS_VERSION: u16 = 1;
 
-/// Message header segment (HNHBK version 3).
+/// Message header segment (`HNHBK` version 3).
 ///
 /// Contains message metadata including total size, protocol version, dialog identifier, and
 /// message sequence number. Must be the first segment in every FinTS message.
@@ -102,15 +102,15 @@ impl Hnhbk {
     }
 }
 
-/// Message trailer segment (HNHBS version 1).
+/// Message trailer segment (`HNHBS` version 1).
 ///
 /// Must be the last segment in every FinTS message. The message number must match the
-/// corresponding HNHBK.
+/// corresponding `HNHBK`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnhbs {
     /// Segment number within the message.
     pub seg_num: u16,
-    /// Message sequence number (must match HNHBK).
+    /// Message sequence number (must match `HNHBK`).
     pub message_number: u16,
 }
 

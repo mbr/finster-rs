@@ -1,8 +1,8 @@
-//! Security segments for PIN/TAN authentication (HNVSK, HNVSD, HNSHK, HNSHA).
+//! Security segments for PIN/TAN authentication (`HNVSK`, `HNVSD`, `HNSHK`, `HNSHA`).
 //!
-//! FinTS uses a layered security model where messages are wrapped in encryption (HNVSK/HNVSD)
-//! and signature (HNSHK/HNSHA) segments. For PIN/TAN over HTTPS, the encryption is nominal
-//! (dummy values) since transport security is provided by TLS.
+//! FinTS uses a layered security model where messages are wrapped in encryption
+//! (`HNVSK`/`HNVSD`) and signature (`HNSHK`/`HNSHA`) segments. For PIN/TAN over HTTPS, the
+//! encryption is nominal (dummy values) since transport security is provided by TLS.
 
 use super::deg::{
     KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, SecurityRole, UserSignature,
@@ -78,25 +78,25 @@ impl CompressionFunction {
 /// Segment type identifier for encryption header.
 pub const HNVSK_TYPE: &str = "HNVSK";
 
-/// Segment version for HNVSK.
+/// Segment version for `HNVSK`.
 pub const HNVSK_VERSION: u16 = 3;
 
 /// Segment type identifier for encrypted data.
 pub const HNVSD_TYPE: &str = "HNVSD";
 
-/// Segment version for HNVSD.
+/// Segment version for `HNVSD`.
 pub const HNVSD_VERSION: u16 = 1;
 
 /// Segment type identifier for signature header.
 pub const HNSHK_TYPE: &str = "HNSHK";
 
-/// Segment version for HNSHK.
+/// Segment version for `HNSHK`.
 pub const HNSHK_VERSION: u16 = 4;
 
 /// Segment type identifier for signature footer.
 pub const HNSHA_TYPE: &str = "HNSHA";
 
-/// Segment version for HNSHA.
+/// Segment version for `HNSHA`.
 pub const HNSHA_VERSION: u16 = 2;
 
 /// Encryption algorithm usage mode.
@@ -375,7 +375,7 @@ impl SignatureAlgorithm {
     }
 }
 
-/// Encryption header segment (HNVSK version 3).
+/// Encryption header segment (`HNVSK` version 3).
 ///
 /// Wraps the "encrypted" portion of the message. For PIN/TAN, no actual encryption occurs;
 /// this segment uses dummy algorithm parameters since transport security is provided by TLS.
@@ -445,7 +445,7 @@ impl Hnvsk {
     }
 }
 
-/// Encrypted data container segment (HNVSD version 1).
+/// Encrypted data container segment (`HNVSD` version 1).
 ///
 /// Contains the serialized inner segments as binary data. Uses special binary format (`@NNN@`)
 /// rather than escaped text.
@@ -473,7 +473,7 @@ impl Hnvsd {
 
     /// Writes the segment to the output buffer using binary format for inner data.
     ///
-    /// Unlike other segments that use `to_raw().write()`, HNVSD must use binary format
+    /// Unlike other segments that use `to_raw().write()`, `HNVSD` must use binary format
     /// (`@NNN@data`) for the inner segments to preserve delimiters without escaping.
     pub fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(HNVSD_TYPE.as_bytes());
@@ -492,10 +492,10 @@ impl Hnvsd {
     }
 }
 
-/// Signature header segment (HNSHK version 4).
+/// Signature header segment (`HNSHK` version 4).
 ///
 /// Begins a signed block of segments. The `security_reference` must match the corresponding
-/// HNSHA footer.
+/// `HNSHA` footer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnshk {
     /// Segment number within the message.
@@ -504,7 +504,7 @@ pub struct Hnshk {
     pub security_profile: SecurityProfile,
     /// Security function.
     pub security_function: SecurityFunction,
-    /// Random reference that pairs with HNSHA.
+    /// Random reference that pairs with `HNSHA`.
     pub security_reference: String,
     /// Security application area.
     pub security_area: SecurityArea,
@@ -580,14 +580,14 @@ impl Hnshk {
     }
 }
 
-/// Signature footer segment (HNSHA version 2).
+/// Signature footer segment (`HNSHA` version 2).
 ///
 /// Completes a signed block. Contains the actual PIN (and optional TAN) for authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnsha {
     /// Segment number within the message.
     pub seg_num: u16,
-    /// Reference that must match the corresponding HNSHK.
+    /// Reference that must match the corresponding `HNSHK`.
     pub security_reference: String,
     /// Validation result (not used for PIN/TAN).
     pub validation_result: Option<Vec<u8>>,
