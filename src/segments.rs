@@ -2,7 +2,7 @@
 //!
 //! Payload types implement [`SegmentPayload`] to provide type identifier, version, and
 //! serialization. Wrap payloads in [`Segment`] to add a segment number and serialize via
-//! [`Segment::write()`].
+//! [`Segment::write_to()`].
 //!
 //! # Envelope Segments
 //!
@@ -20,7 +20,7 @@
 //! | [`Hnshk`](hnshk::Hnshk) | Signature header beginning a signed block. |
 //! | [`Hnsha`](hnsha::Hnsha) | Signature footer with PIN and optional TAN. |
 
-use crate::wire::{RawDe, RawDeg, RawSegment};
+use crate::wire::{MessageWriter, SegmentWriter};
 
 pub mod hnhbk;
 pub mod hnhbs;
@@ -38,25 +38,8 @@ pub trait SegmentPayload {
     /// Segment version number.
     const VERSION: u16;
 
-    /// Returns the payload DEGs (everything after the segment header).
-    ///
-    /// Override [`SegmentPayload::write()`] instead if custom serialization is needed.
-    fn to_degs(&self) -> Vec<RawDeg>;
-
-    /// Writes the segment to the output buffer.
-    ///
-    /// The default implementation writes the segment header followed by [`SegmentPayload::to_degs()`]
-    /// using escaped encoding. Override this for binary or custom serialization.
-    fn write(&self, seg_num: u16, out: &mut Vec<u8>) {
-        let header = RawDeg(vec![
-            RawDe(Self::TYPE.as_bytes().to_vec()),
-            RawDe(seg_num.to_string().into_bytes()),
-            RawDe(Self::VERSION.to_string().into_bytes()),
-        ]);
-        let mut degs = vec![header];
-        degs.extend(self.to_degs());
-        RawSegment(degs).write(out);
-    }
+    /// Writes the segment payload (DEGs after the header) to the writer.
+    fn write(&self, seg: &mut SegmentWriter);
 }
 
 /// A segment with its position in the message.
@@ -76,8 +59,9 @@ impl<T: SegmentPayload> Segment<T> {
         Self { seg_num, inner }
     }
 
-    /// Writes the segment to the output buffer.
-    pub fn write(&self, out: &mut Vec<u8>) {
-        self.inner.write(self.seg_num, out);
+    /// Writes the segment to the message writer.
+    pub fn write_to(&self, msg: &mut MessageWriter) {
+        let mut seg = msg.segment(T::TYPE, self.seg_num, T::VERSION);
+        self.inner.write(&mut seg);
     }
 }

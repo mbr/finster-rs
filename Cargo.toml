@@ -5,6 +5,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+itoa = "1.0.17"
 jiff = "0.2"
 thiserror = "2"
 tinystr = "0.8"

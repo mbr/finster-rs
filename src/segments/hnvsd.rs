@@ -2,13 +2,13 @@
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::{RawDe, RawDeg},
+    wire::SegmentWriter,
 };
 
 /// Encrypted data container payload (`HNVSD` version 1).
 ///
-/// Contains the serialized inner segments as binary data. Overrides [`SegmentPayload::write()`]
-/// to use binary format (`@NNN@`) rather than escaped text.
+/// Contains the serialized inner segments as binary data. Uses binary format (`@NNN@`) rather
+/// than escaped text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsd {
     /// Serialized inner segments.
@@ -31,24 +31,8 @@ impl SegmentPayload for Hnvsd {
     const TYPE: &'static str = "HNVSD";
     const VERSION: u16 = 1;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
-        vec![RawDeg(vec![RawDe(self.inner_data.clone())])]
-    }
-
-    fn write(&self, seg_num: u16, out: &mut Vec<u8>) {
-        out.extend_from_slice(Self::TYPE.as_bytes());
-        out.push(b':');
-        out.extend_from_slice(seg_num.to_string().as_bytes());
-        out.push(b':');
-        out.extend_from_slice(Self::VERSION.to_string().as_bytes());
-        out.push(b'+');
-
-        out.push(b'@');
-        out.extend_from_slice(self.inner_data.len().to_string().as_bytes());
-        out.push(b'@');
-        out.extend_from_slice(&self.inner_data);
-
-        out.push(b'\'');
+    fn write(&self, seg: &mut SegmentWriter) {
+        seg.deg().de_binary(&self.inner_data);
     }
 }
 
@@ -59,7 +43,7 @@ mod tests {
     use super::Hnvsd;
     use crate::{
         segments::{hnsha::Hnsha, hnshk::Hnshk, hnvsk::Hnvsk},
-        wire::parse_segments,
+        wire::{MessageWriter, parse_segments},
     };
 
     #[test]
@@ -67,7 +51,7 @@ mod tests {
         let inner = b"HNSHK:2:4+stuff'";
         let container = Hnvsd::new(999, inner.to_vec());
         let mut buf = Vec::new();
-        container.write(&mut buf);
+        container.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8_lossy(&buf);
         assert!(wire.starts_with("HNVSD:999:1+@16@"));
         assert!(wire.ends_with("'"));
@@ -78,7 +62,7 @@ mod tests {
         let inner = b"TEST:1:2+a+b'";
         let container = Hnvsd::new(999, inner.to_vec());
         let mut buf = Vec::new();
-        container.write(&mut buf);
+        container.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -92,17 +76,19 @@ mod tests {
         let hnsha = Hnsha::pin_only(3, "SECREF", "mypin");
 
         let mut inner = Vec::new();
-        hnshk.write(&mut inner);
-        hnsha.write(&mut inner);
+        let mut inner_msg = MessageWriter::new(&mut inner);
+        hnshk.write_to(&mut inner_msg);
+        hnsha.write_to(&mut inner_msg);
 
         let hnvsk = Hnvsk::pin_tan("12345678", "user", "0", dt);
         let hnvsd = Hnvsd::new(999, inner);
 
-        let mut msg = Vec::new();
-        hnvsk.write(&mut msg);
-        hnvsd.write(&mut msg);
+        let mut msg_buf = Vec::new();
+        let mut msg = MessageWriter::new(&mut msg_buf);
+        hnvsk.write_to(&mut msg);
+        hnvsd.write_to(&mut msg);
 
-        let segments = parse_segments(&msg).expect("parse succeeds");
+        let segments = parse_segments(&msg_buf).expect("parse succeeds");
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].0[0].0[0].0, b"HNVSK");
         assert_eq!(segments[1].0[0].0[0].0, b"HNVSD");

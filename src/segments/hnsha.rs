@@ -2,7 +2,7 @@
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::{RawDe, RawDeg},
+    wire::{DegWriter, SegmentWriter, WriteDeg},
 };
 
 /// User-provided authentication data (PIN and optional TAN).
@@ -30,14 +30,14 @@ impl UserSignature {
             tan: Some(tan.into()),
         }
     }
+}
 
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
-        let mut des = vec![RawDe(self.pin.as_bytes().to_vec())];
+impl WriteDeg for UserSignature {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.pin);
         if let Some(tan) = &self.tan {
-            des.push(RawDe(tan.as_bytes().to_vec()));
+            deg.de(tan);
         }
-        RawDeg(des)
     }
 }
 
@@ -93,28 +93,27 @@ impl SegmentPayload for Hnsha {
     const TYPE: &'static str = "HNSHA";
     const VERSION: u16 = 2;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
-        vec![
-            RawDeg(vec![RawDe(self.security_reference.as_bytes().to_vec())]),
-            match &self.validation_result {
-                Some(data) => RawDeg(vec![RawDe(data.clone())]),
-                None => RawDeg(Vec::new()),
-            },
-            self.user_signature.to_deg(),
-        ]
+    fn write(&self, seg: &mut SegmentWriter) {
+        seg.deg().de(&self.security_reference);
+        if let Some(data) = &self.validation_result {
+            seg.deg().de(data.as_slice());
+        } else {
+            seg.deg();
+        }
+        seg.write_deg(&self.user_signature);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Hnsha;
-    use crate::wire::parse_segments;
+    use crate::wire::{MessageWriter, parse_segments};
 
     #[test]
     fn pin_only_serializes() {
         let footer = Hnsha::pin_only(5, "REF123", "secret");
         let mut buf = Vec::new();
-        footer.write(&mut buf);
+        footer.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNSHA:5:2+REF123++secret'"));
     }
@@ -123,7 +122,7 @@ mod tests {
     fn with_tan_serializes() {
         let footer = Hnsha::with_tan(5, "REF123", "secret", "123456");
         let mut buf = Vec::new();
-        footer.write(&mut buf);
+        footer.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.contains("+secret:123456'"));
     }
@@ -132,7 +131,7 @@ mod tests {
     fn round_trip() {
         let footer = Hnsha::pin_only(5, "REF123", "secret");
         let mut buf = Vec::new();
-        footer.write(&mut buf);
+        footer.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

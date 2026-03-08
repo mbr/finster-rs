@@ -2,7 +2,7 @@
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::{RawDe, RawDeg},
+    wire::{MessageWriter, SegmentWriter},
 };
 
 /// Message header payload (`HNHBK` version 3).
@@ -45,7 +45,7 @@ impl Hnhbk {
         };
         let seg = Segment::new(1, placeholder);
         let mut buf = Vec::new();
-        seg.write(&mut buf);
+        seg.write_to(&mut MessageWriter::new(&mut buf));
         Segment::new(
             1,
             Self {
@@ -60,34 +60,28 @@ impl SegmentPayload for Hnhbk {
     const TYPE: &'static str = "HNHBK";
     const VERSION: u16 = 3;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
+    fn write(&self, seg: &mut SegmentWriter) {
         let size_str = format!("{:012}", self.message_size);
-        let mut degs = vec![
-            RawDeg(vec![RawDe(size_str.into_bytes())]),
-            RawDeg(vec![RawDe(self.hbci_version.to_string().into_bytes())]),
-            RawDeg(vec![RawDe(self.dialog_id.as_bytes().to_vec())]),
-            RawDeg(vec![RawDe(self.message_number.to_string().into_bytes())]),
-        ];
+        seg.deg().de(&size_str);
+        seg.deg().de(self.hbci_version);
+        seg.deg().de(&self.dialog_id);
+        seg.deg().de(self.message_number);
         if let Some((msg_num, dialog_id)) = &self.reference_message {
-            degs.push(RawDeg(vec![
-                RawDe(dialog_id.as_bytes().to_vec()),
-                RawDe(msg_num.to_string().into_bytes()),
-            ]));
+            seg.deg().de(dialog_id).de(*msg_num);
         }
-        degs
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Hnhbk;
-    use crate::wire::parse_segments;
+    use crate::wire::{MessageWriter, parse_segments};
 
     #[test]
     fn serializes_to_wire_format() {
         let header = Hnhbk::new("0", 1, 100);
         let mut buf = Vec::new();
-        header.write(&mut buf);
+        header.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNHBK:1:3+"));
         assert!(wire.contains("+300+0+1'"));
@@ -97,7 +91,7 @@ mod tests {
     fn round_trip() {
         let header = Hnhbk::new("0", 1, 0);
         let mut buf = Vec::new();
-        header.write(&mut buf);
+        header.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -111,7 +105,7 @@ mod tests {
         let mut header = Hnhbk::new("12345", 2, 0);
         header.inner.reference_message = Some((1, "12345".to_owned()));
         let mut buf = Vec::new();
-        header.write(&mut buf);
+        header.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.contains("+12345:1'"));
     }
@@ -122,7 +116,7 @@ mod tests {
         let header = Hnhbk::new("0", 1, body.len());
 
         let mut message = Vec::new();
-        header.write(&mut message);
+        header.write_to(&mut MessageWriter::new(&mut message));
         message.extend_from_slice(body);
 
         assert_eq!(message.len(), header.inner.message_size as usize);

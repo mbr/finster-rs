@@ -8,7 +8,7 @@ use crate::{
             SecurityRole,
         },
     },
-    wire::{RawDe, RawDeg},
+    wire::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
 };
 
 /// Security application area.
@@ -22,13 +22,12 @@ pub enum SecurityArea {
     Unknown(u8),
 }
 
-impl SecurityArea {
-    /// Returns the wire format code.
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SecurityArea {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Shm => b"1",
-            Self::Shh => b"2",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Shm => out.push(b'1'),
+            Self::Shh => out.push(b'2'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -43,11 +42,11 @@ enum HashUsage {
     Unknown(u8),
 }
 
-impl HashUsage {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for HashUsage {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::OwnerHash => b"1",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::OwnerHash => out.push(b'1'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -62,11 +61,30 @@ enum HashAlgorithmId {
     Unknown(u8),
 }
 
-impl HashAlgorithmId {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for HashAlgorithmId {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::PinTanDummy => b"999",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::PinTanDummy => out.extend_from_slice(b"999"),
+            Self::Unknown(code) => out.push(*code),
+        }
+    }
+}
+
+/// Algorithm parameter name.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AlgorithmParamName {
+    /// Standard (code "1").
+    Standard,
+    /// Unrecognized name from bank response.
+    Unknown(u8),
+}
+
+impl WriteDe for AlgorithmParamName {
+    fn write_de(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Standard => out.push(b'1'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -92,13 +110,9 @@ impl Default for HashAlgorithm {
     }
 }
 
-impl HashAlgorithm {
-    fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.usage.as_bytes().to_vec()),
-            RawDe(self.algorithm.as_bytes().to_vec()),
-            RawDe(self.param.as_bytes().to_vec()),
-        ])
+impl WriteDeg for HashAlgorithm {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.usage).de(&self.algorithm).de(&self.param);
     }
 }
 
@@ -112,11 +126,11 @@ enum SignatureUsage {
     Unknown(u8),
 }
 
-impl SignatureUsage {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SignatureUsage {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::OwnerSignature => b"6",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::OwnerSignature => out.push(b'6'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -131,11 +145,11 @@ enum SignatureAlgorithmId {
     Unknown(u8),
 }
 
-impl SignatureAlgorithmId {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SignatureAlgorithmId {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Rsa => b"10",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Rsa => out.extend_from_slice(b"10"),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -150,11 +164,11 @@ enum SignatureMode {
     Unknown(u8),
 }
 
-impl SignatureMode {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SignatureMode {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Iso9796 => b"16",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Iso9796 => out.extend_from_slice(b"16"),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -180,32 +194,9 @@ impl Default for SignatureAlgorithm {
     }
 }
 
-impl SignatureAlgorithm {
-    fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.usage.as_bytes().to_vec()),
-            RawDe(self.algorithm.as_bytes().to_vec()),
-            RawDe(self.mode.as_bytes().to_vec()),
-        ])
-    }
-}
-
-/// Algorithm parameter name.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AlgorithmParamName {
-    /// Standard (code "1").
-    Standard,
-    /// Unrecognized name from bank response.
-    Unknown(u8),
-}
-
-impl AlgorithmParamName {
-    fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::Standard => b"1",
-            Self::Unknown(code) => std::slice::from_ref(code),
-        }
+impl WriteDeg for SignatureAlgorithm {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.usage).de(&self.algorithm).de(&self.mode);
     }
 }
 
@@ -281,22 +272,18 @@ impl SegmentPayload for Hnshk {
     const TYPE: &'static str = "HNSHK";
     const VERSION: u16 = 4;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
-        vec![
-            self.security_profile.to_deg(),
-            RawDeg(vec![RawDe(self.security_function.as_bytes().to_vec())]),
-            RawDeg(vec![RawDe(self.security_reference.as_bytes().to_vec())]),
-            RawDeg(vec![RawDe(self.security_area.as_bytes().to_vec())]),
-            RawDeg(vec![RawDe(self.security_role.as_bytes().to_vec())]),
-            self.security_id_details.to_deg(),
-            RawDeg(vec![RawDe(
-                self.security_ref_number.to_string().into_bytes(),
-            )]),
-            self.security_datetime.to_deg(),
-            self.hash_algorithm.to_deg(),
-            self.signature_algorithm.to_deg(),
-            self.key_name.to_deg(),
-        ]
+    fn write(&self, seg: &mut SegmentWriter) {
+        seg.write_deg(&self.security_profile);
+        seg.deg().de(&self.security_function);
+        seg.deg().de(&self.security_reference);
+        seg.deg().de(&self.security_area);
+        seg.deg().de(&self.security_role);
+        seg.write_deg(&self.security_id_details);
+        seg.deg().de(self.security_ref_number);
+        seg.write_deg(&self.security_datetime);
+        seg.write_deg(&self.hash_algorithm);
+        seg.write_deg(&self.signature_algorithm);
+        seg.write_deg(&self.key_name);
     }
 }
 
@@ -305,7 +292,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::Hnshk;
-    use crate::wire::parse_segments;
+    use crate::wire::{MessageWriter, parse_segments};
 
     #[test]
     fn serializes_to_wire_format() {
@@ -319,7 +306,7 @@ mod tests {
             date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
-        sig.write(&mut buf);
+        sig.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNSHK:2:4+PIN:1+999+REF123+1+1+"));
     }
@@ -336,7 +323,7 @@ mod tests {
             date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
-        sig.write(&mut buf);
+        sig.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

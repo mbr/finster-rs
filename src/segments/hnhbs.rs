@@ -1,9 +1,6 @@
 //! Message trailer segment (`HNHBS`).
 
-use crate::{
-    segments::SegmentPayload,
-    wire::{RawDe, RawDeg},
-};
+use crate::{segments::SegmentPayload, wire::SegmentWriter};
 
 /// Message trailer payload (`HNHBS` version 1).
 ///
@@ -26,23 +23,24 @@ impl SegmentPayload for Hnhbs {
     const TYPE: &'static str = "HNHBS";
     const VERSION: u16 = 1;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
-        vec![RawDeg(vec![RawDe(
-            self.message_number.to_string().into_bytes(),
-        )])]
+    fn write(&self, seg: &mut SegmentWriter) {
+        seg.deg().de(self.message_number);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Hnhbs;
-    use crate::{segments::Segment, wire::parse_segments};
+    use crate::{
+        segments::Segment,
+        wire::{MessageWriter, parse_segments},
+    };
 
     #[test]
     fn serializes_to_wire_format() {
         let trailer = Segment::new(4, Hnhbs::new(2));
         let mut buf = Vec::new();
-        trailer.write(&mut buf);
+        trailer.write_to(&mut MessageWriter::new(&mut buf));
         assert_eq!(buf, b"HNHBS:4:1+2'");
     }
 
@@ -50,7 +48,7 @@ mod tests {
     fn round_trip() {
         let trailer = Segment::new(4, Hnhbs::new(2));
         let mut buf = Vec::new();
-        trailer.write(&mut buf);
+        trailer.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

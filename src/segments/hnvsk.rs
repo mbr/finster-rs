@@ -8,7 +8,7 @@ use crate::{
             SecurityRole,
         },
     },
-    wire::{RawDe, RawDeg},
+    wire::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
 };
 
 /// Compression function for message data.
@@ -20,12 +20,11 @@ pub enum CompressionFunction {
     Unknown(u8),
 }
 
-impl CompressionFunction {
-    /// Returns the wire format code.
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for CompressionFunction {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::None => b"0",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::None => out.push(b'0'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -40,11 +39,11 @@ enum EncryptionUsage {
     Unknown(u8),
 }
 
-impl EncryptionUsage {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for EncryptionUsage {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::OwnerSymmetric => b"2",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::OwnerSymmetric => out.push(b'2'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -59,11 +58,11 @@ enum EncryptionMode {
     Unknown(u8),
 }
 
-impl EncryptionMode {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for EncryptionMode {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Cbc => b"2",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Cbc => out.push(b'2'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -78,11 +77,11 @@ enum EncryptionAlgorithmId {
     Unknown(u8),
 }
 
-impl EncryptionAlgorithmId {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for EncryptionAlgorithmId {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::TwoKeyTripleDes => b"13",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::TwoKeyTripleDes => out.extend_from_slice(b"13"),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -97,11 +96,11 @@ enum KeyDerivation {
     Unknown(u8),
 }
 
-impl KeyDerivation {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for KeyDerivation {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::None => b"5",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::None => out.push(b'5'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -116,11 +115,11 @@ enum AlgorithmParamType {
     Unknown(u8),
 }
 
-impl AlgorithmParamType {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for AlgorithmParamType {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Iv => b"1",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Iv => out.push(b'1'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -135,11 +134,11 @@ enum AlgorithmParamName {
     Unknown(u8),
 }
 
-impl AlgorithmParamName {
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for AlgorithmParamName {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Standard => b"1",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Standard => out.push(b'1'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -179,17 +178,15 @@ impl Default for EncryptionAlgorithm {
     }
 }
 
-impl EncryptionAlgorithm {
-    fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.usage.as_bytes().to_vec()),
-            RawDe(self.mode.as_bytes().to_vec()),
-            RawDe(self.algorithm.as_bytes().to_vec()),
-            RawDe(self.iv.clone()),
-            RawDe(self.key_derivation.as_bytes().to_vec()),
-            RawDe(self.param_type.as_bytes().to_vec()),
-            RawDe(self.param_name.as_bytes().to_vec()),
-        ])
+impl WriteDeg for EncryptionAlgorithm {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.usage)
+            .de(&self.mode)
+            .de(&self.algorithm)
+            .de(self.iv.as_slice())
+            .de(&self.key_derivation)
+            .de(&self.param_type)
+            .de(&self.param_name);
     }
 }
 
@@ -252,17 +249,15 @@ impl SegmentPayload for Hnvsk {
     const TYPE: &'static str = "HNVSK";
     const VERSION: u16 = 3;
 
-    fn to_degs(&self) -> Vec<RawDeg> {
-        vec![
-            self.security_profile.to_deg(),
-            RawDeg(vec![RawDe(self.security_function.as_bytes().to_vec())]),
-            RawDeg(vec![RawDe(self.security_role.as_bytes().to_vec())]),
-            self.security_id_details.to_deg(),
-            self.security_datetime.to_deg(),
-            self.encryption_algorithm.to_deg(),
-            self.key_name.to_deg(),
-            RawDeg(vec![RawDe(self.compression_function.as_bytes().to_vec())]),
-        ]
+    fn write(&self, seg: &mut SegmentWriter) {
+        seg.write_deg(&self.security_profile);
+        seg.deg().de(&self.security_function);
+        seg.deg().de(&self.security_role);
+        seg.write_deg(&self.security_id_details);
+        seg.write_deg(&self.security_datetime);
+        seg.write_deg(&self.encryption_algorithm);
+        seg.write_deg(&self.key_name);
+        seg.deg().de(&self.compression_function);
     }
 }
 
@@ -271,7 +266,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::Hnvsk;
-    use crate::wire::parse_segments;
+    use crate::wire::{MessageWriter, parse_segments};
 
     #[test]
     fn serializes_to_wire_format() {
@@ -282,7 +277,7 @@ mod tests {
             date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
-        enc.write(&mut buf);
+        enc.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");
         assert!(wire.starts_with("HNVSK:998:3+PIN:1+998+1+"));
         assert!(wire.contains(":12345678:testuser:"));
@@ -297,7 +292,7 @@ mod tests {
             date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
-        enc.write(&mut buf);
+        enc.write_to(&mut MessageWriter::new(&mut buf));
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

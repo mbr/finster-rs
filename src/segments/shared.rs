@@ -2,7 +2,7 @@
 
 use jiff::civil::DateTime;
 
-use crate::wire::{RawDe, RawDeg};
+use crate::wire::{DegWriter, WriteDe, WriteDeg};
 
 /// Security profile for PIN/TAN authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,15 +20,14 @@ pub enum SecurityProfile {
     },
 }
 
-impl SecurityProfile {
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
+impl WriteDeg for SecurityProfile {
+    fn write_deg(&self, deg: &mut DegWriter) {
         let (method, version): (&[u8], &[u8]) = match self {
             Self::PinTanOneStep => (b"PIN", b"1"),
             Self::PinTanTwoStep => (b"PIN", b"2"),
             Self::Unknown { method, version } => (method.as_bytes(), version.as_bytes()),
         };
-        RawDeg(vec![RawDe(method.to_vec()), RawDe(version.to_vec())])
+        deg.de(method).de(version);
     }
 }
 
@@ -45,14 +44,13 @@ pub enum SecurityRole {
     Unknown(u8),
 }
 
-impl SecurityRole {
-    /// Returns the wire format code for this role.
-    pub fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SecurityRole {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Iss => b"1",
-            Self::Con => b"2",
-            Self::Wit => b"3",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Iss => out.push(b'1'),
+            Self::Con => out.push(b'2'),
+            Self::Wit => out.push(b'3'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -82,17 +80,16 @@ impl SecurityIdDetails {
             system_id: system_id.into(),
         }
     }
+}
 
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.role.as_bytes().to_vec()),
-            match &self.cid {
-                Some(cid) => RawDe(cid.clone()),
-                None => RawDe(Vec::new()),
-            },
-            RawDe(self.system_id.as_bytes().to_vec()),
-        ])
+impl WriteDeg for SecurityIdDetails {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.role);
+        match &self.cid {
+            Some(cid) => deg.de(cid.as_slice()),
+            None => deg.de(""),
+        };
+        deg.de(&self.system_id);
     }
 }
 
@@ -107,13 +104,12 @@ pub enum DatetimeType {
     Unknown(u8),
 }
 
-impl DatetimeType {
-    /// Returns the wire format code for this type.
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for DatetimeType {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Stz => b"1",
-            Self::Tos => b"6",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Stz => out.push(b'1'),
+            Self::Tos => out.push(b'6'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -135,9 +131,10 @@ impl SecurityDatetime {
             datetime,
         }
     }
+}
 
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
+impl WriteDeg for SecurityDatetime {
+    fn write_deg(&self, deg: &mut DegWriter) {
         let date_str = format!(
             "{:04}{:02}{:02}",
             self.datetime.year(),
@@ -150,11 +147,7 @@ impl SecurityDatetime {
             self.datetime.minute(),
             self.datetime.second()
         );
-        RawDeg(vec![
-            RawDe(self.datetime_type.as_bytes().to_vec()),
-            RawDe(date_str.into_bytes()),
-            RawDe(time_str.into_bytes()),
-        ])
+        deg.de(&self.datetime_type).de(&date_str).de(&time_str);
     }
 }
 
@@ -169,13 +162,12 @@ pub enum KeyType {
     Unknown(u8),
 }
 
-impl KeyType {
-    /// Returns the wire format code for this key type.
-    fn as_bytes(&self) -> &[u8] {
+impl WriteDe for KeyType {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Signature => b"S",
-            Self::Encryption => b"V",
-            Self::Unknown(code) => std::slice::from_ref(code),
+            Self::Signature => out.push(b'S'),
+            Self::Encryption => out.push(b'V'),
+            Self::Unknown(code) => out.push(*code),
         }
     }
 }
@@ -221,17 +213,16 @@ impl KeyName {
             key_version: 0,
         }
     }
+}
 
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.country.as_bytes().to_vec()),
-            RawDe(self.bank_code.as_bytes().to_vec()),
-            RawDe(self.user_id.as_bytes().to_vec()),
-            RawDe(self.key_type.as_bytes().to_vec()),
-            RawDe(self.key_num.to_string().into_bytes()),
-            RawDe(self.key_version.to_string().into_bytes()),
-        ])
+impl WriteDeg for KeyName {
+    fn write_deg(&self, deg: &mut DegWriter) {
+        deg.de(&self.country)
+            .de(&self.bank_code)
+            .de(&self.user_id)
+            .de(&self.key_type)
+            .de(self.key_num)
+            .de(self.key_version);
     }
 }
 
@@ -248,14 +239,13 @@ pub enum SecurityFunction {
     Unknown(String),
 }
 
-impl SecurityFunction {
-    /// Returns the wire format code.
-    pub fn as_bytes(&self) -> &[u8] {
+impl WriteDe for SecurityFunction {
+    fn write_de(&self, out: &mut Vec<u8>) {
         match self {
-            Self::OneStep => b"999",
-            Self::DummyEncryption => b"998",
-            Self::TanMethod(code) => code.as_bytes(),
-            Self::Unknown(code) => code.as_bytes(),
+            Self::OneStep => out.extend_from_slice(b"999"),
+            Self::DummyEncryption => out.extend_from_slice(b"998"),
+            Self::TanMethod(code) => out.extend_from_slice(code.as_bytes()),
+            Self::Unknown(code) => out.extend_from_slice(code.as_bytes()),
         }
     }
 }
