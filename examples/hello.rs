@@ -9,7 +9,7 @@
 use std::fs;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use finster::dialog::{Dialog, Message, Output};
+use finster::dialog::{Dialog, InitResponse, Message};
 use sec::Secret;
 use serde::Deserialize;
 
@@ -68,12 +68,15 @@ fn main() {
     let creds: Credentials =
         serde_json::from_str(&creds_json).expect("failed to parse credentials");
 
-    // Build dialog and get init message
-    let (init_msg, mut dialog) =
-        Dialog::builder(&creds.bank_code, &creds.user_id, Secret::new(creds.pin)).initialize();
+    // Build dialog
+    let mut dialog =
+        Dialog::builder(&creds.bank_code, &creds.user_id, Secret::new(creds.pin)).build();
+
+    // Create init request
+    let (handle, init_msg) = dialog.init_request();
 
     // Send to bank
-    let decoded = match send(&creds.endpoint, init_msg.reveal()) {
+    let response_bytes = match send(&creds.endpoint, init_msg.reveal()) {
         Ok(data) => data,
         Err(e) => {
             eprintln!("Send error: {}", e);
@@ -81,44 +84,48 @@ fn main() {
         }
     };
 
-    // Handle response through dialog state machine
-    let outputs = match dialog.handle(&decoded) {
-        Ok(outputs) => outputs,
+    // Handle response
+    let responses = match dialog.handle(&response_bytes) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("Dialog error: {}", e);
             return;
         }
     };
 
-    println!("=== Outputs ===");
-    for output in outputs {
-        match output {
-            Output::Initialized {
-                system_id,
-                bank_name,
-            } => {
-                println!("Initialized: system_id={}", system_id);
-                if let Some(name) = bank_name {
-                    println!("  bank={}", name);
-                }
+    // Print global codes
+    println!("=== Global Codes ===");
+    for code in &responses.global_codes {
+        println!("  {:?} {} - {}", code.severity, code.code, code.text);
+    }
+    println!();
+
+    // Extract typed init response
+    match responses.get(&handle) {
+        Ok(InitResponse {
+            system_id,
+            bank_name,
+            codes,
+        }) => {
+            println!("=== Init Response ===");
+            println!("  System ID: {}", system_id);
+            if let Some(name) = bank_name {
+                println!("  Bank: {}", name);
             }
-            Output::Ended => {
-                println!("Ended");
-            }
-            Output::Message {
-                code,
-                text,
-                reference,
-            } => {
-                if let Some(r) = reference {
-                    println!("Message[{}]: {} - {}", r, code, text);
-                } else {
-                    println!("Message: {} - {}", code, text);
-                }
-            }
-            Output::UnknownSegment(seg) => {
-                println!("Unknown: {}", seg.seg_type());
+            println!("  Codes:");
+            for code in codes {
+                println!("    {:?} {} - {}", code.severity, code.code, code.text);
             }
         }
+        Err(e) => {
+            eprintln!("Init error: {}", e);
+        }
+    }
+
+    // Show unreferenced segments (BPD, etc.)
+    println!();
+    println!("=== Unreferenced Segments ===");
+    for seg in responses.unreferenced() {
+        println!("  {}", seg.seg_type());
     }
 }
