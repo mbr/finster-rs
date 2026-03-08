@@ -1,13 +1,52 @@
 //! Dialog initialization request and response.
 
+use crate::PRODUCT_ID;
+
 use super::{
     DialogError,
     request::{Request, Response, ResponseCode, ResponseSegments},
 };
 
-/// Dialog initialization request marker.
+/// Dialog initialization request.
 pub struct InitRequest {
-    pub(crate) _private: (),
+    /// Product identifier for HKVVB.
+    product_id: String,
+    /// Product version for HKVVB.
+    product_version: String,
+}
+
+impl InitRequest {
+    /// Creates a new init request with the default product ID.
+    pub fn new() -> Self {
+        Self {
+            product_id: PRODUCT_ID.to_owned(),
+            product_version: "1.0.0".to_owned(),
+        }
+    }
+
+    /// Creates a new init request with a custom product ID.
+    pub fn with_product_id(product_id: impl Into<String>) -> Self {
+        Self {
+            product_id: product_id.into(),
+            product_version: "1.0.0".to_owned(),
+        }
+    }
+
+    /// Returns the product ID.
+    pub(crate) fn product_id(&self) -> &str {
+        &self.product_id
+    }
+
+    /// Returns the product version.
+    pub(crate) fn product_version(&self) -> &str {
+        &self.product_version
+    }
+}
+
+impl Default for InitRequest {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Response to dialog initialization.

@@ -1,21 +1,18 @@
 //! Dialog management for FinTS communication.
 //!
 //! A [`Dialog`] manages the lifecycle of a FinTS session: initialization, business requests, and
-//! termination. Create one using [`Dialog::builder()`], which returns a [`DialogBuilder`].
+//! termination. Create one using [`Dialog::new()`] with a [`DialogConfig`].
 //!
 //! # Example
 //!
 //! ```
-//! use finster::dialog::Dialog;
+//! use finster::dialog::{Dialog, DialogConfig, InitRequest};
 //! use sec::Secret;
 //!
-//! let mut dialog = Dialog::builder(
-//!     "12345678",
-//!     "myuser",
-//!     Secret::new("mypin".to_owned()),
-//! ).build();
+//! let config = DialogConfig::new("12345678", "myuser", Secret::new("mypin".to_owned()));
+//! let dialog = Dialog::new(config);
 //!
-//! let (handle, init_msg) = dialog.init_request();
+//! let (handle, init_msg) = dialog.init_request(&InitRequest::new());
 //! // init_msg is ready to POST to the bank endpoint (after base64 encoding)
 //! assert!(init_msg.reveal().as_bytes().starts_with(b"HNHBK:1:3+"));
 //! ```
@@ -32,7 +29,7 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
-    PRODUCT_ID, parse_message,
+    parse_message,
     segments::{
         Segment, SegmentPayload, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk,
         hnhbs::Hnhbs, hnsha::Hnsha, hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
@@ -192,44 +189,37 @@ impl MessageBuilder {
     }
 }
 
-/// Builder for creating a [`Dialog`].
-pub struct DialogBuilder {
+/// Configuration for creating a [`Dialog`].
+pub struct DialogConfig {
     /// Bank code (BLZ).
     bank_code: String,
     /// User identifier.
     user_id: String,
     /// Authentication PIN.
     pin: Secret<String>,
-    /// Product identifier.
-    product_id: Option<String>,
-    /// Previously obtained system ID.
+    /// Previously obtained system ID, if any.
     system_id: Option<String>,
 }
 
-impl DialogBuilder {
-    /// Sets a custom product ID (defaults to [`PRODUCT_ID`]).
-    pub fn product_id<I: Into<String>>(mut self, id: I) -> Self {
-        self.product_id = Some(id.into());
-        self
+impl DialogConfig {
+    /// Creates a new dialog configuration.
+    pub fn new(
+        bank_code: impl Into<String>,
+        user_id: impl Into<String>,
+        pin: Secret<String>,
+    ) -> Self {
+        Self {
+            bank_code: bank_code.into(),
+            user_id: user_id.into(),
+            pin,
+            system_id: None,
+        }
     }
 
     /// Sets a previously obtained system ID to skip synchronization.
-    pub fn system_id<I: Into<String>>(mut self, id: I) -> Self {
+    pub fn with_system_id(mut self, id: impl Into<String>) -> Self {
         self.system_id = Some(id.into());
         self
-    }
-
-    /// Builds the dialog.
-    pub fn build(self) -> Dialog {
-        Dialog {
-            bank_code: self.bank_code,
-            user_id: self.user_id,
-            pin: self.pin,
-            product_id: self.product_id.unwrap_or_else(|| PRODUCT_ID.to_owned()),
-            system_id: self.system_id,
-            dialog_id: "0".to_owned(),
-            sequencer: Sequencer::new(),
-        }
     }
 }
 
@@ -262,7 +252,7 @@ impl From<ParseError> for DialogError {
 
 /// FinTS dialog.
 ///
-/// Manages message sequencing and dialog IDs. Create via [`Dialog::builder()`].
+/// Manages message sequencing and dialog IDs. Create via [`Dialog::new()`].
 pub struct Dialog {
     /// Bank code (BLZ).
     bank_code: String,
@@ -270,8 +260,6 @@ pub struct Dialog {
     user_id: String,
     /// Authentication PIN.
     pin: Secret<String>,
-    /// Product identifier for HKVVB.
-    product_id: String,
     /// System ID assigned by the bank, or `None` if not yet synchronized.
     system_id: Option<String>,
     /// Dialog ID assigned by the bank, or `"0"` for the initial message.
@@ -281,18 +269,15 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// Creates a new dialog builder with required credentials.
-    pub fn builder(
-        bank_code: impl Into<String>,
-        user_id: impl Into<String>,
-        pin: Secret<String>,
-    ) -> DialogBuilder {
-        DialogBuilder {
-            bank_code: bank_code.into(),
-            user_id: user_id.into(),
-            pin,
-            product_id: None,
-            system_id: None,
+    /// Creates a new dialog from configuration.
+    pub fn new(config: DialogConfig) -> Self {
+        Self {
+            bank_code: config.bank_code,
+            user_id: config.user_id,
+            pin: config.pin,
+            system_id: config.system_id,
+            dialog_id: "0".to_owned(),
+            sequencer: Sequencer::new(),
         }
     }
 
@@ -307,13 +292,14 @@ impl Dialog {
     }
 
     /// Creates the initialization request message.
-    pub fn init_request(&self) -> (Handle<InitRequest>, Secret<Message>) {
-        self.init_request_with(&mut rand::rng(), &jiff::Zoned::now())
+    pub fn init_request(&self, req: &InitRequest) -> (Handle<InitRequest>, Secret<Message>) {
+        self.init_request_with(req, &mut rand::rng(), &jiff::Zoned::now())
     }
 
     /// Creates the initialization request message with provided RNG and timestamp.
     pub fn init_request_with<R: Rng>(
         &self,
+        req: &InitRequest,
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> (Handle<InitRequest>, Secret<Message>) {
@@ -325,7 +311,7 @@ impl Dialog {
             &self.user_id,
             self.system_id_str(),
         ));
-        let seg_vvb = msg.push(Hkvvb::new(&self.product_id, "1.0.0"));
+        let seg_vvb = msg.push(Hkvvb::new(req.product_id(), req.product_version()));
         let seg_syn = if need_sync {
             Some(msg.push(Hksyn::new_system_id()))
         } else {
