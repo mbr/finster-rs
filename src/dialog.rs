@@ -6,15 +6,18 @@
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```
+//! use finster::{BankCode, Dialog, UserId};
+//! use sec::Secret;
+//!
 //! let (init_msg, mut dialog) = Dialog::builder(
 //!     BankCode::new("12345678"),
 //!     UserId::new("myuser"),
 //!     Secret::new("mypin".to_owned()),
 //! ).initialize();
 //!
-//! // Send init_msg to bank, receive response...
-//! let event = dialog.handle(&response)?;
+//! // init_msg is ready to POST to the bank endpoint (after base64 encoding)
+//! assert!(init_msg.starts_with(b"HNHBK:1:3+"));
 //! ```
 
 use sec::Secret;
