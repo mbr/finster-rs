@@ -1,4 +1,4 @@
-//! Dialog state machine for FinTS communication.
+//! Dialog management for FinTS communication.
 //!
 //! A [`Dialog`] manages the lifecycle of a FinTS session: initialization, business requests, and
 //! termination. Create one using [`Dialog::builder()`], which returns a [`DialogBuilder`]. Call
@@ -67,25 +67,11 @@ impl DialogBuilder {
             dialog_id: "0".to_owned(),
             message_number: 1,
             security_ref_number: 1,
-            state: State::AwaitingInit,
         };
 
         let init_msg = dialog.build_init_message();
         (init_msg, dialog)
     }
-}
-
-/// Internal dialog state.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum State {
-    /// Awaiting response to initialization message.
-    AwaitingInit,
-    /// Dialog initialized, ready for business requests.
-    Ready,
-    /// Awaiting response to a business request.
-    AwaitingResponse,
-    /// Dialog has ended.
-    Ended,
 }
 
 /// Events returned by [`Dialog::handle()`].
@@ -109,10 +95,6 @@ pub enum DialogError {
     #[error("parse error: {0}")]
     Parse(#[source] ParseError),
 
-    /// Dialog is in wrong state for this operation.
-    #[error("invalid state for operation")]
-    InvalidState,
-
     /// Response missing expected segment.
     #[error("missing segment: {0}")]
     MissingSegment(&'static str),
@@ -133,10 +115,9 @@ impl From<ParseError> for DialogError {
     }
 }
 
-/// FinTS dialog state machine.
+/// FinTS dialog.
 ///
-/// Manages message sequencing, dialog IDs, and state transitions. Create via
-/// [`Dialog::builder()`].
+/// Manages message sequencing and dialog IDs. Create via [`Dialog::builder()`].
 pub struct Dialog {
     bank_code: String,
     user_id: String,
@@ -146,7 +127,6 @@ pub struct Dialog {
     dialog_id: String,
     message_number: u32,
     security_ref_number: u32,
-    state: State,
 }
 
 impl Dialog {
@@ -171,16 +151,51 @@ impl Dialog {
     }
 
     /// Handles a response from the bank.
+    ///
+    /// Parses the response, checks for errors, updates internal bookkeeping (dialog ID, system ID,
+    /// message number), and returns an [`Output`] based on the response content.
     pub fn handle(&mut self, data: &[u8]) -> Result<Output, DialogError> {
         let segments = parse_message(data)?;
 
-        match self.state {
-            State::AwaitingInit => self.handle_init_response(&segments),
-            State::AwaitingResponse => {
-                todo!("handle business response")
+        // Extract dialog_id from HNHBK
+        if let Some(hnhbk) = segments.iter().find(|s| s.seg_type() == "HNHBK") {
+            if let Some(dialog_id) = hnhbk.de(1, 0) {
+                self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
             }
-            State::Ready | State::Ended => Err(DialogError::InvalidState),
         }
+
+        // Check HIRMG/HIRMS for errors
+        for seg in segments
+            .iter()
+            .filter(|s| s.seg_type() == "HIRMG" || s.seg_type() == "HIRMS")
+        {
+            self.check_response_segment(seg)?;
+        }
+
+        // Extract system_id from HISYN if present and we don't have one
+        if self.system_id.is_none() {
+            if let Some(hisyn) = segments.iter().find(|s| s.seg_type() == "HISYN") {
+                if let Some(sys_id) = hisyn.de(0, 0) {
+                    self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
+                }
+            }
+        }
+
+        self.message_number += 1;
+
+        // Determine output based on response content
+        if let Some(hibpa) = segments.iter().find(|s| s.seg_type() == "HIBPA") {
+            let bank_name = hibpa
+                .de(1, 0)
+                .map(|b| String::from_utf8_lossy(b).into_owned());
+            return Ok(Output::Initialized {
+                system_id: self.system_id.clone().unwrap_or_else(|| "0".to_owned()),
+                bank_name,
+            });
+        }
+
+        // Default: dialog ended (or unknown response type)
+        Ok(Output::Ended)
     }
 
     /// Builds the initialization message.
@@ -257,51 +272,6 @@ impl Dialog {
         message.extend(body);
 
         message
-    }
-
-    /// Handles the init response.
-    fn handle_init_response(&mut self, segments: &[ParsedSegment]) -> Result<Output, DialogError> {
-        // Extract dialog_id from HNHBK
-        let hnhbk = segments
-            .iter()
-            .find(|s| s.seg_type() == "HNHBK")
-            .ok_or(DialogError::MissingSegment("HNHBK"))?;
-
-        if let Some(dialog_id) = hnhbk.de(1, 0) {
-            self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
-        }
-
-        // Check HIRMG/HIRMS for errors
-        for seg in segments
-            .iter()
-            .filter(|s| s.seg_type() == "HIRMG" || s.seg_type() == "HIRMS")
-        {
-            self.check_response_segment(seg)?;
-        }
-
-        // Extract system_id from HISYN if we requested one
-        if self.system_id.is_none() {
-            if let Some(hisyn) = segments.iter().find(|s| s.seg_type() == "HISYN") {
-                if let Some(sys_id) = hisyn.de(0, 0) {
-                    self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
-                }
-            }
-        }
-
-        // Extract bank name from HIBPA if present
-        let bank_name = segments
-            .iter()
-            .find(|s| s.seg_type() == "HIBPA")
-            .and_then(|s| s.de(1, 0))
-            .map(|b| String::from_utf8_lossy(b).into_owned());
-
-        self.state = State::Ready;
-        self.message_number += 1;
-
-        Ok(Output::Initialized {
-            system_id: self.system_id.clone().unwrap_or_else(|| "0".to_owned()),
-            bank_name,
-        })
     }
 
     /// Checks a response segment for errors.
