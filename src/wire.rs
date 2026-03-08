@@ -1,0 +1,248 @@
+//! Low-level wire format parsing for FinTS messages.
+//!
+//! FinTS uses a text-based delimiter scheme with escape sequences and inline binary data.
+//! This module provides raw types representing the parsed structure without semantic
+//! interpretation.
+
+use thiserror::Error;
+
+/// A raw data element containing uninterpreted bytes.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RawDe(pub Vec<u8>);
+
+/// A raw data element group containing one or more data elements.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RawDeg(pub Vec<RawDe>);
+
+/// A raw segment containing one or more data element groups.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RawSegment(pub Vec<RawDeg>);
+
+/// Errors that can occur during wire format parsing.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum ParseError {
+    /// Escape character `?` at end of input without a following byte.
+    #[error("escape character at end of input")]
+    UnterminatedEscape,
+
+    /// Binary length prefix contains non-digit characters.
+    #[error("invalid binary length: contains non-digit characters")]
+    InvalidBinaryLength,
+
+    /// Binary length prefix not terminated by `@`.
+    #[error("binary length not terminated by '@'")]
+    UnterminatedBinaryLength,
+
+    /// Binary data truncated before the declared length was read.
+    #[error("binary data truncated: expected {expected} bytes, got {got}")]
+    TruncatedBinaryData {
+        /// Number of bytes declared in the length prefix.
+        expected: usize,
+        /// Number of bytes actually available.
+        got: usize,
+    },
+}
+
+/// Parses raw FinTS wire format into segments.
+///
+/// Interprets the delimiter scheme (`'` for segment end, `+` for DEG separator, `:` for DE
+/// separator), handles escape sequences (`?x`), and extracts inline binary data (`@NNN@...`).
+///
+/// # Errors
+///
+/// Returns [`ParseError::UnterminatedEscape`] if input ends with an unescaped `?`.
+/// Returns [`ParseError::InvalidBinaryLength`] if a binary prefix is empty or contains non-digits.
+/// Returns [`ParseError::UnterminatedBinaryLength`] if a binary prefix is not closed with `@`.
+/// Returns [`ParseError::TruncatedBinaryData`] if the input ends before the declared binary length.
+pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
+    let mut segments = Vec::new();
+    let mut current_segment = RawSegment::default();
+    let mut current_deg = RawDeg::default();
+    let mut current_de = RawDe::default();
+
+    // Pushes current DE to current DEG only if it has content or if the DEG already has elements.
+    // This ensures `++` produces an empty DEG rather than a DEG with one empty DE.
+    let finalize_de = |deg: &mut RawDeg, de: &mut RawDe| {
+        if !de.0.is_empty() || !deg.0.is_empty() {
+            deg.0.push(std::mem::take(de));
+        }
+    };
+
+    let mut i = 0;
+    while i < input.len() {
+        match input[i] {
+            b'\'' => {
+                finalize_de(&mut current_deg, &mut current_de);
+                current_segment.0.push(std::mem::take(&mut current_deg));
+                segments.push(std::mem::take(&mut current_segment));
+                i += 1;
+            }
+            b'+' => {
+                finalize_de(&mut current_deg, &mut current_de);
+                current_segment.0.push(std::mem::take(&mut current_deg));
+                i += 1;
+            }
+            b':' => {
+                current_deg.0.push(std::mem::take(&mut current_de));
+                i += 1;
+            }
+            b'?' => {
+                i += 1;
+                if i >= input.len() {
+                    return Err(ParseError::UnterminatedEscape);
+                }
+                current_de.0.push(input[i]);
+                i += 1;
+            }
+            b'@' => {
+                i += 1;
+                let start = i;
+                while i < input.len() && input[i] != b'@' {
+                    if !input[i].is_ascii_digit() {
+                        return Err(ParseError::InvalidBinaryLength);
+                    }
+                    i += 1;
+                }
+                if i >= input.len() {
+                    return Err(ParseError::UnterminatedBinaryLength);
+                }
+                let length_str =
+                    std::str::from_utf8(&input[start..i]).expect("validated as ASCII digits");
+                let length: usize = length_str
+                    .parse()
+                    .map_err(|_| ParseError::InvalidBinaryLength)?;
+                i += 1; // skip closing @
+                if i + length > input.len() {
+                    return Err(ParseError::TruncatedBinaryData {
+                        expected: length,
+                        got: input.len() - i,
+                    });
+                }
+                current_de.0.extend_from_slice(&input[i..i + length]);
+                i += length;
+            }
+            b => {
+                current_de.0.push(b);
+                i += 1;
+            }
+        }
+    }
+
+    Ok(segments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ParseError, RawDe, RawDeg, RawSegment, parse_segments};
+
+    fn de(bytes: &[u8]) -> RawDe {
+        RawDe(bytes.to_vec())
+    }
+
+    fn deg(des: &[&[u8]]) -> RawDeg {
+        RawDeg(des.iter().map(|d| de(d)).collect())
+    }
+
+    fn seg(degs: &[&[&[u8]]]) -> RawSegment {
+        RawSegment(degs.iter().map(|d| deg(d)).collect())
+    }
+
+    #[test]
+    fn parses_simple_segment() {
+        let input = b"HNHBK:1:3+data'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"HNHBK", b"1", b"3"], &[b"data"]])]);
+    }
+
+    #[test]
+    fn handles_escaped_delimiters() {
+        let input = b"a?+b?:c?'d??e'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"a+b:c'd?e"]])]);
+    }
+
+    #[test]
+    fn parses_binary_data() {
+        let input = b"prefix+@5@hello+suffix'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(
+            result,
+            vec![seg(&[&[b"prefix"], &[b"hello"], &[b"suffix"]])]
+        );
+    }
+
+    #[test]
+    fn binary_data_preserves_delimiters() {
+        let input = b"@7@a+b:c'd'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"a+b:c'd"]])]);
+    }
+
+    #[test]
+    fn error_on_unterminated_escape() {
+        let input = b"abc?";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::UnterminatedEscape));
+    }
+
+    #[test]
+    fn error_on_invalid_binary_length() {
+        let input = b"@12x@data'";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::InvalidBinaryLength));
+    }
+
+    #[test]
+    fn error_on_unterminated_binary_length() {
+        let input = b"@123";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::UnterminatedBinaryLength));
+    }
+
+    #[test]
+    fn error_on_truncated_binary_data() {
+        let input = b"@10@hello";
+        let result = parse_segments(input);
+        assert_eq!(
+            result,
+            Err(ParseError::TruncatedBinaryData {
+                expected: 10,
+                got: 5
+            })
+        );
+    }
+
+    #[test]
+    fn parses_multiple_segments() {
+        let input = b"SEG1:1:2'SEG2:3:4+data'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(
+            result,
+            vec![
+                seg(&[&[b"SEG1", b"1", b"2"]]),
+                seg(&[&[b"SEG2", b"3", b"4"], &[b"data"]]),
+            ]
+        );
+    }
+
+    #[test]
+    fn handles_empty_elements() {
+        let input = b"a::b++c'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"a", b"", b"b"], &[], &[b"c"]])]);
+    }
+
+    #[test]
+    fn parses_zero_length_binary() {
+        let input = b"a:@0@'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"a", b""]])]);
+    }
+
+    #[test]
+    fn error_on_empty_binary_length() {
+        let input = b"@@'";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::InvalidBinaryLength));
+    }
+}
