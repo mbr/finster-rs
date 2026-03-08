@@ -57,14 +57,19 @@ impl SecurityRole {
     }
 }
 
-/// Security identification details for message sender.
+/// Identifies the party responsible for a security operation (signing or encryption).
+///
+/// Used in HNVSK and HNSHK segments to identify who created the signature or encryption. For
+/// software clients using PIN/TAN, this typically contains the ISS role, no CID, and either "0"
+/// (first connection) or a bank-assigned system ID (subsequent connections).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SecurityIdDetails {
-    /// Security party role.
+    /// Party's role in the security operation.
     pub role: SecurityRole,
-    /// Card identification (CID), empty for software-based authentication.
+    /// Card identification for chipcard-based auth, empty for software clients.
     pub cid: Option<Vec<u8>>,
-    /// System identifier assigned by the bank.
+    /// Persistent system identifier. Use "0" on first connection; the bank assigns an ID to
+    /// reuse in future sessions.
     pub system_id: String,
 }
 
