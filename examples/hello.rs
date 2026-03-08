@@ -9,9 +9,34 @@
 use std::fs;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use finster::dialog::{Dialog, Output};
+use finster::dialog::{Dialog, Message, Output};
 use sec::Secret;
 use serde::Deserialize;
+
+/// Sends a FinTS message to a bank endpoint and returns the decoded response.
+fn send(endpoint: &str, msg: &Message) -> Result<Vec<u8>, String> {
+    let encoded = BASE64.encode(msg.as_bytes());
+    let client = reqwest::blocking::Client::new();
+    let response = client
+        .post(endpoint)
+        .header("Content-Type", "text/plain")
+        .body(encoded)
+        .send()
+        .map_err(|e| format!("request failed: {}", e))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .map_err(|e| format!("failed to read response: {}", e))?;
+
+    if !status.is_success() {
+        return Err(format!("HTTP {}: {}", status, body));
+    }
+
+    BASE64
+        .decode(&body)
+        .map_err(|e| format!("base64 decode failed: {}", e))
+}
 
 /// Credentials loaded from JSON file.
 #[derive(Deserialize)]
@@ -41,54 +66,36 @@ fn main() {
     println!("{:?}", init_msg.reveal());
     println!();
 
-    // Base64 encode and send to bank
-    let encoded = BASE64.encode(init_msg.reveal().as_bytes());
-    let client = reqwest::blocking::Client::new();
-    let response = client
-        .post(&creds.endpoint)
-        .header("Content-Type", "text/plain")
-        .body(encoded)
-        .send()
-        .expect("failed to send request");
+    // Send to bank
+    let decoded = match send(&creds.endpoint, init_msg.reveal()) {
+        Ok(data) => data,
+        Err(e) => {
+            eprintln!("Send error: {}", e);
+            return;
+        }
+    };
 
-    let status = response.status();
-    let body = response.text().expect("failed to read response body");
+    println!("=== Response ===");
+    println!("{}", String::from_utf8_lossy(&decoded));
+    println!();
 
-    println!("=== Response (HTTP {}) ===", status);
-
-    if status.is_success() {
-        // Base64 decode
-        match BASE64.decode(&body) {
-            Ok(decoded) => {
-                println!("{}", String::from_utf8_lossy(&decoded));
-                println!();
-
-                // Handle response through dialog state machine
-                match dialog.handle(&decoded) {
-                    Ok(Output::Initialized {
-                        system_id,
-                        bank_name,
-                    }) => {
-                        println!("=== Dialog Initialized ===");
-                        println!("  System ID: {}", system_id);
-                        if let Some(name) = bank_name {
-                            println!("  Bank: {}", name);
-                        }
-                    }
-                    Ok(other) => {
-                        println!("Unexpected output: {:?}", other);
-                    }
-                    Err(e) => {
-                        eprintln!("Dialog error: {}", e);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("Base64 decode error: {}", e);
-                println!("Raw response: {}", body);
+    // Handle response through dialog state machine
+    match dialog.handle(&decoded) {
+        Ok(Output::Initialized {
+            system_id,
+            bank_name,
+        }) => {
+            println!("=== Dialog Initialized ===");
+            println!("  System ID: {}", system_id);
+            if let Some(name) = bank_name {
+                println!("  Bank: {}", name);
             }
         }
-    } else {
-        println!("{}", body);
+        Ok(other) => {
+            println!("Unexpected output: {:?}", other);
+        }
+        Err(e) => {
+            eprintln!("Dialog error: {}", e);
+        }
     }
 }
