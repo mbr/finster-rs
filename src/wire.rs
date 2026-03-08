@@ -6,6 +6,9 @@
 
 use thiserror::Error;
 
+/// Maximum allowed length for binary data in bytes (100 MB).
+pub const MAX_BINARY_LENGTH: usize = 100 * 1024 * 1024;
+
 /// A raw data element containing uninterpreted bytes.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RawDe(pub Vec<u8>);
@@ -25,9 +28,13 @@ pub enum ParseError {
     #[error("escape character at end of input")]
     UnterminatedEscape,
 
-    /// Binary length prefix contains non-digit characters.
-    #[error("invalid binary length: contains non-digit characters")]
+    /// Binary length prefix contains non-digit characters or overflows.
+    #[error("invalid binary length")]
     InvalidBinaryLength,
+
+    /// Binary data exceeds [`MAX_BINARY_LENGTH`].
+    #[error("binary data exceeds maximum allowed length")]
+    BinaryDataTooLarge,
 
     /// Binary length prefix not terminated by `@`.
     #[error("binary length not terminated by '@'")]
@@ -116,6 +123,9 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
                 let length: usize = length_str
                     .parse()
                     .map_err(|_| ParseError::InvalidBinaryLength)?;
+                if length > MAX_BINARY_LENGTH {
+                    return Err(ParseError::BinaryDataTooLarge);
+                }
                 i += 1; // skip closing @
                 if i + length > input.len() {
                     return Err(ParseError::TruncatedBinaryData {
@@ -274,5 +284,12 @@ mod tests {
         let input = b":+'";
         let result = parse_segments(input).expect("parse failed");
         assert_eq!(result, vec![seg(&[&[b"", b""], &[]])]);
+    }
+
+    #[test]
+    fn error_on_binary_data_too_large() {
+        let input = b"@104857601@";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::BinaryDataTooLarge));
     }
 }
