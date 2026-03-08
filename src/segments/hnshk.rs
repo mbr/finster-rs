@@ -112,7 +112,7 @@ impl Default for HashAlgorithm {
 
 impl WriteDeg for HashAlgorithm {
     fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.usage).de(&self.algorithm).de(&self.param);
+        deg.de(self.usage).de(self.algorithm).de(self.param);
     }
 }
 
@@ -196,7 +196,7 @@ impl Default for SignatureAlgorithm {
 
 impl WriteDeg for SignatureAlgorithm {
     fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.usage).de(&self.algorithm).de(&self.mode);
+        deg.de(self.usage).de(self.algorithm).de(self.mode);
     }
 }
 
@@ -276,8 +276,8 @@ impl SegmentPayload for Hnshk {
         seg.write_deg(&self.security_profile);
         seg.deg().de(&self.security_function);
         seg.deg().de(&self.security_reference);
-        seg.deg().de(&self.security_area);
-        seg.deg().de(&self.security_role);
+        seg.deg().de(self.security_area);
+        seg.deg().de(self.security_role);
         seg.write_deg(&self.security_id_details);
         seg.deg().de(self.security_ref_number);
         seg.write_deg(&self.security_datetime);

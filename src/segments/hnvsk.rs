@@ -180,13 +180,13 @@ impl Default for EncryptionAlgorithm {
 
 impl WriteDeg for EncryptionAlgorithm {
     fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.usage)
-            .de(&self.mode)
-            .de(&self.algorithm)
+        deg.de(self.usage)
+            .de(self.mode)
+            .de(self.algorithm)
             .de(self.iv.as_slice())
-            .de(&self.key_derivation)
-            .de(&self.param_type)
-            .de(&self.param_name);
+            .de(self.key_derivation)
+            .de(self.param_type)
+            .de(self.param_name);
     }
 }
 
@@ -252,12 +252,12 @@ impl SegmentPayload for Hnvsk {
     fn write(&self, seg: &mut SegmentWriter) {
         seg.write_deg(&self.security_profile);
         seg.deg().de(&self.security_function);
-        seg.deg().de(&self.security_role);
+        seg.deg().de(self.security_role);
         seg.write_deg(&self.security_id_details);
         seg.write_deg(&self.security_datetime);
         seg.write_deg(&self.encryption_algorithm);
         seg.write_deg(&self.key_name);
-        seg.deg().de(&self.compression_function);
+        seg.deg().de(self.compression_function);
     }
 }
 

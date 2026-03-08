@@ -84,7 +84,7 @@ impl SecurityIdDetails {
 
 impl WriteDeg for SecurityIdDetails {
     fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.role);
+        deg.de(self.role);
         match &self.cid {
             Some(cid) => deg.de(cid.as_slice()),
             None => deg.de(""),
@@ -147,7 +147,7 @@ impl WriteDeg for SecurityDatetime {
             self.datetime.minute(),
             self.datetime.second()
         );
-        deg.de(&self.datetime_type).de(&date_str).de(&time_str);
+        deg.de(self.datetime_type).de(&date_str).de(&time_str);
     }
 }
 
@@ -220,7 +220,7 @@ impl WriteDeg for KeyName {
         deg.de(&self.country)
             .de(&self.bank_code)
             .de(&self.user_id)
-            .de(&self.key_type)
+            .de(self.key_type)
             .de(self.key_num)
             .de(self.key_version);
     }
