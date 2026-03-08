@@ -3,6 +3,12 @@
 pub mod segments;
 pub mod wire;
 
+/// Registered FinTS product ID from libfintx.
+///
+/// Product IDs must be registered with Die Deutsche Kreditwirtschaft. This ID is borrowed from
+/// the libfintx project (<https://github.com/iamtorsten/libfintx>).
+pub const PRODUCT_ID: &str = "9FA6681DEC0CF3046BFC2F8A6";
+
 pub use wire::{ParseError, ParsedSegment};
 
 /// Parses a FinTS message into a sequence of parsed segments.

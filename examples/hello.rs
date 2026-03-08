@@ -10,7 +10,7 @@ use std::fs;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use finster::{
-    parse_message,
+    PRODUCT_ID, parse_message,
     segments::{
         Segment, hkidn::Hkidn, hkvvb::Hkvvb, hnhbk::Hnhbk, hnhbs::Hnhbs, hnsha::Hnsha,
         hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
@@ -51,7 +51,7 @@ fn build_init_message(creds: &Credentials) -> Vec<u8> {
         datetime,
     );
     let hkidn = Hkidn::new(3, &creds.bank_code, &creds.user_id, system_id);
-    let hkvvb = Hkvvb::new(4, "finster", env!("CARGO_PKG_VERSION"));
+    let hkvvb = Hkvvb::new(4, PRODUCT_ID, "1.0.0");
     let hnsha = Hnsha::pin_only(5, &security_reference, &creds.pin);
 
     let mut inner = Vec::new();
