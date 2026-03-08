@@ -60,19 +60,4 @@ impl<T: SegmentPayload> Segment<T> {
     pub fn write(&self, out: &mut Vec<u8>) {
         self.inner.write(self.seg_num, out);
     }
-
-    /// Serializes to a [`RawSegment`].
-    ///
-    /// Prefer [`Segment::write()`] for serialization. This method is useful for inspection or when
-    /// a [`RawSegment`] is specifically needed.
-    pub fn to_raw(&self) -> RawSegment {
-        let header = RawDeg(vec![
-            RawDe(T::TYPE.as_bytes().to_vec()),
-            RawDe(self.seg_num.to_string().into_bytes()),
-            RawDe(T::VERSION.to_string().into_bytes()),
-        ]);
-        let mut degs = vec![header];
-        degs.extend(self.inner.to_degs());
-        RawSegment(degs)
-    }
 }
