@@ -7,7 +7,10 @@
 use super::deg::{
     KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, SecurityRole, UserSignature,
 };
-use crate::wire::{RawDe, RawDeg, RawSegment};
+use crate::{
+    segments::Segment,
+    wire::{RawDe, RawDeg},
+};
 
 /// Security function code for encryption or signature operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,30 +77,6 @@ impl CompressionFunction {
         }
     }
 }
-
-/// Segment type identifier for encryption header.
-pub const HNVSK_TYPE: &str = "HNVSK";
-
-/// Segment version for `HNVSK`.
-pub const HNVSK_VERSION: u16 = 3;
-
-/// Segment type identifier for encrypted data.
-pub const HNVSD_TYPE: &str = "HNVSD";
-
-/// Segment version for `HNVSD`.
-pub const HNVSD_VERSION: u16 = 1;
-
-/// Segment type identifier for signature header.
-pub const HNSHK_TYPE: &str = "HNSHK";
-
-/// Segment version for `HNSHK`.
-pub const HNSHK_VERSION: u16 = 4;
-
-/// Segment type identifier for signature footer.
-pub const HNSHA_TYPE: &str = "HNSHA";
-
-/// Segment version for `HNSHA`.
-pub const HNSHA_VERSION: u16 = 2;
 
 /// Encryption algorithm usage mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -425,15 +404,18 @@ impl Hnvsk {
             compression_function: CompressionFunction::None,
         }
     }
+}
 
-    /// Serializes to a raw segment.
-    pub fn to_raw(&self) -> RawSegment {
-        RawSegment(vec![
-            RawDeg(vec![
-                RawDe(HNVSK_TYPE.as_bytes().to_vec()),
-                RawDe(self.seg_num.to_string().into_bytes()),
-                RawDe(HNVSK_VERSION.to_string().into_bytes()),
-            ]),
+impl Segment for Hnvsk {
+    const TYPE: &'static str = "HNVSK";
+    const VERSION: u16 = 3;
+
+    fn seg_num(&self) -> u16 {
+        self.seg_num
+    }
+
+    fn to_degs(&self) -> Vec<RawDeg> {
+        vec![
             self.security_profile.to_deg(),
             RawDeg(vec![RawDe(self.security_function.as_bytes().to_vec())]),
             RawDeg(vec![RawDe(self.security_role.as_bytes().to_vec())]),
@@ -442,7 +424,7 @@ impl Hnvsk {
             self.encryption_algorithm.to_deg(),
             self.key_name.to_deg(),
             RawDeg(vec![RawDe(self.compression_function.as_bytes().to_vec())]),
-        ])
+        ]
     }
 }
 
@@ -450,6 +432,9 @@ impl Hnvsk {
 ///
 /// Contains the serialized inner segments as binary data. Uses special binary format (`@NNN@`)
 /// rather than escaped text.
+///
+/// Unlike other segments, `HNVSD` does not implement [`Segment`] because its payload requires
+/// binary encoding. Use [`Hnvsd::write()`] directly instead of `to_raw().write()`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsd {
     /// Segment number (typically 999).
@@ -459,6 +444,12 @@ pub struct Hnvsd {
 }
 
 impl Hnvsd {
+    /// Segment type identifier.
+    pub const TYPE: &'static str = "HNVSD";
+
+    /// Segment version.
+    pub const VERSION: u16 = 1;
+
     /// Creates an encrypted data container with the given inner segments.
     pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Self {
         Self {
@@ -474,14 +465,14 @@ impl Hnvsd {
 
     /// Writes the segment to the output buffer using binary format for inner data.
     ///
-    /// Unlike other segments that use `to_raw().write()`, `HNVSD` must use binary format
+    /// Unlike other segments that use [`Segment::to_raw()`], `HNVSD` must use binary format
     /// (`@NNN@data`) for the inner segments to preserve delimiters without escaping.
     pub fn write(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(HNVSD_TYPE.as_bytes());
+        out.extend_from_slice(Self::TYPE.as_bytes());
         out.push(b':');
         out.extend_from_slice(self.seg_num.to_string().as_bytes());
         out.push(b':');
-        out.extend_from_slice(HNVSD_VERSION.to_string().as_bytes());
+        out.extend_from_slice(Self::VERSION.to_string().as_bytes());
         out.push(b'+');
 
         out.push(b'@');
@@ -563,15 +554,18 @@ impl Hnshk {
             key_name: KeyName::signature(&bank_code, &user_id),
         }
     }
+}
 
-    /// Serializes to a raw segment.
-    pub fn to_raw(&self) -> RawSegment {
-        RawSegment(vec![
-            RawDeg(vec![
-                RawDe(HNSHK_TYPE.as_bytes().to_vec()),
-                RawDe(self.seg_num.to_string().into_bytes()),
-                RawDe(HNSHK_VERSION.to_string().into_bytes()),
-            ]),
+impl Segment for Hnshk {
+    const TYPE: &'static str = "HNSHK";
+    const VERSION: u16 = 4;
+
+    fn seg_num(&self) -> u16 {
+        self.seg_num
+    }
+
+    fn to_degs(&self) -> Vec<RawDeg> {
+        vec![
             self.security_profile.to_deg(),
             RawDeg(vec![RawDe(self.security_function.as_bytes().to_vec())]),
             RawDeg(vec![RawDe(self.security_reference.as_bytes().to_vec())]),
@@ -585,7 +579,7 @@ impl Hnshk {
             self.hash_algorithm.to_deg(),
             self.signature_algorithm.to_deg(),
             self.key_name.to_deg(),
-        ])
+        ]
     }
 }
 
@@ -633,31 +627,32 @@ impl Hnsha {
             user_signature: UserSignature::with_tan(pin, tan),
         }
     }
+}
 
-    /// Serializes to a raw segment.
-    pub fn to_raw(&self) -> RawSegment {
-        let degs = vec![
-            RawDeg(vec![
-                RawDe(HNSHA_TYPE.as_bytes().to_vec()),
-                RawDe(self.seg_num.to_string().into_bytes()),
-                RawDe(HNSHA_VERSION.to_string().into_bytes()),
-            ]),
+impl Segment for Hnsha {
+    const TYPE: &'static str = "HNSHA";
+    const VERSION: u16 = 2;
+
+    fn seg_num(&self) -> u16 {
+        self.seg_num
+    }
+
+    fn to_degs(&self) -> Vec<RawDeg> {
+        vec![
             RawDeg(vec![RawDe(self.security_reference.as_bytes().to_vec())]),
             match &self.validation_result {
                 Some(data) => RawDeg(vec![RawDe(data.clone())]),
                 None => RawDeg(Vec::new()),
             },
             self.user_signature.to_deg(),
-        ];
-
-        RawSegment(degs)
+        ]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Hnsha, Hnshk, Hnvsd, Hnvsk};
-    use crate::wire::parse_segments;
+    use crate::{segments::Segment, wire::parse_segments};
 
     #[test]
     fn hnvsk_serializes_to_wire_format() {

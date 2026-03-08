@@ -3,19 +3,10 @@
 //! Every FinTS message begins with `HNHBK` (header) and ends with `HNHBS` (trailer). These
 //! segments frame the message and provide routing/sequencing information.
 
-use crate::wire::{RawDe, RawDeg, RawSegment};
-
-/// Segment type identifier for message header.
-pub const HNHBK_TYPE: &str = "HNHBK";
-
-/// Segment version for `HNHBK`.
-pub const HNHBK_VERSION: u16 = 3;
-
-/// Segment type identifier for message trailer.
-pub const HNHBS_TYPE: &str = "HNHBS";
-
-/// Segment version for `HNHBS`.
-pub const HNHBS_VERSION: u16 = 1;
+use crate::{
+    segments::Segment,
+    wire::{RawDe, RawDeg},
+};
 
 /// Message header segment (`HNHBK` version 3).
 ///
@@ -40,8 +31,8 @@ pub struct Hnhbk {
 impl Hnhbk {
     /// Creates a new message header.
     ///
-    /// The `body_len` is the serialized length of all segments following this header (HNVSK,
-    /// HNVSD, HNHBS). The total message size is computed automatically.
+    /// The `body_len` is the serialized length of all segments following this header (`HNVSK`,
+    /// `HNVSD`, `HNHBS`). The total message size is computed automatically.
     ///
     /// The `dialog_id` should be `"0"` for the first message, then use the bank-assigned ID.
     pub fn new<T: Into<String>>(dialog_id: T, message_number: u16, body_len: usize) -> Self {
@@ -61,25 +52,24 @@ impl Hnhbk {
             ..placeholder
         }
     }
+}
 
-    /// Serializes to a raw segment.
-    pub fn to_raw(&self) -> RawSegment {
-        let header = RawDeg(vec![
-            RawDe(HNHBK_TYPE.as_bytes().to_vec()),
-            RawDe(self.seg_num.to_string().into_bytes()),
-            RawDe(HNHBK_VERSION.to_string().into_bytes()),
-        ]);
+impl Segment for Hnhbk {
+    const TYPE: &'static str = "HNHBK";
+    const VERSION: u16 = 3;
 
+    fn seg_num(&self) -> u16 {
+        self.seg_num
+    }
+
+    fn to_degs(&self) -> Vec<RawDeg> {
         let size_str = format!("{:012}", self.message_size);
-        let size_deg = RawDeg(vec![RawDe(size_str.into_bytes())]);
-
-        let version_deg = RawDeg(vec![RawDe(self.hbci_version.to_string().into_bytes())]);
-
-        let dialog_deg = RawDeg(vec![RawDe(self.dialog_id.as_bytes().to_vec())]);
-
-        let msg_num_deg = RawDeg(vec![RawDe(self.message_number.to_string().into_bytes())]);
-
-        let mut degs = vec![header, size_deg, version_deg, dialog_deg, msg_num_deg];
+        let mut degs = vec![
+            RawDeg(vec![RawDe(size_str.into_bytes())]),
+            RawDeg(vec![RawDe(self.hbci_version.to_string().into_bytes())]),
+            RawDeg(vec![RawDe(self.dialog_id.as_bytes().to_vec())]),
+            RawDeg(vec![RawDe(self.message_number.to_string().into_bytes())]),
+        ];
 
         if let Some((ref_num, ref_dialog)) = &self.reference_message {
             degs.push(RawDeg(vec![
@@ -88,7 +78,7 @@ impl Hnhbk {
             ]));
         }
 
-        RawSegment(degs)
+        degs
     }
 }
 
@@ -112,24 +102,27 @@ impl Hnhbs {
             message_number,
         }
     }
+}
 
-    /// Serializes to a raw segment.
-    pub fn to_raw(&self) -> RawSegment {
-        RawSegment(vec![
-            RawDeg(vec![
-                RawDe(HNHBS_TYPE.as_bytes().to_vec()),
-                RawDe(self.seg_num.to_string().into_bytes()),
-                RawDe(HNHBS_VERSION.to_string().into_bytes()),
-            ]),
-            RawDeg(vec![RawDe(self.message_number.to_string().into_bytes())]),
-        ])
+impl Segment for Hnhbs {
+    const TYPE: &'static str = "HNHBS";
+    const VERSION: u16 = 1;
+
+    fn seg_num(&self) -> u16 {
+        self.seg_num
+    }
+
+    fn to_degs(&self) -> Vec<RawDeg> {
+        vec![RawDeg(vec![RawDe(
+            self.message_number.to_string().into_bytes(),
+        )])]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Hnhbk, Hnhbs};
-    use crate::wire::parse_segments;
+    use crate::{segments::Segment, wire::parse_segments};
 
     #[test]
     fn hnhbk_serializes_to_wire_format() {
