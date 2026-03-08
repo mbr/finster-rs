@@ -161,14 +161,24 @@ impl Dialog {
     /// Parses the response, checks for errors, updates internal bookkeeping (dialog ID, system ID,
     /// message number), and returns an [`Output`] based on the response content.
     pub fn handle(&mut self, data: &[u8]) -> Result<Output, DialogError> {
-        let segments = parse_message(data)?;
+        let outer_segments = parse_message(data)?;
 
-        // Extract dialog_id from HNHBK
-        if let Some(hnhbk) = segments.iter().find(|s| s.seg_type() == "HNHBK") {
+        // Extract dialog_id from HNHBK (outer)
+        if let Some(hnhbk) = outer_segments.iter().find(|s| s.seg_type() == "HNHBK") {
             if let Some(dialog_id) = hnhbk.de(1, 0) {
                 self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
             }
         }
+
+        // Extract inner segments from HNVSD
+        let hnvsd = outer_segments
+            .iter()
+            .find(|s| s.seg_type() == "HNVSD")
+            .ok_or(DialogError::MissingSegment("HNVSD"))?;
+        let inner_data = hnvsd
+            .de(0, 0)
+            .ok_or(DialogError::MissingSegment("HNVSD data"))?;
+        let segments = parse_message(inner_data)?;
 
         // Check HIRMG/HIRMS for errors
         for seg in segments
@@ -192,7 +202,7 @@ impl Dialog {
         // Determine output based on response content
         if let Some(hibpa) = segments.iter().find(|s| s.seg_type() == "HIBPA") {
             let bank_name = hibpa
-                .de(1, 0)
+                .de(2, 0)
                 .map(|b| String::from_utf8_lossy(b).into_owned());
             return Ok(Output::Initialized {
                 system_id: self.system_id.clone().unwrap_or_else(|| "0".to_owned()),
