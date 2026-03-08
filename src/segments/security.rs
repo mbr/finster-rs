@@ -4,8 +4,76 @@
 //! and signature (HNSHK/HNSHA) segments. For PIN/TAN over HTTPS, the encryption is nominal
 //! (dummy values) since transport security is provided by TLS.
 
-use super::deg::{KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, UserSignature};
+use super::deg::{
+    KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, SecurityRole, UserSignature,
+};
 use crate::wire::{RawDe, RawDeg, RawSegment};
+
+/// Security function code for encryption or signature operations.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SecurityFunction {
+    /// One-step PIN authentication (code "999").
+    OneStep,
+    /// Dummy encryption function (code "998").
+    DummyEncryption,
+    /// Two-step TAN method with bank-specific code.
+    TanMethod(String),
+    /// Unrecognized function from bank response.
+    Unknown(String),
+}
+
+impl SecurityFunction {
+    /// Returns the wire format code.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::OneStep => b"999",
+            Self::DummyEncryption => b"998",
+            Self::TanMethod(code) => code.as_bytes(),
+            Self::Unknown(code) => code.as_bytes(),
+        }
+    }
+}
+
+/// Security application area.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecurityArea {
+    /// Signature header and message (code "1").
+    Shm,
+    /// Signature header only (code "2").
+    Shh,
+    /// Unrecognized area from bank response.
+    Unknown(u8),
+}
+
+impl SecurityArea {
+    /// Returns the wire format code.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Shm => b"1",
+            Self::Shh => b"2",
+            Self::Unknown(code) => std::slice::from_ref(code),
+        }
+    }
+}
+
+/// Compression function for message data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CompressionFunction {
+    /// No compression (code "0").
+    None,
+    /// Unrecognized compression from bank response.
+    Unknown(u8),
+}
+
+impl CompressionFunction {
+    /// Returns the wire format code.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::None => b"0",
+            Self::Unknown(code) => std::slice::from_ref(code),
+        }
+    }
+}
 
 /// Segment type identifier for encryption header.
 pub const HNVSK_TYPE: &str = "HNVSK";
@@ -31,37 +99,127 @@ pub const HNSHA_TYPE: &str = "HNSHA";
 /// Segment version for HNSHA.
 pub const HNSHA_VERSION: u16 = 2;
 
+/// Encryption algorithm usage mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EncryptionUsage {
+    /// Owner symmetric (code "2").
+    OwnerSymmetric,
+}
+
+impl EncryptionUsage {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::OwnerSymmetric => b"2",
+        }
+    }
+}
+
+/// Encryption operation mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EncryptionMode {
+    /// CBC mode (code "2").
+    Cbc,
+}
+
+impl EncryptionMode {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Cbc => b"2",
+        }
+    }
+}
+
+/// Encryption algorithm identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EncryptionAlgorithmId {
+    /// 2-Key-Triple-DES, used as dummy for PIN/TAN (code "13").
+    TwoKeyTripleDes,
+}
+
+impl EncryptionAlgorithmId {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::TwoKeyTripleDes => b"13",
+        }
+    }
+}
+
+/// Key derivation method.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KeyDerivation {
+    /// No derivation (code "5").
+    None,
+}
+
+impl KeyDerivation {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::None => b"5",
+        }
+    }
+}
+
+/// Algorithm parameter type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AlgorithmParamType {
+    /// Initialization vector (code "1").
+    Iv,
+}
+
+impl AlgorithmParamType {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Iv => b"1",
+        }
+    }
+}
+
+/// Algorithm parameter name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AlgorithmParamName {
+    /// Standard (code "1").
+    Standard,
+}
+
+impl AlgorithmParamName {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Standard => b"1",
+        }
+    }
+}
+
 /// Dummy encryption algorithm parameters for PIN/TAN mode.
 ///
 /// These values indicate no actual encryption is performed (security via TLS transport).
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct EncryptionAlgorithm {
-    /// Algorithm usage ("2" = owner symmetric).
-    usage: String,
-    /// Operation mode ("2" = CBC).
-    mode: String,
-    /// Algorithm identifier ("13" = 2-Key-Triple-DES, dummy).
-    algorithm: String,
+    /// Algorithm usage.
+    usage: EncryptionUsage,
+    /// Operation mode.
+    mode: EncryptionMode,
+    /// Algorithm identifier.
+    algorithm: EncryptionAlgorithmId,
     /// Initialization vector (8 bytes, all zeros for dummy).
     iv: Vec<u8>,
-    /// Key derivation ("5" = no derivation).
-    key_derivation: String,
-    /// Algorithm parameter type ("1" = IV).
-    param_type: String,
-    /// Algorithm parameter name ("1" = standard).
-    param_name: String,
+    /// Key derivation method.
+    key_derivation: KeyDerivation,
+    /// Algorithm parameter type.
+    param_type: AlgorithmParamType,
+    /// Algorithm parameter name.
+    param_name: AlgorithmParamName,
 }
 
 impl Default for EncryptionAlgorithm {
     fn default() -> Self {
         Self {
-            usage: "2".to_owned(),
-            mode: "2".to_owned(),
-            algorithm: "13".to_owned(),
+            usage: EncryptionUsage::OwnerSymmetric,
+            mode: EncryptionMode::Cbc,
+            algorithm: EncryptionAlgorithmId::TwoKeyTripleDes,
             iv: vec![0; 8],
-            key_derivation: "5".to_owned(),
-            param_type: "1".to_owned(),
-            param_name: "1".to_owned(),
+            key_derivation: KeyDerivation::None,
+            param_type: AlgorithmParamType::Iv,
+            param_name: AlgorithmParamName::Standard,
         }
     }
 }
@@ -80,23 +238,53 @@ impl EncryptionAlgorithm {
     }
 }
 
+/// Hash algorithm usage mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HashUsage {
+    /// Owner hash (code "1").
+    OwnerHash,
+}
+
+impl HashUsage {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::OwnerHash => b"1",
+        }
+    }
+}
+
+/// Hash algorithm identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HashAlgorithmId {
+    /// PIN/TAN dummy (code "999").
+    PinTanDummy,
+}
+
+impl HashAlgorithmId {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::PinTanDummy => b"999",
+        }
+    }
+}
+
 /// Dummy hash algorithm parameters for PIN/TAN mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HashAlgorithm {
-    /// Hash usage ("1" = owner hash).
-    usage: String,
-    /// Hash algorithm ("999" = PIN/TAN dummy).
-    algorithm: String,
-    /// Algorithm parameter ("1" = standard).
-    param: String,
+    /// Hash usage.
+    usage: HashUsage,
+    /// Hash algorithm identifier.
+    algorithm: HashAlgorithmId,
+    /// Algorithm parameter name.
+    param: AlgorithmParamName,
 }
 
 impl Default for HashAlgorithm {
     fn default() -> Self {
         Self {
-            usage: "1".to_owned(),
-            algorithm: "999".to_owned(),
-            param: "1".to_owned(),
+            usage: HashUsage::OwnerHash,
+            algorithm: HashAlgorithmId::PinTanDummy,
+            param: AlgorithmParamName::Standard,
         }
     }
 }
@@ -111,23 +299,68 @@ impl HashAlgorithm {
     }
 }
 
+/// Signature algorithm usage mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SignatureUsage {
+    /// Owner signature (code "6").
+    OwnerSignature,
+}
+
+impl SignatureUsage {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::OwnerSignature => b"6",
+        }
+    }
+}
+
+/// Signature algorithm identifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SignatureAlgorithmId {
+    /// RSA (code "10").
+    Rsa,
+}
+
+impl SignatureAlgorithmId {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Rsa => b"10",
+        }
+    }
+}
+
+/// Signature operation mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SignatureMode {
+    /// ISO 9796-1 (code "16").
+    Iso9796,
+}
+
+impl SignatureMode {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Iso9796 => b"16",
+        }
+    }
+}
+
 /// Signature algorithm parameters for PIN/TAN mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SignatureAlgorithm {
-    /// Algorithm usage ("6" = owner signature).
-    usage: String,
-    /// Algorithm identifier ("10" = RSA, "16" = PIN/TAN dummy).
-    algorithm: String,
-    /// Operation mode ("16" = ISO 9796-1).
-    mode: String,
+    /// Algorithm usage.
+    usage: SignatureUsage,
+    /// Algorithm identifier.
+    algorithm: SignatureAlgorithmId,
+    /// Operation mode.
+    mode: SignatureMode,
 }
 
 impl Default for SignatureAlgorithm {
     fn default() -> Self {
         Self {
-            usage: "6".to_owned(),
-            algorithm: "10".to_owned(),
-            mode: "16".to_owned(),
+            usage: SignatureUsage::OwnerSignature,
+            algorithm: SignatureAlgorithmId::Rsa,
+            mode: SignatureMode::Iso9796,
         }
     }
 }
@@ -150,12 +383,12 @@ impl SignatureAlgorithm {
 pub struct Hnvsk {
     /// Segment number (typically 998).
     pub seg_num: u16,
-    /// Security profile (PIN:1 or PIN:2).
+    /// Security profile.
     pub security_profile: SecurityProfile,
-    /// Security function ("998" for dummy encryption).
-    pub security_function: String,
-    /// Security role ("1" = ISS/issuer).
-    pub security_role: String,
+    /// Security function.
+    pub security_function: SecurityFunction,
+    /// Security role.
+    pub security_role: SecurityRole,
     /// Sender identification.
     pub security_id_details: SecurityIdDetails,
     /// Timestamp for security operation.
@@ -164,8 +397,8 @@ pub struct Hnvsk {
     encryption_algorithm: EncryptionAlgorithm,
     /// Key identification.
     pub key_name: KeyName,
-    /// Compression function ("0" = none).
-    pub compression_function: String,
+    /// Compression function.
+    pub compression_function: CompressionFunction,
 }
 
 impl Hnvsk {
@@ -182,13 +415,13 @@ impl Hnvsk {
         Self {
             seg_num: 998,
             security_profile: SecurityProfile::PinTanOneStep,
-            security_function: "998".to_owned(),
-            security_role: "1".to_owned(),
+            security_function: SecurityFunction::DummyEncryption,
+            security_role: SecurityRole::Iss,
             security_id_details: SecurityIdDetails::software(system_id),
             security_datetime: SecurityDatetime::security_time(date, time),
             encryption_algorithm: EncryptionAlgorithm::default(),
             key_name: KeyName::encryption(&bank_code, &user_id),
-            compression_function: "0".to_owned(),
+            compression_function: CompressionFunction::None,
         }
     }
 
@@ -267,16 +500,16 @@ impl Hnvsd {
 pub struct Hnshk {
     /// Segment number within the message.
     pub seg_num: u16,
-    /// Security profile (PIN:1 or PIN:2).
+    /// Security profile.
     pub security_profile: SecurityProfile,
-    /// Security function ("999" for one-step, or TAN method code for two-step).
-    pub security_function: String,
+    /// Security function.
+    pub security_function: SecurityFunction,
     /// Random reference that pairs with HNSHA.
     pub security_reference: String,
-    /// Security application area ("1" = signature header/message).
-    pub security_area: String,
-    /// Security role ("1" = ISS/issuer).
-    pub security_role: String,
+    /// Security application area.
+    pub security_area: SecurityArea,
+    /// Security role.
+    pub security_role: SecurityRole,
     /// Sender identification.
     pub security_id_details: SecurityIdDetails,
     /// Signature reference number (increments per signature).
@@ -309,10 +542,10 @@ impl Hnshk {
         Self {
             seg_num,
             security_profile: SecurityProfile::PinTanOneStep,
-            security_function: "999".to_owned(),
+            security_function: SecurityFunction::OneStep,
             security_reference: security_reference.into(),
-            security_area: "1".to_owned(),
-            security_role: "1".to_owned(),
+            security_area: SecurityArea::Shm,
+            security_role: SecurityRole::Iss,
             security_id_details: SecurityIdDetails::software(system_id),
             security_ref_number,
             security_datetime: SecurityDatetime::security_time(date, time),

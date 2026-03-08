@@ -47,7 +47,7 @@ pub enum SecurityRole {
 
 impl SecurityRole {
     /// Returns the wire format code for this role.
-    fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Iss => b"1",
             Self::Con => b"2",
@@ -144,6 +144,28 @@ impl SecurityDatetime {
     }
 }
 
+/// Type of cryptographic key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyType {
+    /// Signature key (code "S").
+    Signature,
+    /// Encryption key (code "V").
+    Encryption,
+    /// Unrecognized key type from bank response.
+    Unknown(u8),
+}
+
+impl KeyType {
+    /// Returns the wire format code for this key type.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Signature => b"S",
+            Self::Encryption => b"V",
+            Self::Unknown(code) => std::slice::from_ref(code),
+        }
+    }
+}
+
 /// Key name identifying bank, user, and key for cryptographic operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyName {
@@ -153,8 +175,8 @@ pub struct KeyName {
     pub bank_code: String,
     /// User identifier.
     pub user_id: String,
-    /// Key type ("S" for signature, "V" for encryption).
-    pub key_type: String,
+    /// Key type.
+    pub key_type: KeyType,
     /// Key number.
     pub key_num: u16,
     /// Key version.
@@ -168,7 +190,7 @@ impl KeyName {
             country: "280".to_owned(),
             bank_code: bank_code.into(),
             user_id: user_id.into(),
-            key_type: "S".to_owned(),
+            key_type: KeyType::Signature,
             key_num: 0,
             key_version: 0,
         }
@@ -180,7 +202,7 @@ impl KeyName {
             country: "280".to_owned(),
             bank_code: bank_code.into(),
             user_id: user_id.into(),
-            key_type: "V".to_owned(),
+            key_type: KeyType::Encryption,
             key_num: 0,
             key_version: 0,
         }
