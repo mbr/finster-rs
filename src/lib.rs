@@ -1,11 +1,9 @@
 #![doc = include_str!("../README.md")]
 
-mod segment;
 pub mod segments;
 pub mod wire;
 
-pub use segment::ParsedSegment;
-pub use wire::ParseError;
+pub use wire::{ParseError, ParsedSegment};
 
 /// Parses a FinTS message into a sequence of parsed segments.
 ///
