@@ -38,11 +38,11 @@ fn main() {
         Dialog::builder(&creds.bank_code, &creds.user_id, Secret::new(creds.pin)).initialize();
 
     println!("=== Request ===");
-    println!("{}", String::from_utf8_lossy(&init_msg));
+    println!("{:?}", init_msg.reveal());
     println!();
 
     // Base64 encode and send to bank
-    let encoded = BASE64.encode(&init_msg);
+    let encoded = BASE64.encode(init_msg.reveal().as_bytes());
     let client = reqwest::blocking::Client::new();
     let response = client
         .post(&creds.endpoint)

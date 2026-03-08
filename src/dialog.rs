@@ -17,8 +17,10 @@
 //! ).initialize();
 //!
 //! // init_msg is ready to POST to the bank endpoint (after base64 encoding)
-//! assert!(init_msg.starts_with(b"HNHBK:1:3+"));
+//! assert!(init_msg.reveal().as_bytes().starts_with(b"HNHBK:1:3+"));
 //! ```
+
+use std::fmt;
 
 use rand::Rng;
 use sec::Secret;
@@ -85,6 +87,36 @@ impl Sequencer {
     }
 }
 
+/// A rendered FinTS message ready for transmission.
+///
+/// Contains the raw wire-format bytes. Typically wrapped in [`Secret<Message>`] since messages
+/// contain the PIN in their HNSHA segment.
+pub struct Message(Vec<u8>);
+
+impl Message {
+    /// Returns the raw message bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Consumes the message and returns the raw bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", String::from_utf8_lossy(&self.0))
+    }
+}
+
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Message({} bytes)", self.0.len())
+    }
+}
+
 /// Accumulates business segments for a FinTS message.
 ///
 /// Segments are numbered automatically starting at 3 (after HNSHK which is segment 2). Pass to
@@ -137,12 +169,16 @@ impl DialogBuilder {
     }
 
     /// Builds the dialog and returns the initialization message.
-    pub fn initialize(self) -> (Vec<u8>, Dialog) {
+    pub fn initialize(self) -> (Secret<Message>, Dialog) {
         self.initialize_with(&mut rand::rng(), &jiff::Zoned::now())
     }
 
     /// Builds the dialog and returns the initialization message using provided RNG and timestamp.
-    pub fn initialize_with<R: Rng>(self, rng: &mut R, now: &jiff::Zoned) -> (Vec<u8>, Dialog) {
+    pub fn initialize_with<R: Rng>(
+        self,
+        rng: &mut R,
+        now: &jiff::Zoned,
+    ) -> (Secret<Message>, Dialog) {
         let product_id = self.product_id.unwrap_or_else(|| PRODUCT_ID.to_owned());
         let need_sync = self.system_id.is_none();
 
@@ -264,7 +300,12 @@ impl Dialog {
     /// Constructs the full message: HNHBK header, HNVSK/HNVSD encryption wrapper containing
     /// HNSHK signature header, the business segments from `msg`, and HNSHA signature footer,
     /// followed by HNHBS trailer.
-    pub fn wrap<R: Rng>(&self, msg: MessageBuilder, rng: &mut R, now: &jiff::Zoned) -> Vec<u8> {
+    pub fn wrap<R: Rng>(
+        &self,
+        msg: MessageBuilder,
+        rng: &mut R,
+        now: &jiff::Zoned,
+    ) -> Secret<Message> {
         let datetime = now.datetime();
         let msg_num = self.sequencer.message_number() as u16;
         let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
@@ -302,11 +343,11 @@ impl Dialog {
 
         // Header: HNHBK(1) with computed message size
         let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len());
-        let mut message = Vec::new();
-        hnhbk.write_to(&mut MessageWriter::new(&mut message));
-        message.extend(body);
+        let mut bytes = Vec::new();
+        hnhbk.write_to(&mut MessageWriter::new(&mut bytes));
+        bytes.extend(body);
 
-        message
+        Secret::new(Message(bytes))
     }
 
     /// Handles a response from the bank.
@@ -317,10 +358,10 @@ impl Dialog {
         let outer_segments = parse_message(data)?;
 
         // Extract dialog_id from HNHBK (outer)
-        if let Some(hnhbk) = outer_segments.iter().find(|s| s.seg_type() == "HNHBK") {
-            if let Some(dialog_id) = hnhbk.de(1, 0) {
-                self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
-            }
+        if let Some(hnhbk) = outer_segments.iter().find(|s| s.seg_type() == "HNHBK")
+            && let Some(dialog_id) = hnhbk.de(1, 0)
+        {
+            self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
         }
 
         // Extract inner segments from HNVSD
@@ -342,12 +383,11 @@ impl Dialog {
         }
 
         // Extract system_id from HISYN if present and we don't have one
-        if self.system_id.is_none() {
-            if let Some(hisyn) = segments.iter().find(|s| s.seg_type() == "HISYN") {
-                if let Some(sys_id) = hisyn.de(0, 0) {
-                    self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
-                }
-            }
+        if self.system_id.is_none()
+            && let Some(hisyn) = segments.iter().find(|s| s.seg_type() == "HISYN")
+            && let Some(sys_id) = hisyn.de(0, 0)
+        {
+            self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
         }
 
         self.sequencer.advance();
