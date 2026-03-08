@@ -4,18 +4,16 @@
 //! segments frame the message and provide routing/sequencing information.
 
 use crate::{
-    segments::Segment,
+    segments::{Seg, Segment},
     wire::{RawDe, RawDeg},
 };
 
-/// Message header segment (`HNHBK` version 3).
+/// Message header payload (`HNHBK` version 3).
 ///
 /// Contains message metadata including total size, protocol version, dialog identifier, and
 /// message sequence number. Must be the first segment in every FinTS message.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnhbk {
-    /// Segment number (always 1 for message header).
-    pub seg_num: u16,
     /// Total message size in bytes, zero-padded to 12 digits.
     pub message_size: u32,
     /// HBCI/FinTS version (300 for FinTS 3.0).
@@ -29,38 +27,37 @@ pub struct Hnhbk {
 }
 
 impl Hnhbk {
-    /// Creates a new message header.
+    /// Creates a new message header as segment 1.
     ///
     /// The `body_len` is the serialized length of all segments following this header (`HNVSK`,
     /// `HNVSD`, `HNHBS`). The total message size is computed automatically.
     ///
     /// The `dialog_id` should be `"0"` for the first message, then use the bank-assigned ID.
-    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16, body_len: usize) -> Self {
+    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16, body_len: usize) -> Seg<Self> {
         let placeholder = Self {
-            seg_num: 1,
             message_size: 0,
             hbci_version: 300,
             dialog_id: dialog_id.into(),
             message_number,
             reference_message: None,
         };
+        let seg = Seg::new(1, placeholder);
         let mut buf = Vec::new();
-        placeholder.to_raw().write(&mut buf);
+        seg.to_raw().write(&mut buf);
 
-        Self {
-            message_size: (buf.len() + body_len) as u32,
-            ..placeholder
-        }
+        Seg::new(
+            1,
+            Self {
+                message_size: (buf.len() + body_len) as u32,
+                ..seg.inner
+            },
+        )
     }
 }
 
 impl Segment for Hnhbk {
     const TYPE: &'static str = "HNHBK";
     const VERSION: u16 = 3;
-
-    fn seg_num(&self) -> u16 {
-        self.seg_num
-    }
 
     fn to_degs(&self) -> Vec<RawDeg> {
         let size_str = format!("{:012}", self.message_size);
@@ -82,35 +79,26 @@ impl Segment for Hnhbk {
     }
 }
 
-/// Message trailer segment (`HNHBS` version 1).
+/// Message trailer payload (`HNHBS` version 1).
 ///
 /// Must be the last segment in every FinTS message. The message number must match the
 /// corresponding `HNHBK`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnhbs {
-    /// Segment number within the message.
-    pub seg_num: u16,
     /// Message sequence number (must match `HNHBK`).
     pub message_number: u16,
 }
 
 impl Hnhbs {
-    /// Creates a new message trailer.
-    pub fn new(seg_num: u16, message_number: u16) -> Self {
-        Self {
-            seg_num,
-            message_number,
-        }
+    /// Creates a new message trailer payload.
+    pub fn new(message_number: u16) -> Self {
+        Self { message_number }
     }
 }
 
 impl Segment for Hnhbs {
     const TYPE: &'static str = "HNHBS";
     const VERSION: u16 = 1;
-
-    fn seg_num(&self) -> u16 {
-        self.seg_num
-    }
 
     fn to_degs(&self) -> Vec<RawDeg> {
         vec![RawDeg(vec![RawDe(
@@ -122,7 +110,7 @@ impl Segment for Hnhbs {
 #[cfg(test)]
 mod tests {
     use super::{Hnhbk, Hnhbs};
-    use crate::{segments::Segment, wire::parse_segments};
+    use crate::{segments::Seg, wire::parse_segments};
 
     #[test]
     fn hnhbk_serializes_to_wire_format() {
@@ -137,7 +125,7 @@ mod tests {
     #[test]
     fn hnhbk_with_reference_message() {
         let mut header = Hnhbk::new("ABC123", 2, 0);
-        header.reference_message = Some((1, "ABC123".to_owned()));
+        header.inner.reference_message = Some((1, "ABC123".to_owned()));
         let mut buf = Vec::new();
         header.to_raw().write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -159,7 +147,7 @@ mod tests {
 
     #[test]
     fn hnhbs_serializes_to_wire_format() {
-        let trailer = Hnhbs::new(5, 1);
+        let trailer = Seg::new(5, Hnhbs::new(1));
         let mut buf = Vec::new();
         trailer.to_raw().write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -168,7 +156,7 @@ mod tests {
 
     #[test]
     fn hnhbs_round_trip() {
-        let trailer = Hnhbs::new(4, 2);
+        let trailer = Seg::new(4, Hnhbs::new(2));
         let mut buf = Vec::new();
         trailer.to_raw().write(&mut buf);
 
@@ -186,6 +174,6 @@ mod tests {
         let mut full_msg = Vec::new();
         header.to_raw().write(&mut full_msg);
         full_msg.extend_from_slice(body);
-        assert_eq!(full_msg.len(), header.message_size as usize);
+        assert_eq!(full_msg.len(), header.inner.message_size as usize);
     }
 }

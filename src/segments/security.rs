@@ -8,7 +8,7 @@ use super::deg::{
     KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, SecurityRole, UserSignature,
 };
 use crate::{
-    segments::Segment,
+    segments::{Seg, Segment},
     wire::{RawDe, RawDeg},
 };
 
@@ -354,14 +354,12 @@ impl SignatureAlgorithm {
     }
 }
 
-/// Encryption header segment (`HNVSK` version 3).
+/// Encryption header payload (`HNVSK` version 3).
 ///
 /// Wraps the "encrypted" portion of the message. For PIN/TAN, no actual encryption occurs;
 /// this segment uses dummy algorithm parameters since transport security is provided by TLS.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsk {
-    /// Segment number (typically 998).
-    pub seg_num: u16,
     /// Security profile.
     pub security_profile: SecurityProfile,
     /// Security function.
@@ -381,8 +379,14 @@ pub struct Hnvsk {
 }
 
 impl Hnvsk {
-    /// Creates an encryption header for PIN/TAN one-step authentication.
-    pub fn pin_tan<T, U, V, W, X>(bank_code: T, user_id: U, system_id: V, date: W, time: X) -> Self
+    /// Creates an encryption header for PIN/TAN one-step authentication as segment 998.
+    pub fn pin_tan<T, U, V, W, X>(
+        bank_code: T,
+        user_id: U,
+        system_id: V,
+        date: W,
+        time: X,
+    ) -> Seg<Self>
     where
         T: Into<String>,
         U: Into<String>,
@@ -392,27 +396,25 @@ impl Hnvsk {
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
-        Self {
-            seg_num: 998,
-            security_profile: SecurityProfile::PinTanOneStep,
-            security_function: SecurityFunction::DummyEncryption,
-            security_role: SecurityRole::Iss,
-            security_id_details: SecurityIdDetails::software(system_id),
-            security_datetime: SecurityDatetime::security_time(date, time),
-            encryption_algorithm: EncryptionAlgorithm::default(),
-            key_name: KeyName::encryption(&bank_code, &user_id),
-            compression_function: CompressionFunction::None,
-        }
+        Seg::new(
+            998,
+            Self {
+                security_profile: SecurityProfile::PinTanOneStep,
+                security_function: SecurityFunction::DummyEncryption,
+                security_role: SecurityRole::Iss,
+                security_id_details: SecurityIdDetails::software(system_id),
+                security_datetime: SecurityDatetime::security_time(date, time),
+                encryption_algorithm: EncryptionAlgorithm::default(),
+                key_name: KeyName::encryption(&bank_code, &user_id),
+                compression_function: CompressionFunction::None,
+            },
+        )
     }
 }
 
 impl Segment for Hnvsk {
     const TYPE: &'static str = "HNVSK";
     const VERSION: u16 = 3;
-
-    fn seg_num(&self) -> u16 {
-        self.seg_num
-    }
 
     fn to_degs(&self) -> Vec<RawDeg> {
         vec![
@@ -484,14 +486,12 @@ impl Hnvsd {
     }
 }
 
-/// Signature header segment (`HNSHK` version 4).
+/// Signature header payload (`HNSHK` version 4).
 ///
 /// Begins a signed block of segments. The `security_reference` must match the corresponding
 /// `HNSHA` footer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnshk {
-    /// Segment number within the message.
-    pub seg_num: u16,
     /// Security profile.
     pub security_profile: SecurityProfile,
     /// Security function.
@@ -528,7 +528,7 @@ impl Hnshk {
         system_id: W,
         date: X,
         time: Y,
-    ) -> Self
+    ) -> Seg<Self>
     where
         T: Into<String>,
         U: Into<String>,
@@ -539,30 +539,28 @@ impl Hnshk {
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
-        Self {
+        Seg::new(
             seg_num,
-            security_profile: SecurityProfile::PinTanOneStep,
-            security_function: SecurityFunction::OneStep,
-            security_reference: security_reference.into(),
-            security_area: SecurityArea::Shm,
-            security_role: SecurityRole::Iss,
-            security_id_details: SecurityIdDetails::software(system_id),
-            security_ref_number,
-            security_datetime: SecurityDatetime::security_time(date, time),
-            hash_algorithm: HashAlgorithm::default(),
-            signature_algorithm: SignatureAlgorithm::default(),
-            key_name: KeyName::signature(&bank_code, &user_id),
-        }
+            Self {
+                security_profile: SecurityProfile::PinTanOneStep,
+                security_function: SecurityFunction::OneStep,
+                security_reference: security_reference.into(),
+                security_area: SecurityArea::Shm,
+                security_role: SecurityRole::Iss,
+                security_id_details: SecurityIdDetails::software(system_id),
+                security_ref_number,
+                security_datetime: SecurityDatetime::security_time(date, time),
+                hash_algorithm: HashAlgorithm::default(),
+                signature_algorithm: SignatureAlgorithm::default(),
+                key_name: KeyName::signature(&bank_code, &user_id),
+            },
+        )
     }
 }
 
 impl Segment for Hnshk {
     const TYPE: &'static str = "HNSHK";
     const VERSION: u16 = 4;
-
-    fn seg_num(&self) -> u16 {
-        self.seg_num
-    }
 
     fn to_degs(&self) -> Vec<RawDeg> {
         vec![
@@ -588,8 +586,6 @@ impl Segment for Hnshk {
 /// Completes a signed block. Contains the actual PIN (and optional TAN) for authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnsha {
-    /// Segment number within the message.
-    pub seg_num: u16,
     /// Reference that must match the corresponding `HNSHK`.
     pub security_reference: String,
     /// Validation result (not used for PIN/TAN).
@@ -604,13 +600,15 @@ impl Hnsha {
         seg_num: u16,
         security_reference: T,
         pin: U,
-    ) -> Self {
-        Self {
+    ) -> Seg<Self> {
+        Seg::new(
             seg_num,
-            security_reference: security_reference.into(),
-            validation_result: None,
-            user_signature: UserSignature::pin_only(pin),
-        }
+            Self {
+                security_reference: security_reference.into(),
+                validation_result: None,
+                user_signature: UserSignature::pin_only(pin),
+            },
+        )
     }
 
     /// Creates a signature footer with PIN and TAN (two-step authentication).
@@ -619,23 +617,21 @@ impl Hnsha {
         security_reference: T,
         pin: U,
         tan: V,
-    ) -> Self {
-        Self {
+    ) -> Seg<Self> {
+        Seg::new(
             seg_num,
-            security_reference: security_reference.into(),
-            validation_result: None,
-            user_signature: UserSignature::with_tan(pin, tan),
-        }
+            Self {
+                security_reference: security_reference.into(),
+                validation_result: None,
+                user_signature: UserSignature::with_tan(pin, tan),
+            },
+        )
     }
 }
 
 impl Segment for Hnsha {
     const TYPE: &'static str = "HNSHA";
     const VERSION: u16 = 2;
-
-    fn seg_num(&self) -> u16 {
-        self.seg_num
-    }
 
     fn to_degs(&self) -> Vec<RawDeg> {
         vec![
@@ -652,7 +648,7 @@ impl Segment for Hnsha {
 #[cfg(test)]
 mod tests {
     use super::{Hnsha, Hnshk, Hnvsd, Hnvsk};
-    use crate::{segments::Segment, wire::parse_segments};
+    use crate::wire::parse_segments;
 
     #[test]
     fn hnvsk_serializes_to_wire_format() {
