@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod segment;
+pub mod segments;
 pub mod wire;
 
 pub use segment::Segment;
