@@ -1,6 +1,4 @@
-//! Shared data element group (DEG) types used by multiple segments.
-//!
-//! These structures represent common DEGs that appear in security and envelope segments.
+//! Shared types used by multiple security segments.
 
 use crate::wire::{RawDe, RawDeg};
 
@@ -226,102 +224,27 @@ impl KeyName {
     }
 }
 
-/// User-provided authentication data (PIN and optional TAN).
+/// Security function code for encryption or signature operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UserSignature {
-    /// Personal identification number.
-    pub pin: String,
-    /// Transaction authentication number, if required.
-    pub tan: Option<String>,
+pub enum SecurityFunction {
+    /// One-step PIN authentication (code "999").
+    OneStep,
+    /// Dummy encryption function (code "998").
+    DummyEncryption,
+    /// Two-step TAN method with bank-specific code.
+    TanMethod(String),
+    /// Unrecognized function from bank response.
+    Unknown(String),
 }
 
-impl UserSignature {
-    /// Creates a signature with PIN only (one-step authentication).
-    pub fn pin_only<T: Into<String>>(pin: T) -> Self {
-        Self {
-            pin: pin.into(),
-            tan: None,
+impl SecurityFunction {
+    /// Returns the wire format code.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::OneStep => b"999",
+            Self::DummyEncryption => b"998",
+            Self::TanMethod(code) => code.as_bytes(),
+            Self::Unknown(code) => code.as_bytes(),
         }
-    }
-
-    /// Creates a signature with both PIN and TAN (two-step authentication).
-    pub fn with_tan<T: Into<String>, U: Into<String>>(pin: T, tan: U) -> Self {
-        Self {
-            pin: pin.into(),
-            tan: Some(tan.into()),
-        }
-    }
-
-    /// Serializes to a [`RawDeg`].
-    pub fn to_deg(&self) -> RawDeg {
-        let mut des = vec![RawDe(self.pin.as_bytes().to_vec())];
-        if let Some(tan) = &self.tan {
-            des.push(RawDe(tan.as_bytes().to_vec()));
-        }
-        RawDeg(des)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, UserSignature};
-    use crate::wire::RawDe;
-
-    #[test]
-    fn security_profile_serializes() {
-        let one_step = SecurityProfile::PinTanOneStep.to_deg();
-        assert_eq!(one_step.0[0], RawDe(b"PIN".to_vec()));
-        assert_eq!(one_step.0[1], RawDe(b"1".to_vec()));
-
-        let two_step = SecurityProfile::PinTanTwoStep.to_deg();
-        assert_eq!(two_step.0[1], RawDe(b"2".to_vec()));
-    }
-
-    #[test]
-    fn security_id_details_serializes() {
-        let details = SecurityIdDetails::software("0");
-        let deg = details.to_deg();
-        assert_eq!(deg.0.len(), 3);
-        assert_eq!(deg.0[0], RawDe(b"1".to_vec()));
-        assert_eq!(deg.0[1], RawDe(Vec::new()));
-        assert_eq!(deg.0[2], RawDe(b"0".to_vec()));
-    }
-
-    #[test]
-    fn security_datetime_serializes() {
-        let dt = SecurityDatetime::security_time("20240301", "120000");
-        let deg = dt.to_deg();
-        assert_eq!(deg.0.len(), 3);
-        assert_eq!(deg.0[0], RawDe(b"1".to_vec()));
-        assert_eq!(deg.0[1], RawDe(b"20240301".to_vec()));
-        assert_eq!(deg.0[2], RawDe(b"120000".to_vec()));
-    }
-
-    #[test]
-    fn key_name_serializes() {
-        let key = KeyName::signature("12345678", "testuser");
-        let deg = key.to_deg();
-        assert_eq!(deg.0.len(), 6);
-        assert_eq!(deg.0[0], RawDe(b"280".to_vec()));
-        assert_eq!(deg.0[1], RawDe(b"12345678".to_vec()));
-        assert_eq!(deg.0[2], RawDe(b"testuser".to_vec()));
-        assert_eq!(deg.0[3], RawDe(b"S".to_vec()));
-    }
-
-    #[test]
-    fn user_signature_pin_only() {
-        let sig = UserSignature::pin_only("secret");
-        let deg = sig.to_deg();
-        assert_eq!(deg.0.len(), 1);
-        assert_eq!(deg.0[0], RawDe(b"secret".to_vec()));
-    }
-
-    #[test]
-    fn user_signature_with_tan() {
-        let sig = UserSignature::with_tan("secret", "123456");
-        let deg = sig.to_deg();
-        assert_eq!(deg.0.len(), 2);
-        assert_eq!(deg.0[0], RawDe(b"secret".to_vec()));
-        assert_eq!(deg.0[1], RawDe(b"123456".to_vec()));
     }
 }

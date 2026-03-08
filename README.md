@@ -2,6 +2,8 @@
 
 A sans-io [FinTS 3.0](https://www.fints.org/) library for Rust. FinTS is a protocol used by German banks for programmatic account access. The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
 
+**Note:** This implementation focuses on the PIN/TAN authentication path for read-only operations. Many enums contain an `Unknown` variant to handle bank responses; these typically represent spec-defined values that are not yet implemented rather than truly unknown data.
+
 ## Features
 
 **Wire format** - Parser and serializer for the FinTS wire format, handling the segment/DEG/DE hierarchy, escape sequences, and binary data.

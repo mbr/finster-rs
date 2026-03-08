@@ -1,14 +1,34 @@
 //! Typed segment definitions for FinTS message construction.
 //!
-//! This module provides strongly-typed representations of FinTS segments. Payload types implement
-//! [`SegmentPayload`] to provide type identifier, version, and serialization. Wrap payloads in
-//! [`Segment`] to add a segment number and serialize via [`Segment::write()`].
+//! Payload types implement [`SegmentPayload`] to provide type identifier, version, and
+//! serialization. Wrap payloads in [`Segment`] to add a segment number and serialize via
+//! [`Segment::write()`].
+//!
+//! # Envelope Segments
+//!
+//! | Segment | Description |
+//! |---------|-------------|
+//! | [`Hnhbk`](hnhbk::Hnhbk) | Message header with size, dialog ID, and message number. |
+//! | [`Hnhbs`](hnhbs::Hnhbs) | Message trailer with message number. |
+//!
+//! # Security Segments
+//!
+//! | Segment | Description |
+//! |---------|-------------|
+//! | [`Hnvsk`](hnvsk::Hnvsk) | Encryption header (dummy encryption for PIN/TAN over TLS). |
+//! | [`Hnvsd`](hnvsd::Hnvsd) | Encrypted data container holding inner segments as binary. |
+//! | [`Hnshk`](hnshk::Hnshk) | Signature header beginning a signed block. |
+//! | [`Hnsha`](hnsha::Hnsha) | Signature footer with PIN and optional TAN. |
 
 use crate::wire::{RawDe, RawDeg, RawSegment};
 
-pub mod deg;
-pub mod envelope;
-pub mod security;
+pub mod hnhbk;
+pub mod hnhbs;
+pub mod hnsha;
+pub mod hnshk;
+pub mod hnvsd;
+pub mod hnvsk;
+pub mod shared;
 
 /// Segment payload with type identifier, version, and serialization support.
 pub trait SegmentPayload {
