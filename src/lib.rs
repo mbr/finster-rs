@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod dialog;
 pub mod segments;
 pub mod wire;
 
@@ -9,6 +10,7 @@ pub mod wire;
 /// the libfintx project (<https://github.com/iamtorsten/libfintx>).
 pub const PRODUCT_ID: &str = "9FA6681DEC0CF3046BFC2F8A6";
 
+pub use dialog::{BankCode, Dialog, DialogBuilder, DialogError, Output, UserId};
 pub use wire::{ParseError, ParsedSegment};
 
 /// Parses a FinTS message into a sequence of parsed segments.
