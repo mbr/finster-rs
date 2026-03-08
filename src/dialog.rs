@@ -38,7 +38,7 @@ pub struct BankCode(String);
 
 impl BankCode {
     /// Creates a new bank code.
-    pub fn new(code: impl Into<String>) -> Self {
+    pub fn new<I: Into<String>>(code: I) -> Self {
         Self(code.into())
     }
 
@@ -54,7 +54,7 @@ pub struct UserId(String);
 
 impl UserId {
     /// Creates a new user identifier.
-    pub fn new(id: impl Into<String>) -> Self {
+    pub fn new<I: Into<String>>(id: I) -> Self {
         Self(id.into())
     }
 
@@ -75,13 +75,13 @@ pub struct DialogBuilder {
 
 impl DialogBuilder {
     /// Sets a custom product ID (defaults to [`PRODUCT_ID`]).
-    pub fn product_id(mut self, id: impl Into<String>) -> Self {
+    pub fn product_id<I: Into<String>>(mut self, id: I) -> Self {
         self.product_id = Some(id.into());
         self
     }
 
     /// Sets a previously obtained system ID to skip synchronization.
-    pub fn system_id(mut self, id: impl Into<String>) -> Self {
+    pub fn system_id<I: Into<String>>(mut self, id: I) -> Self {
         self.system_id = Some(id.into());
         self
     }
