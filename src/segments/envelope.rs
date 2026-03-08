@@ -38,27 +38,28 @@ pub struct Hnhbk {
 }
 
 impl Hnhbk {
-    /// Creates a new message header for dialog initialization.
+    /// Creates a new message header.
     ///
-    /// The `dialog_id` should be "0" for the first message, then use the bank-assigned ID.
-    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16) -> Self {
-        Self {
+    /// The `body_len` is the serialized length of all segments following this header (HNVSK,
+    /// HNVSD, HNHBS). The total message size is computed automatically.
+    ///
+    /// The `dialog_id` should be `"0"` for the first message, then use the bank-assigned ID.
+    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16, body_len: usize) -> Self {
+        let placeholder = Self {
             seg_num: 1,
             message_size: 0,
             hbci_version: 300,
             dialog_id: dialog_id.into(),
             message_number,
             reference_message: None,
-        }
-    }
+        };
+        let mut buf = Vec::new();
+        placeholder.to_raw().write(&mut buf);
 
-    /// Sets the total message size.
-    ///
-    /// This must be called after serializing the rest of the message to determine the correct
-    /// size.
-    pub fn with_size(mut self, size: u32) -> Self {
-        self.message_size = size;
-        self
+        Self {
+            message_size: (buf.len() + body_len) as u32,
+            ..placeholder
+        }
     }
 
     /// Serializes to a raw segment.
@@ -88,17 +89,6 @@ impl Hnhbk {
         }
 
         RawSegment(degs)
-    }
-
-    /// Computes the message size given the body bytes.
-    ///
-    /// This calculates the total size by measuring a placeholder header, then returning the sum
-    /// of header length and body length.
-    pub fn compute_size(&self, body_len: usize) -> u32 {
-        let placeholder = self.clone();
-        let mut buf = Vec::new();
-        placeholder.to_raw().write(&mut buf);
-        (buf.len() + body_len) as u32
     }
 }
 
@@ -143,16 +133,17 @@ mod tests {
 
     #[test]
     fn hnhbk_serializes_to_wire_format() {
-        let header = Hnhbk::new("0", 1).with_size(123);
+        let header = Hnhbk::new("0", 1, 0);
         let mut buf = Vec::new();
         header.to_raw().write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
-        assert!(wire.starts_with("HNHBK:1:3+000000000123+300+0+1'"));
+        assert!(wire.starts_with("HNHBK:1:3+"));
+        assert!(wire.contains("+300+0+1'"));
     }
 
     #[test]
     fn hnhbk_with_reference_message() {
-        let mut header = Hnhbk::new("ABC123", 2);
+        let mut header = Hnhbk::new("ABC123", 2, 0);
         header.reference_message = Some((1, "ABC123".to_owned()));
         let mut buf = Vec::new();
         header.to_raw().write(&mut buf);
@@ -162,14 +153,13 @@ mod tests {
 
     #[test]
     fn hnhbk_round_trip() {
-        let header = Hnhbk::new("DIALOG1", 3).with_size(999);
+        let header = Hnhbk::new("DIALOG1", 3, 100);
         let mut buf = Vec::new();
         header.to_raw().write(&mut buf);
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].0[0].0[0].0, b"HNHBK");
-        assert_eq!(segments[0].0[1].0[0].0, b"000000000999");
         assert_eq!(segments[0].0[3].0[0].0, b"DIALOG1");
         assert_eq!(segments[0].0[4].0[0].0, b"3");
     }
@@ -197,14 +187,12 @@ mod tests {
     }
 
     #[test]
-    fn compute_size_accounts_for_header_length() {
-        let header = Hnhbk::new("0", 1);
+    fn message_size_matches_actual_length() {
         let body = b"HNHBS:2:1+1'";
-        let size = header.compute_size(body.len());
-        let final_header = header.with_size(size);
+        let header = Hnhbk::new("0", 1, body.len());
         let mut full_msg = Vec::new();
-        final_header.to_raw().write(&mut full_msg);
+        header.to_raw().write(&mut full_msg);
         full_msg.extend_from_slice(body);
-        assert_eq!(full_msg.len(), size as usize);
+        assert_eq!(full_msg.len(), header.message_size as usize);
     }
 }
