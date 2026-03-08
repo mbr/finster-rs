@@ -49,9 +49,21 @@ pub enum ParseError {
         got: usize,
     },
 
-    /// Segment header is malformed or missing required fields.
-    #[error("invalid segment header")]
-    InvalidSegmentHeader,
+    /// Segment is missing a header DEG.
+    #[error("missing segment header")]
+    MissingSegmentHeader,
+
+    /// Segment type is missing or not valid ASCII.
+    #[error("invalid or missing segment type")]
+    InvalidOrMissingSegmentType,
+
+    /// Segment number is missing or not a valid integer.
+    #[error("invalid or missing segment number")]
+    InvalidOrMissingSegmentNumber,
+
+    /// Segment version is missing or not a valid integer.
+    #[error("invalid or missing segment version")]
+    InvalidOrMissingSegmentVersion,
 
     /// Input contains data after the last segment terminator.
     #[error("trailing data after last segment")]

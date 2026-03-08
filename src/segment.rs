@@ -33,15 +33,21 @@ impl Segment {
     /// Returns [`ParseError::InvalidSegmentHeader`] if the header DEG is missing or malformed.
     pub fn from_raw(raw: RawSegment) -> Result<Self, ParseError> {
         let mut degs = raw.0.into_iter();
-        let header = degs.next().ok_or(ParseError::InvalidSegmentHeader)?;
-        if header.0.len() < 3 {
-            return Err(ParseError::InvalidSegmentHeader);
-        }
-        let seg_type = TinyStr8::try_from_utf8(&header.0[0].0)
-            .map_err(|_| ParseError::InvalidSegmentHeader)?;
-        let seg_num = parse_u16(&header.0[1].0).ok_or(ParseError::InvalidSegmentHeader)?;
-        let version = parse_u16(&header.0[2].0).ok_or(ParseError::InvalidSegmentHeader)?;
-        let reference = header.0.get(3).and_then(|de| parse_u16(&de.0));
+        let header = degs.next().ok_or(ParseError::MissingSegmentHeader)?;
+        let mut fields = header.0.into_iter();
+        let seg_type = fields
+            .next()
+            .and_then(|de| TinyStr8::try_from_utf8(&de.0).ok())
+            .ok_or(ParseError::InvalidOrMissingSegmentType)?;
+        let seg_num = fields
+            .next()
+            .and_then(|de| parse_u16(&de.0))
+            .ok_or(ParseError::InvalidOrMissingSegmentNumber)?;
+        let version = fields
+            .next()
+            .and_then(|de| parse_u16(&de.0))
+            .ok_or(ParseError::InvalidOrMissingSegmentVersion)?;
+        let reference = fields.next().and_then(|de| parse_u16(&de.0));
         let data = degs.collect();
         Ok(Self {
             seg_type,
@@ -126,7 +132,7 @@ mod tests {
         let raw = RawSegment(vec![]);
         assert_eq!(
             Segment::from_raw(raw),
-            Err(ParseError::InvalidSegmentHeader)
+            Err(ParseError::MissingSegmentHeader)
         );
     }
 
@@ -135,7 +141,7 @@ mod tests {
         let raw = raw_seg(&[&[b"HNHBK", b"1"]]);
         assert_eq!(
             Segment::from_raw(raw),
-            Err(ParseError::InvalidSegmentHeader)
+            Err(ParseError::InvalidOrMissingSegmentVersion)
         );
     }
 
@@ -144,7 +150,7 @@ mod tests {
         let raw = raw_seg(&[&[b"HNHBK", b"abc", b"3"]]);
         assert_eq!(
             Segment::from_raw(raw),
-            Err(ParseError::InvalidSegmentHeader)
+            Err(ParseError::InvalidOrMissingSegmentNumber)
         );
     }
 
@@ -153,7 +159,7 @@ mod tests {
         let raw = raw_seg(&[&[b"HNHBK", b"1", b""]]);
         assert_eq!(
             Segment::from_raw(raw),
-            Err(ParseError::InvalidSegmentHeader)
+            Err(ParseError::InvalidOrMissingSegmentVersion)
         );
     }
 
