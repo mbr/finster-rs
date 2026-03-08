@@ -45,6 +45,10 @@ pub enum ParseError {
     /// Segment header is malformed or missing required fields.
     #[error("invalid segment header")]
     InvalidSegmentHeader,
+
+    /// Input contains data after the last segment terminator.
+    #[error("trailing data after last segment")]
+    TrailingData,
 }
 
 /// Parses raw FinTS wire format into segments.
@@ -127,6 +131,10 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
                 i += 1;
             }
         }
+    }
+
+    if !current_de.0.is_empty() || !current_deg.0.is_empty() || !current_segment.0.is_empty() {
+        return Err(ParseError::TrailingData);
     }
 
     Ok(segments)
@@ -245,5 +253,26 @@ mod tests {
         let input = b"@@'";
         let result = parse_segments(input);
         assert_eq!(result, Err(ParseError::InvalidBinaryLength));
+    }
+
+    #[test]
+    fn error_on_trailing_data() {
+        let input = b"SEG:1:1'trailing";
+        let result = parse_segments(input);
+        assert_eq!(result, Err(ParseError::TrailingData));
+    }
+
+    #[test]
+    fn preserves_trailing_empty_de() {
+        let input = b"a:+'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"a", b""], &[]])]);
+    }
+
+    #[test]
+    fn leading_colon_produces_two_empty_des() {
+        let input = b":+'";
+        let result = parse_segments(input).expect("parse failed");
+        assert_eq!(result, vec![seg(&[&[b"", b""], &[]])]);
     }
 }
