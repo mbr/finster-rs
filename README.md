@@ -1,10 +1,6 @@
 # finster
 
-A sans-io [FinTS 3.0](https://www.hbci-zka.de/spec/3_0.htm) library for Rust.
-
-## Motivation
-
-There is no actively maintained Rust implementation of FinTS, the protocol used by German banks for programmatic account access. This crate aims to fill that gap with a clean, IO-free core that works with any HTTP client or async runtime. The design is heavily inspired by [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
+A sans-io [FinTS 3.0](https://www.hbci-zka.de/spec/3_0.htm) library for Rust. FinTS is a protocol used by German banks for programmatic account access. The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
 
 ## Features
 
@@ -19,8 +15,13 @@ There is no actively maintained Rust implementation of FinTS, the protocol used 
 ```rust
 use finster::parse_message;
 
+// Parse a message header segment (HNHBK version 3).
 let raw = b"HNHBK:1:3+000000000123+300+dialogid+1'";
-let segments = parse_message(raw)?;
+let segments = parse_message(raw).expect("failed to parse raw message");
+
+let header = &segments[0];
+assert_eq!(header.seg_type(), "HNHBK");
+assert_eq!(header.version(), 3);
 ```
 
 ## Planned
