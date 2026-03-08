@@ -15,6 +15,10 @@ use serde::Deserialize;
 
 /// Sends a FinTS message to a bank endpoint and returns the decoded response.
 fn send(endpoint: &str, msg: &Message) -> Result<Vec<u8>, String> {
+    println!("=== Request ===");
+    println!("{:?}", msg);
+    println!();
+
     let encoded = BASE64.encode(msg.as_bytes());
     let client = reqwest::blocking::Client::new();
     let response = client
@@ -33,9 +37,15 @@ fn send(endpoint: &str, msg: &Message) -> Result<Vec<u8>, String> {
         return Err(format!("HTTP {}: {}", status, body));
     }
 
-    BASE64
+    let decoded = BASE64
         .decode(&body)
-        .map_err(|e| format!("base64 decode failed: {}", e))
+        .map_err(|e| format!("base64 decode failed: {}", e))?;
+
+    println!("=== Response ===");
+    println!("{}", String::from_utf8_lossy(&decoded));
+    println!();
+
+    Ok(decoded)
 }
 
 /// Credentials loaded from JSON file.
@@ -62,10 +72,6 @@ fn main() {
     let (init_msg, mut dialog) =
         Dialog::builder(&creds.bank_code, &creds.user_id, Secret::new(creds.pin)).initialize();
 
-    println!("=== Request ===");
-    println!("{:?}", init_msg.reveal());
-    println!();
-
     // Send to bank
     let decoded = match send(&creds.endpoint, init_msg.reveal()) {
         Ok(data) => data,
@@ -74,10 +80,6 @@ fn main() {
             return;
         }
     };
-
-    println!("=== Response ===");
-    println!("{}", String::from_utf8_lossy(&decoded));
-    println!();
 
     // Handle response through dialog state machine
     match dialog.handle(&decoded) {
