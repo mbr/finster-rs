@@ -41,6 +41,10 @@ pub enum ParseError {
         /// Number of bytes actually available.
         got: usize,
     },
+
+    /// Segment header is malformed or missing required fields.
+    #[error("invalid segment header")]
+    InvalidSegmentHeader,
 }
 
 /// Parses raw FinTS wire format into segments.
@@ -50,10 +54,7 @@ pub enum ParseError {
 ///
 /// # Errors
 ///
-/// Returns [`ParseError::UnterminatedEscape`] if input ends with an unescaped `?`.
-/// Returns [`ParseError::InvalidBinaryLength`] if a binary prefix is empty or contains non-digits.
-/// Returns [`ParseError::UnterminatedBinaryLength`] if a binary prefix is not closed with `@`.
-/// Returns [`ParseError::TruncatedBinaryData`] if the input ends before the declared binary length.
+/// Returns an error if the input contains malformed escape sequences or binary data.
 pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
     let mut segments = Vec::new();
     let mut current_segment = RawSegment::default();
