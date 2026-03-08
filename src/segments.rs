@@ -25,11 +25,13 @@
 //! | Segment | Description |
 //! |---------|-------------|
 //! | [`Hkidn`](hkidn::Hkidn) | Customer identification for dialog initialization. |
+//! | [`Hksyn`](hksyn::Hksyn) | Synchronization to obtain system ID or message numbers. |
 //! | [`Hkvvb`](hkvvb::Hkvvb) | Processing preparation with product info and cached versions. |
 
 use crate::wire::{MessageWriter, SegmentWriter};
 
 pub mod hkidn;
+pub mod hksyn;
 pub mod hkvvb;
 pub mod hnhbk;
 pub mod hnhbs;

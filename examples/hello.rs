@@ -12,8 +12,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use finster::{
     PRODUCT_ID, parse_message,
     segments::{
-        Segment, hkidn::Hkidn, hkvvb::Hkvvb, hnhbk::Hnhbk, hnhbs::Hnhbs, hnsha::Hnsha,
-        hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
+        Segment, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk, hnhbs::Hnhbs,
+        hnsha::Hnsha, hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
     },
     wire::MessageWriter,
 };
@@ -40,7 +40,7 @@ fn build_init_message(creds: &Credentials) -> Vec<u8> {
     let system_id = "0";
     let message_number = 1;
 
-    // Inner segments (inside HNVSD): HNSHK + HKIDN + HKVVB + HNSHA
+    // Inner segments (inside HNVSD): HNSHK + HKIDN + HKVVB + HKSYN + HNSHA
     let hnshk = Hnshk::one_step(
         2,
         &security_reference,
@@ -52,7 +52,8 @@ fn build_init_message(creds: &Credentials) -> Vec<u8> {
     );
     let hkidn = Hkidn::new(3, &creds.bank_code, &creds.user_id, system_id);
     let hkvvb = Hkvvb::new(4, PRODUCT_ID, "1.0.0");
-    let hnsha = Hnsha::pin_only(5, &security_reference, &creds.pin);
+    let hksyn = Hksyn::new_system_id(5);
+    let hnsha = Hnsha::pin_only(6, &security_reference, &creds.pin);
 
     let mut inner = Vec::new();
     {
@@ -60,13 +61,14 @@ fn build_init_message(creds: &Credentials) -> Vec<u8> {
         hnshk.write_to(&mut inner_msg);
         hkidn.write_to(&mut inner_msg);
         hkvvb.write_to(&mut inner_msg);
+        hksyn.write_to(&mut inner_msg);
         hnsha.write_to(&mut inner_msg);
     }
 
     // Outer segments: HNVSK + HNVSD + HNHBS
     let hnvsk = Hnvsk::pin_tan(&creds.bank_code, &creds.user_id, system_id, datetime);
     let hnvsd = Hnvsd::new(999, inner);
-    let hnhbs = Segment::new(6, Hnhbs::new(message_number));
+    let hnhbs = Segment::new(7, Hnhbs::new(message_number));
 
     let mut body = Vec::new();
     {
