@@ -1,5 +1,7 @@
 //! Typed segment abstraction over raw wire format data.
 
+use tinystr::TinyStr8;
+
 use crate::wire::{ParseError, RawDeg, RawSegment};
 
 /// A parsed FinTS segment with typed header fields.
@@ -9,7 +11,7 @@ use crate::wire::{ParseError, RawDeg, RawSegment};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Segment {
     /// Segment type identifier (e.g., "HNHBK", "HIRMG").
-    seg_type: String,
+    seg_type: TinyStr8,
     /// Segment number within the message.
     seg_num: u16,
     /// Segment version.
@@ -35,9 +37,8 @@ impl Segment {
         if header.0.len() < 3 {
             return Err(ParseError::InvalidSegmentHeader);
         }
-        let seg_type = std::str::from_utf8(&header.0[0].0)
-            .map_err(|_| ParseError::InvalidSegmentHeader)?
-            .to_owned();
+        let seg_type = TinyStr8::try_from_utf8(&header.0[0].0)
+            .map_err(|_| ParseError::InvalidSegmentHeader)?;
         let seg_num = parse_u16(&header.0[1].0).ok_or(ParseError::InvalidSegmentHeader)?;
         let version = parse_u16(&header.0[2].0).ok_or(ParseError::InvalidSegmentHeader)?;
         let reference = header.0.get(3).and_then(|de| parse_u16(&de.0));
@@ -53,7 +54,7 @@ impl Segment {
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").
     pub fn seg_type(&self) -> &str {
-        &self.seg_type
+        self.seg_type.as_str()
     }
 
     /// Returns the segment number within the message.

@@ -6,3 +6,4 @@ edition = "2024"
 
 [dependencies]
 thiserror = "2"
+tinystr = "0.8"
