@@ -85,36 +85,32 @@ impl Sequencer {
     }
 }
 
-/// Builds segments with automatic numbering.
+/// Accumulates business segments for a FinTS message.
 ///
-/// Tracks the next segment number and provides a simple interface for writing segments
-/// sequentially. Obtain via closure parameter in [`Dialog::wrap_message()`].
-pub struct SegmentBuilder<'a> {
+/// Segments are numbered automatically starting at 3 (after HNSHK which is segment 2). Pass to
+/// [`Dialog::wrap()`] to produce the complete message with security envelope.
+#[derive(Default)]
+pub struct MessageBuilder {
+    /// Serialized business segments.
+    payload: Vec<u8>,
     /// Next segment number to assign.
     next_seg_num: u16,
-    /// Output buffer for serialized segments.
-    output: &'a mut Vec<u8>,
 }
 
-impl<'a> SegmentBuilder<'a> {
-    /// Creates a new builder starting at the given segment number.
-    fn new(start: u16, output: &'a mut Vec<u8>) -> Self {
+impl MessageBuilder {
+    /// Creates a new empty message builder.
+    pub fn new() -> Self {
         Self {
-            next_seg_num: start,
-            output,
+            payload: Vec::new(),
+            next_seg_num: 3,
         }
     }
 
-    /// Writes a segment payload, assigning the next segment number.
-    pub fn write<T: SegmentPayload>(&mut self, payload: T) {
+    /// Appends a segment payload, assigning the next segment number.
+    pub fn push<T: SegmentPayload>(&mut self, payload: T) {
         let seg = Segment::new(self.next_seg_num, payload);
-        seg.write_to(&mut MessageWriter::new(self.output));
+        seg.write_to(&mut MessageWriter::new(&mut self.payload));
         self.next_seg_num += 1;
-    }
-
-    /// Returns the next segment number that would be assigned.
-    fn next_seg_num(&self) -> u16 {
-        self.next_seg_num
     }
 }
 
@@ -160,17 +156,18 @@ impl DialogBuilder {
             sequencer: Sequencer::new(),
         };
 
-        let init_msg = dialog.wrap_message(rng, now, |b| {
-            b.write(Hkidn::new(
-                &dialog.bank_code,
-                &dialog.user_id,
-                dialog.system_id_str(),
-            ));
-            b.write(Hkvvb::new(&dialog.product_id, "1.0.0"));
-            if need_sync {
-                b.write(Hksyn::new_system_id());
-            }
-        });
+        let mut msg = MessageBuilder::new();
+        msg.push(Hkidn::new(
+            &dialog.bank_code,
+            &dialog.user_id,
+            dialog.system_id_str(),
+        ));
+        msg.push(Hkvvb::new(&dialog.product_id, "1.0.0"));
+        if need_sync {
+            msg.push(Hksyn::new_system_id());
+        }
+        let init_msg = dialog.wrap(msg, rng, now);
+
         (init_msg, dialog)
     }
 }
@@ -262,6 +259,56 @@ impl Dialog {
         self.system_id.as_deref().unwrap_or("0")
     }
 
+    /// Wraps business segments in a complete FinTS message with security envelope.
+    ///
+    /// Constructs the full message: HNHBK header, HNVSK/HNVSD encryption wrapper containing
+    /// HNSHK signature header, the business segments from `msg`, and HNSHA signature footer,
+    /// followed by HNHBS trailer.
+    pub fn wrap<R: Rng>(&self, msg: MessageBuilder, rng: &mut R, now: &jiff::Zoned) -> Vec<u8> {
+        let datetime = now.datetime();
+        let msg_num = self.sequencer.message_number() as u16;
+        let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
+        let system_id = self.system_id_str();
+
+        // Inner: HNSHK(2) + business segments + HNSHA
+        let mut inner = Vec::new();
+        let hnshk = Hnshk::one_step(
+            2,
+            &security_reference,
+            self.sequencer.security_ref_number,
+            &self.bank_code,
+            &self.user_id,
+            system_id,
+            datetime,
+        );
+        hnshk.write_to(&mut MessageWriter::new(&mut inner));
+        inner.extend(msg.payload);
+
+        let hnsha_seg_num = msg.next_seg_num;
+        let hnsha = Hnsha::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
+        hnsha.write_to(&mut MessageWriter::new(&mut inner));
+        let hnhbs_seg_num = hnsha_seg_num + 1;
+
+        // Outer: HNVSK(998) + HNVSD(999, inner) + HNHBS
+        let mut body = Vec::new();
+        let hnvsk = Hnvsk::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
+        hnvsk.write_to(&mut MessageWriter::new(&mut body));
+
+        let hnvsd = Hnvsd::new(999, inner);
+        hnvsd.write_to(&mut MessageWriter::new(&mut body));
+
+        let hnhbs = Segment::new(hnhbs_seg_num, Hnhbs::new(msg_num));
+        hnhbs.write_to(&mut MessageWriter::new(&mut body));
+
+        // Header: HNHBK(1) with computed message size
+        let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len());
+        let mut message = Vec::new();
+        hnhbk.write_to(&mut MessageWriter::new(&mut message));
+        message.extend(body);
+
+        message
+    }
+
     /// Handles a response from the bank.
     ///
     /// Parses the response, checks for errors, updates internal bookkeeping (dialog ID, system ID,
@@ -318,67 +365,6 @@ impl Dialog {
 
         // Default: dialog ended (or unknown response type)
         Ok(Output::Ended)
-    }
-
-    /// Wraps business segments in a complete FinTS message with security envelope.
-    ///
-    /// Constructs the full message structure: `HNHBK` header, `HNVSK`/`HNVSD` encryption wrapper
-    /// containing `HNSHK` signature header, business segments, and `HNSHA` signature footer,
-    /// followed by `HNHBS` trailer.
-    ///
-    /// The `build_business` closure receives a [`SegmentBuilder`] for writing business segments
-    /// with automatic segment numbering (starting at 3, after HNSHK).
-    fn wrap_message<R: Rng>(
-        &self,
-        rng: &mut R,
-        now: &jiff::Zoned,
-        build_business: impl FnOnce(&mut SegmentBuilder),
-    ) -> Vec<u8> {
-        let datetime = now.datetime();
-        let msg_num = self.sequencer.message_number() as u16;
-        let sec_ref_num = self.sequencer.security_ref_number;
-        let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
-        let system_id = self.system_id_str();
-
-        // Inner segments: HNSHK(2) + business segments + HNSHA
-        let mut inner = Vec::new();
-        let hnshk = Hnshk::one_step(
-            2,
-            &security_reference,
-            sec_ref_num,
-            &self.bank_code,
-            &self.user_id,
-            system_id,
-            datetime,
-        );
-        hnshk.write_to(&mut MessageWriter::new(&mut inner));
-
-        let mut builder = SegmentBuilder::new(3, &mut inner);
-        build_business(&mut builder);
-        let hnsha_seg_num = builder.next_seg_num();
-
-        let hnsha = Hnsha::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
-        hnsha.write_to(&mut MessageWriter::new(&mut inner));
-        let hnhbs_seg_num = hnsha_seg_num + 1;
-
-        // Outer: HNVSK(998) + HNVSD(999, inner) + HNHBS
-        let mut body = Vec::new();
-        let hnvsk = Hnvsk::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
-        hnvsk.write_to(&mut MessageWriter::new(&mut body));
-
-        let hnvsd = Hnvsd::new(999, inner);
-        hnvsd.write_to(&mut MessageWriter::new(&mut body));
-
-        let hnhbs = Segment::new(hnhbs_seg_num, Hnhbs::new(msg_num));
-        hnhbs.write_to(&mut MessageWriter::new(&mut body));
-
-        // Header: HNHBK(1) with computed message size
-        let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len());
-        let mut message = Vec::new();
-        hnhbk.write_to(&mut MessageWriter::new(&mut message));
-        message.extend(body);
-
-        message
     }
 
     /// Checks a response segment for errors.
