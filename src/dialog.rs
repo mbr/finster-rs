@@ -20,9 +20,14 @@
 //! assert!(init_msg.reveal().as_bytes().starts_with(b"HNHBK:1:3+"));
 //! ```
 
-use std::{collections::HashMap, fmt, marker::PhantomData};
+mod init;
+mod request;
 
+use std::{collections::HashMap, fmt};
+
+pub use init::{InitRequest, InitResponse};
 use rand::Rng;
+pub use request::{Handle, Request, Response, ResponseCode, ResponseSegments, Severity};
 use sec::Secret;
 use thiserror::Error;
 
@@ -34,130 +39,6 @@ use crate::{
     },
     wire::{MessageWriter, ParseError, ParsedSegment},
 };
-
-/// Severity level of a response code.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Severity {
-    /// Success (0xxx).
-    Success,
-    /// Note/info (1xxx).
-    Note,
-    /// Warning (3xxx).
-    Warning,
-    /// Error (9xxx).
-    Error,
-}
-
-impl Severity {
-    /// Parses severity from the first character of a response code.
-    pub fn from_code(code: &str) -> Option<Self> {
-        match code.chars().next()? {
-            '0' => Some(Self::Success),
-            '1' => Some(Self::Note),
-            '3' => Some(Self::Warning),
-            '9' => Some(Self::Error),
-            _ => None,
-        }
-    }
-}
-
-/// A response code from HIRMG or HIRMS.
-#[derive(Clone, Debug)]
-pub struct ResponseCode {
-    /// The 4-digit code (e.g., "0020", "3920").
-    pub code: String,
-    /// Human-readable message text.
-    pub text: String,
-    /// Severity level derived from the code.
-    pub severity: Severity,
-}
-
-impl ResponseCode {
-    /// Creates a response code, deriving severity from the code string.
-    pub fn new(code: String, text: String) -> Self {
-        let severity = Severity::from_code(&code).unwrap_or(Severity::Error);
-        Self {
-            code,
-            text,
-            severity,
-        }
-    }
-
-    /// Returns true if this is an error code (9xxx).
-    pub fn is_error(&self) -> bool {
-        self.severity == Severity::Error
-    }
-}
-
-/// Handle to a pending request, used to extract the typed response.
-#[derive(Debug)]
-pub struct Handle<R> {
-    /// Segment numbers for this request.
-    segment_nums: Vec<u16>,
-    /// Marker for the request type.
-    _phantom: PhantomData<R>,
-}
-
-impl<R> Handle<R> {
-    /// Creates a new handle tracking the given segment numbers.
-    fn new(segment_nums: Vec<u16>) -> Self {
-        Self {
-            segment_nums,
-            _phantom: PhantomData,
-        }
-    }
-
-    /// Returns the segment numbers tracked by this handle.
-    pub fn segment_nums(&self) -> &[u16] {
-        &self.segment_nums
-    }
-}
-
-/// A FinTS request that can be sent to a bank.
-pub trait Request: Sized {
-    /// The response type for this request.
-    type Response: Response;
-}
-
-/// A FinTS response that can be parsed from segments.
-pub trait Response: Sized {
-    /// Parses the response from collected segments.
-    fn parse(segments: &ResponseSegments) -> Result<Self, DialogError>;
-}
-
-/// Segments collected for a specific request, keyed by reference.
-#[derive(Debug)]
-pub struct ResponseSegments {
-    /// Response codes from HIRMS for this request.
-    pub codes: Vec<ResponseCode>,
-    /// Data segments (non-HIRMS) for this request.
-    pub data: Vec<ParsedSegment>,
-}
-
-impl ResponseSegments {
-    /// Creates an empty response segments collection.
-    fn new() -> Self {
-        Self {
-            codes: Vec::new(),
-            data: Vec::new(),
-        }
-    }
-
-    /// Finds a data segment by type.
-    pub fn find_segment(&self, seg_type: &str) -> Option<&ParsedSegment> {
-        self.data.iter().find(|s| s.seg_type() == seg_type)
-    }
-
-    /// Returns true if any response code is an error.
-    pub fn has_error(&self) -> bool {
-        self.codes.iter().any(|c| c.is_error())
-    }
-
-    /// Returns the first error code, if any.
-    pub fn first_error(&self) -> Option<&ResponseCode> {
-        self.codes.iter().find(|c| c.is_error())
-    }
-}
 
 /// Parsed responses from the bank.
 pub struct Responses {
@@ -174,7 +55,7 @@ impl Responses {
     pub fn get<R: Request>(&self, handle: &Handle<R>) -> Result<R::Response, DialogError> {
         // Collect all segments for all segment numbers in the handle
         let mut combined = ResponseSegments::new();
-        for &seg_num in &handle.segment_nums {
+        for &seg_num in handle.segment_nums() {
             if let Some(segs) = self.by_reference.get(&seg_num) {
                 combined.codes.extend(segs.codes.iter().cloned());
                 combined.data.extend(segs.data.iter().cloned());
@@ -376,49 +257,6 @@ pub enum DialogError {
 impl From<ParseError> for DialogError {
     fn from(e: ParseError) -> Self {
         Self::Parse(e)
-    }
-}
-
-/// Dialog initialization request marker.
-pub struct InitRequest {
-    _private: (),
-}
-
-/// Response to dialog initialization.
-#[derive(Clone, Debug)]
-pub struct InitResponse {
-    /// System ID to persist for future sessions.
-    pub system_id: String,
-    /// Bank name from BPD.
-    pub bank_name: Option<String>,
-    /// Response codes from the bank.
-    pub codes: Vec<ResponseCode>,
-}
-
-impl Request for InitRequest {
-    type Response = InitResponse;
-}
-
-impl Response for InitResponse {
-    fn parse(segments: &ResponseSegments) -> Result<Self, DialogError> {
-        // System ID from HISYN
-        let system_id = segments
-            .find_segment("HISYN")
-            .and_then(|s| s.de(0, 0))
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_else(|| "0".to_owned());
-
-        // Bank name from HIBPA
-        let bank_name = segments
-            .find_segment("HIBPA")
-            .and_then(|s| s.de(2, 0))
-            .map(|b| String::from_utf8_lossy(b).into_owned());
-
-        Ok(Self {
-            system_id,
-            bank_name,
-            codes: segments.codes.clone(),
-        })
     }
 }
 
