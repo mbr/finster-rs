@@ -183,7 +183,7 @@ impl WriteDeg for EncryptionAlgorithm {
         deg.de(self.usage)
             .de(self.mode)
             .de(self.algorithm)
-            .de(self.iv.as_slice())
+            .de_binary(&self.iv)
             .de(self.key_derivation)
             .de(self.param_type)
             .de(self.param_name);
