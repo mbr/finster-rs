@@ -1,4 +1,4 @@
-//! Typed segment abstraction over raw wire format data.
+//! Parsed segment abstraction over raw wire format data.
 
 use tinystr::TinyStr8;
 
@@ -9,7 +9,7 @@ use crate::wire::{ParseError, RawDeg, RawSegment};
 /// The header (segment type, number, version, optional reference) is parsed and stored directly.
 /// Data element groups following the header are accessible via [`Self::deg`] and [`Self::de`].
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Segment {
+pub struct ParsedSegment {
     /// Segment type identifier (e.g., "HNHBK", "HIRMG").
     seg_type: TinyStr8,
     /// Segment number within the message.
@@ -22,7 +22,7 @@ pub struct Segment {
     data: Vec<RawDeg>,
 }
 
-impl Segment {
+impl ParsedSegment {
     /// Creates a segment from raw wire format data.
     ///
     /// Parses the header (first DEG) which must contain at least segment type, number, and
@@ -96,13 +96,13 @@ fn parse_u16(bytes: &[u8]) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::Segment;
+    use super::ParsedSegment;
     use crate::wire::{ParseError, RawSegment};
 
     #[test]
     fn extracts_header_fields() {
         let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1", b"3"], &[b"000000000123"]]);
-        let seg = Segment::from_raw(raw).expect("valid segment");
+        let seg = ParsedSegment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.seg_type(), "HNHBK");
         assert_eq!(seg.seg_num(), 1);
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn extracts_optional_reference() {
         let raw = RawSegment::from_slices(&[&[b"HIRMS", b"3", b"2", b"2"]]);
-        let seg = Segment::from_raw(raw).expect("valid segment");
+        let seg = ParsedSegment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.seg_type(), "HIRMS");
         assert_eq!(seg.reference(), Some(2));
@@ -123,7 +123,7 @@ mod tests {
     fn error_on_missing_header() {
         let raw = RawSegment(vec![]);
         assert_eq!(
-            Segment::from_raw(raw),
+            ParsedSegment::from_raw(raw),
             Err(ParseError::MissingSegmentHeader)
         );
     }
@@ -132,7 +132,7 @@ mod tests {
     fn error_on_incomplete_header() {
         let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1"]]);
         assert_eq!(
-            Segment::from_raw(raw),
+            ParsedSegment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentVersion)
         );
     }
@@ -141,7 +141,7 @@ mod tests {
     fn error_on_invalid_seg_num() {
         let raw = RawSegment::from_slices(&[&[b"HNHBK", b"abc", b"3"]]);
         assert_eq!(
-            Segment::from_raw(raw),
+            ParsedSegment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentNumber)
         );
     }
@@ -150,7 +150,7 @@ mod tests {
     fn error_on_invalid_version() {
         let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1", b""]]);
         assert_eq!(
-            Segment::from_raw(raw),
+            ParsedSegment::from_raw(raw),
             Err(ParseError::InvalidOrMissingSegmentVersion)
         );
     }
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn accesses_deg_and_de() {
         let raw = RawSegment::from_slices(&[&[b"SEG", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
-        let seg = Segment::from_raw(raw).expect("valid segment");
+        let seg = ParsedSegment::from_raw(raw).expect("valid segment");
 
         assert_eq!(seg.de(0, 0), Some(b"foo".as_slice()));
         assert_eq!(seg.de(0, 1), Some(b"bar".as_slice()));

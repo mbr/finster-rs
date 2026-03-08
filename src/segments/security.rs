@@ -8,7 +8,7 @@ use super::deg::{
     KeyName, SecurityDatetime, SecurityIdDetails, SecurityProfile, SecurityRole, UserSignature,
 };
 use crate::{
-    segments::{Seg, Segment},
+    segments::{Segment, SegmentPayload},
     wire::{RawDe, RawDeg},
 };
 
@@ -386,7 +386,7 @@ impl Hnvsk {
         system_id: V,
         date: W,
         time: X,
-    ) -> Seg<Self>
+    ) -> Segment<Self>
     where
         T: Into<String>,
         U: Into<String>,
@@ -396,7 +396,7 @@ impl Hnvsk {
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
-        Seg::new(
+        Segment::new(
             998,
             Self {
                 security_profile: SecurityProfile::PinTanOneStep,
@@ -412,7 +412,7 @@ impl Hnvsk {
     }
 }
 
-impl Segment for Hnvsk {
+impl SegmentPayload for Hnvsk {
     const TYPE: &'static str = "HNVSK";
     const VERSION: u16 = 3;
 
@@ -432,8 +432,8 @@ impl Segment for Hnvsk {
 
 /// Encrypted data container payload (`HNVSD` version 1).
 ///
-/// Contains the serialized inner segments as binary data. Overrides [`Segment::write()`] to use
-/// binary format (`@NNN@`) rather than escaped text.
+/// Contains the serialized inner segments as binary data. Overrides [`SegmentPayload::write()`]
+/// to use binary format (`@NNN@`) rather than escaped text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsd {
     /// Serialized inner segments.
@@ -442,8 +442,8 @@ pub struct Hnvsd {
 
 impl Hnvsd {
     /// Creates an encrypted data container with the given inner segments.
-    pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Seg<Self> {
-        Seg::new(seg_num, Self { inner_data })
+    pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Segment<Self> {
+        Segment::new(seg_num, Self { inner_data })
     }
 
     /// Returns the inner data bytes.
@@ -452,7 +452,7 @@ impl Hnvsd {
     }
 }
 
-impl Segment for Hnvsd {
+impl SegmentPayload for Hnvsd {
     const TYPE: &'static str = "HNVSD";
     const VERSION: u16 = 1;
 
@@ -519,7 +519,7 @@ impl Hnshk {
         system_id: W,
         date: X,
         time: Y,
-    ) -> Seg<Self>
+    ) -> Segment<Self>
     where
         T: Into<String>,
         U: Into<String>,
@@ -530,7 +530,7 @@ impl Hnshk {
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
-        Seg::new(
+        Segment::new(
             seg_num,
             Self {
                 security_profile: SecurityProfile::PinTanOneStep,
@@ -549,7 +549,7 @@ impl Hnshk {
     }
 }
 
-impl Segment for Hnshk {
+impl SegmentPayload for Hnshk {
     const TYPE: &'static str = "HNSHK";
     const VERSION: u16 = 4;
 
@@ -591,8 +591,8 @@ impl Hnsha {
         seg_num: u16,
         security_reference: T,
         pin: U,
-    ) -> Seg<Self> {
-        Seg::new(
+    ) -> Segment<Self> {
+        Segment::new(
             seg_num,
             Self {
                 security_reference: security_reference.into(),
@@ -608,8 +608,8 @@ impl Hnsha {
         security_reference: T,
         pin: U,
         tan: V,
-    ) -> Seg<Self> {
-        Seg::new(
+    ) -> Segment<Self> {
+        Segment::new(
             seg_num,
             Self {
                 security_reference: security_reference.into(),
@@ -620,7 +620,7 @@ impl Hnsha {
     }
 }
 
-impl Segment for Hnsha {
+impl SegmentPayload for Hnsha {
     const TYPE: &'static str = "HNSHA";
     const VERSION: u16 = 2;
 

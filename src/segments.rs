@@ -1,8 +1,8 @@
 //! Typed segment definitions for FinTS message construction.
 //!
 //! This module provides strongly-typed representations of FinTS segments. Payload types implement
-//! [`Segment`] to provide type identifier, version, and serialization. Wrap payloads in [`Seg`]
-//! to add a segment number and serialize via [`Seg::write()`].
+//! [`SegmentPayload`] to provide type identifier, version, and serialization. Wrap payloads in
+//! [`Segment`] to add a segment number and serialize via [`Segment::write()`].
 
 use crate::wire::{RawDe, RawDeg, RawSegment};
 
@@ -11,7 +11,7 @@ pub mod envelope;
 pub mod security;
 
 /// Segment payload with type identifier, version, and serialization support.
-pub trait Segment {
+pub trait SegmentPayload {
     /// Segment type identifier (e.g., `"HNHBK"`).
     const TYPE: &'static str;
 
@@ -20,12 +20,12 @@ pub trait Segment {
 
     /// Returns the payload DEGs (everything after the segment header).
     ///
-    /// Override [`Segment::write()`] instead if custom serialization is needed.
+    /// Override [`SegmentPayload::write()`] instead if custom serialization is needed.
     fn to_degs(&self) -> Vec<RawDeg>;
 
     /// Writes the segment to the output buffer.
     ///
-    /// The default implementation writes the segment header followed by [`Segment::to_degs()`]
+    /// The default implementation writes the segment header followed by [`SegmentPayload::to_degs()`]
     /// using escaped encoding. Override this for binary or custom serialization.
     fn write(&self, seg_num: u16, out: &mut Vec<u8>) {
         let header = RawDeg(vec![
@@ -41,16 +41,16 @@ pub trait Segment {
 
 /// A segment with its position in the message.
 ///
-/// Wraps a [`Segment`] payload with its segment number, enabling serialization to wire format.
+/// Wraps a [`SegmentPayload`] with its segment number, enabling serialization to wire format.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Seg<T> {
+pub struct Segment<T> {
     /// Segment number within the message.
     pub seg_num: u16,
     /// Segment payload.
     pub inner: T,
 }
 
-impl<T: Segment> Seg<T> {
+impl<T: SegmentPayload> Segment<T> {
     /// Creates a new segment with the given number and payload.
     pub fn new(seg_num: u16, inner: T) -> Self {
         Self { seg_num, inner }
@@ -63,7 +63,7 @@ impl<T: Segment> Seg<T> {
 
     /// Serializes to a [`RawSegment`].
     ///
-    /// Prefer [`Seg::write()`] for serialization. This method is useful for inspection or when
+    /// Prefer [`Segment::write()`] for serialization. This method is useful for inspection or when
     /// a [`RawSegment`] is specifically needed.
     pub fn to_raw(&self) -> RawSegment {
         let header = RawDeg(vec![

@@ -4,7 +4,7 @@
 //! segments frame the message and provide routing/sequencing information.
 
 use crate::{
-    segments::{Seg, Segment},
+    segments::{Segment, SegmentPayload},
     wire::{RawDe, RawDeg},
 };
 
@@ -33,7 +33,11 @@ impl Hnhbk {
     /// `HNVSD`, `HNHBS`). The total message size is computed automatically.
     ///
     /// The `dialog_id` should be `"0"` for the first message, then use the bank-assigned ID.
-    pub fn new<T: Into<String>>(dialog_id: T, message_number: u16, body_len: usize) -> Seg<Self> {
+    pub fn new<T: Into<String>>(
+        dialog_id: T,
+        message_number: u16,
+        body_len: usize,
+    ) -> Segment<Self> {
         let placeholder = Self {
             message_size: 0,
             hbci_version: 300,
@@ -41,11 +45,11 @@ impl Hnhbk {
             message_number,
             reference_message: None,
         };
-        let seg = Seg::new(1, placeholder);
+        let seg = Segment::new(1, placeholder);
         let mut buf = Vec::new();
         seg.write(&mut buf);
 
-        Seg::new(
+        Segment::new(
             1,
             Self {
                 message_size: (buf.len() + body_len) as u32,
@@ -55,7 +59,7 @@ impl Hnhbk {
     }
 }
 
-impl Segment for Hnhbk {
+impl SegmentPayload for Hnhbk {
     const TYPE: &'static str = "HNHBK";
     const VERSION: u16 = 3;
 
@@ -96,7 +100,7 @@ impl Hnhbs {
     }
 }
 
-impl Segment for Hnhbs {
+impl SegmentPayload for Hnhbs {
     const TYPE: &'static str = "HNHBS";
     const VERSION: u16 = 1;
 
@@ -110,7 +114,7 @@ impl Segment for Hnhbs {
 #[cfg(test)]
 mod tests {
     use super::{Hnhbk, Hnhbs};
-    use crate::{segments::Seg, wire::parse_segments};
+    use crate::{segments::Segment, wire::parse_segments};
 
     #[test]
     fn hnhbk_serializes_to_wire_format() {
@@ -147,7 +151,7 @@ mod tests {
 
     #[test]
     fn hnhbs_serializes_to_wire_format() {
-        let trailer = Seg::new(5, Hnhbs::new(1));
+        let trailer = Segment::new(5, Hnhbs::new(1));
         let mut buf = Vec::new();
         trailer.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -156,7 +160,7 @@ mod tests {
 
     #[test]
     fn hnhbs_round_trip() {
-        let trailer = Seg::new(4, Hnhbs::new(2));
+        let trailer = Segment::new(4, Hnhbs::new(2));
         let mut buf = Vec::new();
         trailer.write(&mut buf);
 
