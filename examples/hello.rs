@@ -69,7 +69,12 @@ fn main() {
         serde_json::from_str(&creds_json).expect("failed to parse credentials");
 
     // Build dialog
-    let config = DialogConfig::new(&creds.bank_code, &creds.user_id, Secret::new(creds.pin));
+    let config = DialogConfig {
+        bank_code: creds.bank_code,
+        user_id: creds.user_id,
+        pin: Secret::new(creds.pin),
+        system_id: None,
+    };
     let mut dialog = Dialog::new(config);
 
     // Create init request

@@ -9,7 +9,12 @@
 //! use finster::dialog::{Dialog, DialogConfig, InitRequest};
 //! use sec::Secret;
 //!
-//! let config = DialogConfig::new("12345678", "myuser", Secret::new("mypin".to_owned()));
+//! let config = DialogConfig {
+//!     bank_code: "12345678".to_owned(),
+//!     user_id: "myuser".to_owned(),
+//!     pin: Secret::new("mypin".to_owned()),
+//!     system_id: None,
+//! };
 //! let dialog = Dialog::new(config);
 //!
 //! let (handle, init_msg) = dialog.init_request(&InitRequest::new());
@@ -192,35 +197,13 @@ impl MessageBuilder {
 /// Configuration for creating a [`Dialog`].
 pub struct DialogConfig {
     /// Bank code (BLZ).
-    bank_code: String,
+    pub bank_code: String,
     /// User identifier.
-    user_id: String,
+    pub user_id: String,
     /// Authentication PIN.
-    pin: Secret<String>,
+    pub pin: Secret<String>,
     /// Previously obtained system ID, if any.
-    system_id: Option<String>,
-}
-
-impl DialogConfig {
-    /// Creates a new dialog configuration.
-    pub fn new(
-        bank_code: impl Into<String>,
-        user_id: impl Into<String>,
-        pin: Secret<String>,
-    ) -> Self {
-        Self {
-            bank_code: bank_code.into(),
-            user_id: user_id.into(),
-            pin,
-            system_id: None,
-        }
-    }
-
-    /// Sets a previously obtained system ID to skip synchronization.
-    pub fn with_system_id(mut self, id: impl Into<String>) -> Self {
-        self.system_id = Some(id.into());
-        self
-    }
+    pub system_id: Option<String>,
 }
 
 /// Errors that can occur during dialog processing.
