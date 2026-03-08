@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "unnamed-rust-crate"
+name = "finster"
 version = "0.1.0"
