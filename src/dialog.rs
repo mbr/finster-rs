@@ -7,12 +7,12 @@
 //! # Example
 //!
 //! ```
-//! use finster::dialog::{BankCode, Dialog, UserId};
+//! use finster::dialog::Dialog;
 //! use sec::Secret;
 //!
 //! let (init_msg, mut dialog) = Dialog::builder(
-//!     BankCode::new("12345678"),
-//!     UserId::new("myuser"),
+//!     "12345678",
+//!     "myuser",
 //!     Secret::new("mypin".to_owned()),
 //! ).initialize();
 //!
@@ -32,42 +32,10 @@ use crate::{
     wire::{MessageWriter, ParseError, ParsedSegment},
 };
 
-/// Bank code (BLZ) newtype.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BankCode(String);
-
-impl BankCode {
-    /// Creates a new bank code.
-    pub fn new<I: Into<String>>(code: I) -> Self {
-        Self(code.into())
-    }
-
-    /// Returns the bank code as a string slice.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// User identifier newtype.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UserId(String);
-
-impl UserId {
-    /// Creates a new user identifier.
-    pub fn new<I: Into<String>>(id: I) -> Self {
-        Self(id.into())
-    }
-
-    /// Returns the user ID as a string slice.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
 /// Builder for creating a [`Dialog`].
 pub struct DialogBuilder {
-    bank_code: BankCode,
-    user_id: UserId,
+    bank_code: String,
+    user_id: String,
     pin: Secret<String>,
     product_id: Option<String>,
     system_id: Option<String>,
@@ -170,8 +138,8 @@ impl From<ParseError> for DialogError {
 /// Manages message sequencing, dialog IDs, and state transitions. Create via
 /// [`Dialog::builder()`].
 pub struct Dialog {
-    bank_code: BankCode,
-    user_id: UserId,
+    bank_code: String,
+    user_id: String,
     pin: Secret<String>,
     product_id: String,
     system_id: Option<String>,
@@ -183,10 +151,14 @@ pub struct Dialog {
 
 impl Dialog {
     /// Creates a new dialog builder with required credentials.
-    pub fn builder(bank_code: BankCode, user_id: UserId, pin: Secret<String>) -> DialogBuilder {
+    pub fn builder(
+        bank_code: impl Into<String>,
+        user_id: impl Into<String>,
+        pin: Secret<String>,
+    ) -> DialogBuilder {
         DialogBuilder {
-            bank_code,
-            user_id,
+            bank_code: bank_code.into(),
+            user_id: user_id.into(),
             pin,
             product_id: None,
             system_id: None,
@@ -225,19 +197,14 @@ impl Dialog {
             seg_num,
             &security_reference,
             self.security_ref_number,
-            self.bank_code.as_str(),
-            self.user_id.as_str(),
+            &self.bank_code,
+            &self.user_id,
             system_id_str,
             datetime,
         );
         seg_num += 1;
 
-        let hkidn = Hkidn::new(
-            seg_num,
-            self.bank_code.as_str(),
-            self.user_id.as_str(),
-            system_id_str,
-        );
+        let hkidn = Hkidn::new(seg_num, &self.bank_code, &self.user_id, system_id_str);
         seg_num += 1;
 
         let hkvvb = Hkvvb::new(seg_num, &self.product_id, "1.0.0");
@@ -267,12 +234,7 @@ impl Dialog {
         }
 
         // Outer segments: HNVSK + HNVSD + HNHBS
-        let hnvsk = Hnvsk::pin_tan(
-            self.bank_code.as_str(),
-            self.user_id.as_str(),
-            system_id_str,
-            datetime,
-        );
+        let hnvsk = Hnvsk::pin_tan(&self.bank_code, &self.user_id, system_id_str, datetime);
         let hnvsd = Hnvsd::new(999, inner);
         let hnhbs = Segment::new(seg_num, Hnhbs::new(self.message_number as u16));
 

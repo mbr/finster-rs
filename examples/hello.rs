@@ -9,7 +9,7 @@
 use std::fs;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use finster::dialog::{BankCode, Dialog, Output, UserId};
+use finster::dialog::{Dialog, Output};
 use sec::Secret;
 use serde::Deserialize;
 
@@ -34,12 +34,8 @@ fn main() {
         serde_json::from_str(&creds_json).expect("failed to parse credentials");
 
     // Build dialog and get init message
-    let (init_msg, mut dialog) = Dialog::builder(
-        BankCode::new(&creds.bank_code),
-        UserId::new(&creds.user_id),
-        Secret::new(creds.pin),
-    )
-    .initialize();
+    let (init_msg, mut dialog) =
+        Dialog::builder(&creds.bank_code, &creds.user_id, Secret::new(creds.pin)).initialize();
 
     println!("=== Request ===");
     println!("{}", String::from_utf8_lossy(&init_msg));
