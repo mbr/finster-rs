@@ -4,40 +4,64 @@
 
 use crate::wire::{RawDe, RawDeg};
 
-/// Security profile specifying authentication method and version.
-///
-/// For PIN/TAN, use `PIN:1` (one-step) or `PIN:2` (two-step).
+/// Security profile for PIN/TAN authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SecurityProfile {
-    /// Security method identifier (e.g., "PIN").
-    pub method: String,
-    /// Version of the security method.
-    pub version: u16,
+pub enum SecurityProfile {
+    /// One-step authentication (PIN only, no TAN for read operations).
+    PinTanOneStep,
+    /// Two-step authentication (PIN + TAN).
+    PinTanTwoStep,
+    /// Unrecognized security profile from bank response.
+    Unknown {
+        /// Security method identifier.
+        method: String,
+        /// Method version (functions as a variant selector, e.g., "1" for one-step, "2" for two-step).
+        version: String,
+    },
 }
 
 impl SecurityProfile {
-    /// Creates a PIN/TAN profile with the given version.
-    pub fn pin(version: u16) -> Self {
-        Self {
-            method: "PIN".to_owned(),
-            version,
-        }
-    }
-
     /// Serializes to a raw DEG.
     pub fn to_deg(&self) -> RawDeg {
-        RawDeg(vec![
-            RawDe(self.method.as_bytes().to_vec()),
-            RawDe(self.version.to_string().into_bytes()),
-        ])
+        let (method, version): (&[u8], &[u8]) = match self {
+            Self::PinTanOneStep => (b"PIN", b"1"),
+            Self::PinTanTwoStep => (b"PIN", b"2"),
+            Self::Unknown { method, version } => (method.as_bytes(), version.as_bytes()),
+        };
+        RawDeg(vec![RawDe(method.to_vec()), RawDe(version.to_vec())])
+    }
+}
+
+/// Security party role in the authentication process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecurityRole {
+    /// Issuer of the security information (code "1").
+    Iss,
+    /// Consigner (code "2").
+    Con,
+    /// Witness (code "3").
+    Wit,
+    /// Unrecognized role from bank response.
+    Unknown(u8),
+}
+
+impl SecurityRole {
+    /// Returns the wire format code for this role.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Iss => b"1",
+            Self::Con => b"2",
+            Self::Wit => b"3",
+            Self::Unknown(code) => std::slice::from_ref(code),
+        }
     }
 }
 
 /// Security identification details for message sender.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SecurityIdDetails {
-    /// Security party role (typically "1" for message sender, "2" for message receiver).
-    pub role: String,
+    /// Security party role.
+    pub role: SecurityRole,
     /// Card identification (CID), empty for software-based authentication.
     pub cid: Option<Vec<u8>>,
     /// System identifier assigned by the bank.
@@ -45,10 +69,10 @@ pub struct SecurityIdDetails {
 }
 
 impl SecurityIdDetails {
-    /// Creates identification details for a software client.
+    /// Creates identification details for a software client with ISS (issuer) role.
     pub fn software(system_id: impl Into<String>) -> Self {
         Self {
-            role: "1".to_owned(),
+            role: SecurityRole::Iss,
             cid: None,
             system_id: system_id.into(),
         }
@@ -67,11 +91,33 @@ impl SecurityIdDetails {
     }
 }
 
+/// Type of security timestamp.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DatetimeType {
+    /// Security timestamp (code "1").
+    Stz,
+    /// Time of signature (code "6").
+    Tos,
+    /// Unrecognized type from bank response.
+    Unknown(u8),
+}
+
+impl DatetimeType {
+    /// Returns the wire format code for this type.
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Stz => b"1",
+            Self::Tos => b"6",
+            Self::Unknown(code) => std::slice::from_ref(code),
+        }
+    }
+}
+
 /// Security timestamp for message signing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SecurityDatetime {
-    /// Timestamp type ("1" = security timestamp, "6" = time of signature).
-    pub datetime_type: String,
+    /// Timestamp type.
+    pub datetime_type: DatetimeType,
     /// Date in YYYYMMDD format.
     pub date: String,
     /// Time in HHMMSS format.
@@ -79,10 +125,10 @@ pub struct SecurityDatetime {
 }
 
 impl SecurityDatetime {
-    /// Creates a security timestamp (type "1").
+    /// Creates a security timestamp (STZ type).
     pub fn security_time(date: impl Into<String>, time: impl Into<String>) -> Self {
         Self {
-            datetime_type: "1".to_owned(),
+            datetime_type: DatetimeType::Stz,
             date: date.into(),
             time: time.into(),
         }
@@ -196,11 +242,12 @@ mod tests {
 
     #[test]
     fn security_profile_serializes() {
-        let profile = SecurityProfile::pin(1);
-        let deg = profile.to_deg();
-        assert_eq!(deg.0.len(), 2);
-        assert_eq!(deg.0[0], RawDe(b"PIN".to_vec()));
-        assert_eq!(deg.0[1], RawDe(b"1".to_vec()));
+        let one_step = SecurityProfile::PinTanOneStep.to_deg();
+        assert_eq!(one_step.0[0], RawDe(b"PIN".to_vec()));
+        assert_eq!(one_step.0[1], RawDe(b"1".to_vec()));
+
+        let two_step = SecurityProfile::PinTanTwoStep.to_deg();
+        assert_eq!(two_step.0[1], RawDe(b"2".to_vec()));
     }
 
     #[test]

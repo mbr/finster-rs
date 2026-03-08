@@ -181,7 +181,7 @@ impl Hnvsk {
         let user_id = user_id.into();
         Self {
             seg_num: 998,
-            security_profile: SecurityProfile::pin(1),
+            security_profile: SecurityProfile::PinTanOneStep,
             security_function: "998".to_owned(),
             security_role: "1".to_owned(),
             security_id_details: SecurityIdDetails::software(system_id),
@@ -308,7 +308,7 @@ impl Hnshk {
         let user_id = user_id.into();
         Self {
             seg_num,
-            security_profile: SecurityProfile::pin(1),
+            security_profile: SecurityProfile::PinTanOneStep,
             security_function: "999".to_owned(),
             security_reference: security_reference.into(),
             security_area: "1".to_owned(),
