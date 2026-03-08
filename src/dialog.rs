@@ -7,7 +7,7 @@
 //! # Example
 //!
 //! ```
-//! use finster::{BankCode, Dialog, UserId};
+//! use finster::dialog::{BankCode, Dialog, UserId};
 //! use sec::Secret;
 //!
 //! let (init_msg, mut dialog) = Dialog::builder(

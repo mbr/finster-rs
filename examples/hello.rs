@@ -9,7 +9,7 @@
 use std::fs;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use finster::{BankCode, Dialog, Output, UserId};
+use finster::dialog::{BankCode, Dialog, Output, UserId};
 use sec::Secret;
 use serde::Deserialize;
 
