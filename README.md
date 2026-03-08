@@ -1,6 +1,6 @@
 # finster
 
-A sans-io [FinTS 3.0](https://www.hbci-zka.de/spec/3_0.htm) library for Rust. FinTS is a protocol used by German banks for programmatic account access. The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
+A sans-io [FinTS 3.0](https://www.fints.org/) library for Rust. FinTS is a protocol used by German banks for programmatic account access. The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
 
 ## Features
 
@@ -30,3 +30,7 @@ assert_eq!(header.version(), 3);
 - Account statement retrieval (`HKKAZ`/`HIKAZ`) with MT940 parsing
 - Optional `reqwest` integration behind a feature flag
 - Two-step TAN authentication
+
+## References
+
+The FinTS 3.0 specification documents are included in the [`spec/`](spec/) directory. See [`spec/README.md`](spec/README.md) for details and license terms.
