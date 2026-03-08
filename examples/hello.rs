@@ -93,8 +93,11 @@ fn main() {
                 println!("  Bank: {}", name);
             }
         }
-        Ok(other) => {
-            println!("Unexpected output: {:?}", other);
+        Ok(Output::Ended) => {
+            println!("Dialog ended.");
+        }
+        Ok(Output::Unknown { segments }) => {
+            println!("Unknown response, segments: {:?}", segments);
         }
         Err(e) => {
             eprintln!("Dialog error: {}", e);

@@ -220,6 +220,11 @@ pub enum Output {
     },
     /// Dialog ended.
     Ended,
+    /// Response not recognized.
+    Unknown {
+        /// Parsed segments from the response.
+        segments: Vec<ParsedSegment>,
+    },
 }
 
 /// Errors that can occur during dialog processing.
@@ -403,8 +408,8 @@ impl Dialog {
             });
         }
 
-        // Default: dialog ended (or unknown response type)
-        Ok(Output::Ended)
+        // Unknown response type
+        Ok(Output::Unknown { segments })
     }
 
     /// Checks a response segment for errors.
