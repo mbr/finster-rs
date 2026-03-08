@@ -241,24 +241,20 @@ pub struct Hnshk {
 
 impl Hnshk {
     /// Creates a signature header for one-step PIN authentication.
-    #[allow(clippy::too_many_arguments)]
-    pub fn one_step<T, U, V, W, X, Y>(
+    pub fn one_step<T, U, V, W>(
         seg_num: u16,
         security_reference: T,
         security_ref_number: u32,
         bank_code: U,
         user_id: V,
         system_id: W,
-        date: X,
-        time: Y,
+        datetime: jiff::civil::DateTime,
     ) -> Segment<Self>
     where
         T: Into<String>,
         U: Into<String>,
         V: Into<String>,
         W: Into<String>,
-        X: Into<String>,
-        Y: Into<String>,
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
@@ -272,7 +268,7 @@ impl Hnshk {
                 security_role: SecurityRole::Iss,
                 security_id_details: SecurityIdDetails::software(system_id),
                 security_ref_number,
-                security_datetime: SecurityDatetime::security_time(date, time),
+                security_datetime: SecurityDatetime::security_time(datetime),
                 hash_algorithm: HashAlgorithm::default(),
                 signature_algorithm: SignatureAlgorithm::default(),
                 key_name: KeyName::signature(&bank_code, &user_id),
@@ -306,13 +302,21 @@ impl SegmentPayload for Hnshk {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::Hnshk;
     use crate::wire::parse_segments;
 
     #[test]
     fn serializes_to_wire_format() {
         let sig = Hnshk::one_step(
-            2, "REF123", 1, "12345678", "testuser", "0", "20240301", "120000",
+            2,
+            "REF123",
+            1,
+            "12345678",
+            "testuser",
+            "0",
+            date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
         sig.write(&mut buf);
@@ -323,7 +327,13 @@ mod tests {
     #[test]
     fn round_trip() {
         let sig = Hnshk::one_step(
-            2, "REF123", 1, "12345678", "testuser", "0", "20240301", "120000",
+            2,
+            "REF123",
+            1,
+            "12345678",
+            "testuser",
+            "0",
+            date(2024, 3, 1).at(12, 0, 0, 0),
         );
         let mut buf = Vec::new();
         sig.write(&mut buf);

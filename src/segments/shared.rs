@@ -1,5 +1,7 @@
 //! Shared types used by multiple security segments.
 
+use jiff::civil::DateTime;
+
 use crate::wire::{RawDe, RawDeg};
 
 /// Security profile for PIN/TAN authentication.
@@ -121,28 +123,37 @@ impl DatetimeType {
 pub struct SecurityDatetime {
     /// Timestamp type.
     pub datetime_type: DatetimeType,
-    /// Date in YYYYMMDD format.
-    pub date: String,
-    /// Time in HHMMSS format.
-    pub time: String,
+    /// Date and time of the security operation.
+    pub datetime: DateTime,
 }
 
 impl SecurityDatetime {
     /// Creates a security timestamp (`STZ` type).
-    pub fn security_time<T: Into<String>, U: Into<String>>(date: T, time: U) -> Self {
+    pub fn security_time(datetime: DateTime) -> Self {
         Self {
             datetime_type: DatetimeType::Stz,
-            date: date.into(),
-            time: time.into(),
+            datetime,
         }
     }
 
     /// Serializes to a [`RawDeg`].
     pub fn to_deg(&self) -> RawDeg {
+        let date_str = format!(
+            "{:04}{:02}{:02}",
+            self.datetime.year(),
+            self.datetime.month(),
+            self.datetime.day()
+        );
+        let time_str = format!(
+            "{:02}{:02}{:02}",
+            self.datetime.hour(),
+            self.datetime.minute(),
+            self.datetime.second()
+        );
         RawDeg(vec![
             RawDe(self.datetime_type.as_bytes().to_vec()),
-            RawDe(self.date.as_bytes().to_vec()),
-            RawDe(self.time.as_bytes().to_vec()),
+            RawDe(date_str.into_bytes()),
+            RawDe(time_str.into_bytes()),
         ])
     }
 }

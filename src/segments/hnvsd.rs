@@ -54,6 +54,8 @@ impl SegmentPayload for Hnvsd {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::Hnvsd;
     use crate::{
         segments::{hnsha::Hnsha, hnshk::Hnshk, hnvsk::Hnvsk},
@@ -85,16 +87,15 @@ mod tests {
 
     #[test]
     fn complete_security_envelope() {
-        let hnshk = Hnshk::one_step(
-            2, "SECREF", 1, "12345678", "user", "0", "20240301", "120000",
-        );
+        let dt = date(2024, 3, 1).at(12, 0, 0, 0);
+        let hnshk = Hnshk::one_step(2, "SECREF", 1, "12345678", "user", "0", dt);
         let hnsha = Hnsha::pin_only(3, "SECREF", "mypin");
 
         let mut inner = Vec::new();
         hnshk.write(&mut inner);
         hnsha.write(&mut inner);
 
-        let hnvsk = Hnvsk::pin_tan("12345678", "user", "0", "20240301", "120000");
+        let hnvsk = Hnvsk::pin_tan("12345678", "user", "0", dt);
         let hnvsd = Hnvsd::new(999, inner);
 
         let mut msg = Vec::new();

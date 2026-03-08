@@ -219,19 +219,16 @@ pub struct Hnvsk {
 
 impl Hnvsk {
     /// Creates an encryption header for PIN/TAN one-step authentication as segment 998.
-    pub fn pin_tan<T, U, V, W, X>(
+    pub fn pin_tan<T, U, V>(
         bank_code: T,
         user_id: U,
         system_id: V,
-        date: W,
-        time: X,
+        datetime: jiff::civil::DateTime,
     ) -> Segment<Self>
     where
         T: Into<String>,
         U: Into<String>,
         V: Into<String>,
-        W: Into<String>,
-        X: Into<String>,
     {
         let bank_code = bank_code.into();
         let user_id = user_id.into();
@@ -242,7 +239,7 @@ impl Hnvsk {
                 security_function: SecurityFunction::DummyEncryption,
                 security_role: SecurityRole::Iss,
                 security_id_details: SecurityIdDetails::software(system_id),
-                security_datetime: SecurityDatetime::security_time(date, time),
+                security_datetime: SecurityDatetime::security_time(datetime),
                 encryption_algorithm: EncryptionAlgorithm::default(),
                 key_name: KeyName::encryption(&bank_code, &user_id),
                 compression_function: CompressionFunction::None,
@@ -271,12 +268,19 @@ impl SegmentPayload for Hnvsk {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::Hnvsk;
     use crate::wire::parse_segments;
 
     #[test]
     fn serializes_to_wire_format() {
-        let enc = Hnvsk::pin_tan("12345678", "testuser", "0", "20240301", "120000");
+        let enc = Hnvsk::pin_tan(
+            "12345678",
+            "testuser",
+            "0",
+            date(2024, 3, 1).at(12, 0, 0, 0),
+        );
         let mut buf = Vec::new();
         enc.write(&mut buf);
         let wire = String::from_utf8(buf).expect("valid UTF-8");
@@ -286,7 +290,12 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let enc = Hnvsk::pin_tan("12345678", "testuser", "0", "20240301", "120000");
+        let enc = Hnvsk::pin_tan(
+            "12345678",
+            "testuser",
+            "0",
+            date(2024, 3, 1).at(12, 0, 0, 0),
+        );
         let mut buf = Vec::new();
         enc.write(&mut buf);
 
