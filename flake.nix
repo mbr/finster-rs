@@ -20,7 +20,8 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        toolchain = fenix.packages.${system}.stable.withComponents [
+        buildToolchain = fenix.packages.${system}.stable.minimalToolchain;
+        devToolchain = fenix.packages.${system}.stable.withComponents [
           "cargo"
           "clippy"
           "rust-analyzer"
@@ -30,33 +31,41 @@
         ];
 
         platform = pkgs.makeRustPlatform {
-          cargo = toolchain;
-          rustc = toolchain;
+          cargo = buildToolchain;
+          rustc = buildToolchain;
         };
 
         cargoToml = pkgs.lib.importTOML ./Cargo.toml;
+        rustEnv = {
+          # Avoid runtime references from embedded toolchain source paths.
+          RUSTFLAGS = "--remap-path-prefix=${buildToolchain}=/rustc";
+        };
       in
       {
-        packages.default = platform.buildRustPackage rec {
-          pname = cargoToml.package.name;
-          version = cargoToml.package.version;
-          description = cargoToml.package.description;
-          nativeBuildInputs = with pkgs; [ ];
+        packages.default = platform.buildRustPackage (
+          rustEnv
+          // rec {
+            pname = cargoToml.package.name;
+            version = cargoToml.package.version;
+            description = cargoToml.package.description;
+            nativeBuildInputs = with pkgs; [ ];
 
-          src = pkgs.lib.cleanSource ./.;
+            src = pkgs.lib.cleanSource ./.;
 
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-          };
-        };
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+            };
+          }
+        );
 
-        devShells.default = pkgs.mkShell {
-          inputsFrom = [ self.packages.${system}.default ];
-          buildInputs = [
-            pkgs.nixfmt-rfc-style
-            toolchain
-          ];
-        };
+        devShells.default = pkgs.mkShell (
+          rustEnv
+          // {
+            inputsFrom = [ self.packages.${system}.default ];
+            packages = [ devToolchain ];
+            buildInputs = [ pkgs.nixfmt ];
+          }
+        );
       }
     );
 }
