@@ -1,11 +1,10 @@
 //! Dialog initialization request and response.
 
-use crate::PRODUCT_ID;
-
 use super::{
     DialogError,
     request::{Request, Response, ResponseCode, ResponseSegments},
 };
+use crate::PRODUCT_ID;
 
 /// Dialog initialization request.
 pub struct InitRequest {
