@@ -62,7 +62,7 @@
           rustEnv
           // {
             inputsFrom = [ self.packages.${system}.default ];
-            packages = [ devToolchain ];
+            nativeBuildInputs = [ devToolchain ];
             buildInputs = [ pkgs.nixfmt ];
           }
         );
