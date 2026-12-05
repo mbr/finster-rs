@@ -6,7 +6,7 @@
 //! # Example
 //!
 //! ```
-//! use finster::dialog::{Dialog, DialogConfig, InitRequest};
+//! use finster::dialog::{Dialog, DialogConfig, init::InitRequest};
 //! use sec::Secret;
 //!
 //! let config = DialogConfig {
@@ -22,16 +22,16 @@
 //! assert!(init_msg.reveal().as_bytes().starts_with(b"HNHBK:1:3+"));
 //! ```
 
-mod init;
-mod request;
+pub mod init;
+pub mod request;
 #[cfg(test)]
 mod tests;
 
 use std::{collections::HashMap, fmt};
 
-pub use init::{InitRequest, InitResponse};
+use init::InitRequest;
 use rand::Rng;
-pub use request::{Handle, Request, Response, ResponseCode, ResponseSegments, Severity};
+use request::{Handle, Request, Response, ResponseCode, ResponseSegments};
 use sec::Secret;
 use thiserror::Error;
 
@@ -41,7 +41,7 @@ use crate::{
         Segment, SegmentPayload, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk,
         hnhbs::Hnhbs, hnsha::Hnsha, hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
     },
-    wire::{MessageWriter, ParseError, ParsedSegment},
+    wire::{ParseError, ParsedSegment, writer::MessageWriter},
 };
 
 /// Parsed responses from the bank.

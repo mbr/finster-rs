@@ -1,6 +1,6 @@
 //! Processing preparation segment (`HKVVB`).
 
-use crate::{segments::SegmentPayload, wire::SegmentWriter};
+use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
 
 /// Dialog language.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,7 +76,7 @@ mod tests {
     use super::Hkvvb;
     use crate::{
         segments::Segment,
-        wire::{MessageWriter, parse_segments},
+        wire::{parse_segments, writer::MessageWriter},
     };
 
     #[test]

@@ -20,15 +20,21 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        buildToolchain = fenix.packages.${system}.stable.minimalToolchain;
-        devToolchain = fenix.packages.${system}.stable.withComponents [
+        checkComponents = [
           "cargo"
           "clippy"
-          "rust-analyzer"
-          "rust-src"
           "rustc"
           "rustfmt"
         ];
+
+        buildToolchain = fenix.packages.${system}.stable.withComponents checkComponents;
+        devToolchain = fenix.packages.${system}.stable.withComponents (
+          checkComponents
+          ++ [
+            "rust-analyzer"
+            "rust-src"
+          ]
+        );
 
         platform = pkgs.makeRustPlatform {
           cargo = buildToolchain;
@@ -48,7 +54,12 @@
             pname = cargoToml.package.name;
             version = cargoToml.package.version;
             description = cargoToml.package.description;
-            nativeBuildInputs = with pkgs; [ ];
+            nativeCheckInputs = [ pkgs.nixfmt ];
+            checkPhase = ''
+              runHook preCheck
+              ./check.sh
+              runHook postCheck
+            '';
 
             src = pkgs.lib.cleanSource ./.;
 

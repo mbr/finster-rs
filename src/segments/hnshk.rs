@@ -8,7 +8,7 @@ use crate::{
             SecurityRole,
         },
     },
-    wire::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
+    wire::writer::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
 };
 
 /// Security application area.
@@ -292,7 +292,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::Hnshk;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::wire::{parse_segments, writer::MessageWriter};
 
     #[test]
     fn serializes_to_wire_format() {

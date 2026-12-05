@@ -28,7 +28,7 @@
 //! | [`Hksyn`](hksyn::Hksyn) | Synchronization to obtain system ID or message numbers. |
 //! | [`Hkvvb`](hkvvb::Hkvvb) | Processing preparation with product info and cached versions. |
 
-use crate::wire::{MessageWriter, SegmentWriter};
+use crate::wire::writer::{MessageWriter, SegmentWriter};
 
 pub mod hkidn;
 pub mod hksyn;

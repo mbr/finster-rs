@@ -1,6 +1,6 @@
 //! Message trailer segment (`HNHBS`).
 
-use crate::{segments::SegmentPayload, wire::SegmentWriter};
+use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
 
 /// Message trailer payload (`HNHBS` version 1).
 ///
@@ -33,7 +33,7 @@ mod tests {
     use super::Hnhbs;
     use crate::{
         segments::Segment,
-        wire::{MessageWriter, parse_segments},
+        wire::{parse_segments, writer::MessageWriter},
     };
 
     #[test]

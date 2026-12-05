@@ -4,7 +4,7 @@ use sec::Secret;
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::{DegWriter, SegmentWriter, WriteDeg},
+    wire::writer::{DegWriter, SegmentWriter, WriteDeg},
 };
 
 /// User-provided authentication data (PIN and optional TAN).
@@ -109,7 +109,7 @@ impl SegmentPayload for Hnsha {
 #[cfg(test)]
 mod tests {
     use super::Hnsha;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::wire::{parse_segments, writer::MessageWriter};
 
     #[test]
     fn pin_only_serializes() {

@@ -1,6 +1,6 @@
 //! Identification segment (`HKIDN`).
 
-use crate::{segments::SegmentPayload, wire::SegmentWriter};
+use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
 
 /// Identification payload (`HKIDN` version 2).
 ///
@@ -54,7 +54,7 @@ mod tests {
     use super::Hkidn;
     use crate::{
         segments::Segment,
-        wire::{MessageWriter, parse_segments},
+        wire::{parse_segments, writer::MessageWriter},
     };
 
     #[test]

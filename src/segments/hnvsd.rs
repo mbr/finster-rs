@@ -4,7 +4,7 @@ use sec::Secret;
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::SegmentWriter,
+    wire::writer::SegmentWriter,
 };
 
 /// Encrypted data container payload (`HNVSD` version 1).
@@ -50,7 +50,7 @@ mod tests {
     use super::Hnvsd;
     use crate::{
         segments::{hnsha::Hnsha, hnshk::Hnshk, hnvsk::Hnvsk},
-        wire::{MessageWriter, parse_segments},
+        wire::{parse_segments, writer::MessageWriter},
     };
 
     #[test]

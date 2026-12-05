@@ -1,8 +1,8 @@
 #!/bin/sh
 
-#: Formats the source.
-#: Uses --config to override rustfmt settings without nightly toolchain.
-#: As a little hack, supports `--check`.
+#: Formats the source or checks formatting with --check.
 
-cargo fmt -- --config group_imports=StdExternalCrate --config imports_granularity=Crate $@
-nixfmt $@ flake.nix
+set -eu
+
+cargo fmt -- --config group_imports=StdExternalCrate --config imports_granularity=Crate "$@"
+nixfmt "$@" flake.nix

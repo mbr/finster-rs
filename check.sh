@@ -1,11 +1,14 @@
 #!/bin/sh
 
-#: Runs formatting, compilation, and linting with warnings as errors.
+#: Checks formatting, compilation, linting, documentation, and tests.
 
-set -e
+set -eu
 
-echo "rustc $(rustc --version) at $(which rustc), cargo $(cargo --version) at $(which cargo)"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-D warnings"
+export RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings"
 
 ./format.sh --check
-RUSTFLAGS="-D warnings" cargo check
-cargo clippy -- -D warnings
+cargo check --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo doc --no-deps
+cargo test

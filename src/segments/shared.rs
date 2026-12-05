@@ -2,7 +2,7 @@
 
 use jiff::civil::DateTime;
 
-use crate::wire::{DegWriter, WriteDe, WriteDeg};
+use crate::wire::writer::{DegWriter, WriteDe, WriteDeg};
 
 /// Security profile for PIN/TAN authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -9,8 +9,6 @@ use tinystr::TinyStr8;
 
 pub mod writer;
 
-pub use writer::{DegWriter, MessageWriter, SegmentWriter, WriteDe, WriteDeg};
-
 /// Maximum allowed length for binary data in bytes (100 MB).
 pub const MAX_BINARY_LENGTH: usize = 100 * 1024 * 1024;
 
@@ -263,7 +261,7 @@ impl ParsedSegment {
     ///
     /// # Errors
     ///
-    /// Returns [`ParseError::InvalidSegmentHeader`] if the header DEG is missing or malformed.
+    /// Returns a [`ParseError`] if the header DEG is missing or malformed.
     pub fn from_raw(raw: RawSegment) -> Result<Self, ParseError> {
         let mut degs = raw.0.into_iter();
         let header = degs.next().ok_or(ParseError::MissingSegmentHeader)?;

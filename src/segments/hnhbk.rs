@@ -2,7 +2,7 @@
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::{MessageWriter, SegmentWriter},
+    wire::writer::{MessageWriter, SegmentWriter},
 };
 
 /// Message header payload (`HNHBK` version 3).
@@ -75,7 +75,7 @@ impl SegmentPayload for Hnhbk {
 #[cfg(test)]
 mod tests {
     use super::Hnhbk;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::wire::{parse_segments, writer::MessageWriter};
 
     #[test]
     fn serializes_to_wire_format() {

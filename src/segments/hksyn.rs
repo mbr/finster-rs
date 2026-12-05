@@ -1,6 +1,6 @@
 //! Synchronization segment (`HKSYN`).
 
-use crate::{segments::SegmentPayload, wire::SegmentWriter};
+use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
 
 /// Synchronization mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,7 +57,7 @@ mod tests {
     use super::Hksyn;
     use crate::{
         segments::Segment,
-        wire::{MessageWriter, parse_segments},
+        wire::{parse_segments, writer::MessageWriter},
     };
 
     #[test]

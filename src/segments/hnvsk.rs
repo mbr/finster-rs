@@ -8,7 +8,7 @@ use crate::{
             SecurityRole,
         },
     },
-    wire::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
+    wire::writer::{DegWriter, SegmentWriter, WriteDe, WriteDeg},
 };
 
 /// Compression function for message data.
@@ -266,7 +266,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::Hnvsk;
-    use crate::wire::{MessageWriter, parse_segments};
+    use crate::wire::{parse_segments, writer::MessageWriter};
 
     #[test]
     fn serializes_to_wire_format() {

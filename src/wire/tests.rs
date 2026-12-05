@@ -1,7 +1,8 @@
 //! Tests for wire format parsing and serialization.
 
 use super::{
-    MessageWriter, ParseError, ParsedSegment, RawDe, RawSegment, parse_segments, serialize_segments,
+    ParseError, ParsedSegment, RawDe, RawSegment, parse_segments, serialize_segments,
+    writer::MessageWriter,
 };
 
 #[test]
