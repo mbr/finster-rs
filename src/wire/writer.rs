@@ -52,21 +52,18 @@ impl<T: WriteDe + ?Sized> WriteDe for &T {
     }
 }
 
-/// Writes bytes with escaping for `+`, `:`, `'`, and `?`.
-fn write_escaped(data: &[u8], out: &mut Vec<u8>) {
+/// Writes non-binary data, prefixing each FinTS syntax character with `?`.
+pub(super) fn write_escaped(data: &[u8], out: &mut Vec<u8>) {
     for &b in data {
-        match b {
-            b'+' | b':' | b'\'' | b'?' => {
-                out.push(b'?');
-                out.push(b);
-            }
-            _ => out.push(b),
+        if matches!(b, b'+' | b':' | b'\'' | b'?' | b'@') {
+            out.push(b'?');
         }
+        out.push(b);
     }
 }
 
 /// Writes bytes with `@NNN@` binary prefix (no escaping).
-fn write_binary(data: &[u8], out: &mut Vec<u8>) {
+pub(super) fn write_binary(data: &[u8], out: &mut Vec<u8>) {
     out.push(b'@');
     let mut buf = itoa::Buffer::new();
     out.extend_from_slice(buf.format(data.len()).as_bytes());

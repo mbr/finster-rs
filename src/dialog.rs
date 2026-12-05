@@ -174,7 +174,6 @@ impl fmt::Display for Message {
 ///
 /// Segments are numbered automatically starting at 3 (after HNSHK which is segment 2). Pass to
 /// [`Dialog::wrap()`] to produce the complete message with security envelope.
-#[derive(Default)]
 pub struct MessageBuilder {
     /// Serialized business segments.
     payload: Vec<u8>,
@@ -182,13 +181,19 @@ pub struct MessageBuilder {
     next_seg_num: u16,
 }
 
-impl MessageBuilder {
-    /// Creates a new empty message builder.
-    pub fn new() -> Self {
+impl Default for MessageBuilder {
+    fn default() -> Self {
         Self {
             payload: Vec::new(),
             next_seg_num: 3,
         }
+    }
+}
+
+impl MessageBuilder {
+    /// Creates a new empty message builder.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Appends a segment payload, assigning the next segment number. Returns the assigned number.

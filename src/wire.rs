@@ -19,25 +19,14 @@ pub const MAX_BINARY_LENGTH: usize = 100 * 1024 * 1024;
 pub struct RawDe(pub Vec<u8>);
 
 impl RawDe {
-    /// Writes bytes, escaping `+`, `:`, `'`, `?` with a `?` prefix.
+    /// Writes the bytes as a non-binary data element, escaping syntax characters.
     pub fn write_escaped(&self, out: &mut Vec<u8>) {
-        for &b in &self.0 {
-            match b {
-                b'+' | b':' | b'\'' | b'?' => {
-                    out.push(b'?');
-                    out.push(b);
-                }
-                _ => out.push(b),
-            }
-        }
+        writer::write_escaped(&self.0, out);
     }
 
     /// Writes bytes with `@NNN@` binary prefix (no escaping).
     pub fn write_binary(&self, out: &mut Vec<u8>) {
-        out.push(b'@');
-        out.extend_from_slice(self.0.len().to_string().as_bytes());
-        out.push(b'@');
-        out.extend_from_slice(&self.0);
+        writer::write_binary(&self.0, out);
     }
 }
 

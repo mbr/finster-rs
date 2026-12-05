@@ -1,8 +1,9 @@
-//! Offline dialog response regressions.
+//! Offline dialog construction and response regressions.
 
 use sec::Secret;
 
-use super::{Dialog, DialogConfig, DialogError, InitRequest};
+use super::{Dialog, DialogConfig, DialogError, InitRequest, MessageBuilder};
+use crate::segments::hksyn::Hksyn;
 
 /// Creates a dialog with synthetic credentials.
 fn dialog(system_id: Option<&str>) -> Dialog {
@@ -131,4 +132,14 @@ fn init_with_known_id_accepts_global_only_success() {
     let responses = d.handle(&wrapped("HIRMG:2:2+0010::OK'")).expect("init");
     assert_eq!(responses.get(&handle).expect("typed init").system_id, None);
     assert_eq!(d.system_id(), Some("existing"));
+}
+
+/// Checks that business segments follow the message and signature headers.
+#[test]
+fn builders_number_business_segments_from_three() {
+    for mut builder in [MessageBuilder::new(), MessageBuilder::default()] {
+        assert_eq!(builder.push(Hksyn::new_system_id()), 3);
+        assert_eq!(builder.push(Hksyn::new_system_id()), 4);
+        assert_eq!(builder.payload, b"HKSYN:3:3+0'HKSYN:4:3+0'");
+    }
 }
