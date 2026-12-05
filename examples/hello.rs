@@ -54,9 +54,8 @@ struct Credentials {
 fn main() {
     // Load credentials
     let creds_path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/credentials.json");
-    let creds_json = fs::read_to_string(creds_path).expect("failed to read credentials.json");
-    let creds: Credentials =
-        serde_json::from_str(&creds_json).expect("failed to parse credentials");
+    let file = fs::File::open(creds_path).expect("failed to open credentials.json");
+    let creds: Credentials = serde_json::from_reader(file).expect("failed to parse credentials");
 
     // Build dialog
     let config = DialogConfig {

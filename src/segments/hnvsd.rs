@@ -1,5 +1,7 @@
 //! Encrypted data container segment (`HNVSD`).
 
+use sec::Secret;
+
 use crate::{
     segments::{Segment, SegmentPayload},
     wire::SegmentWriter,
@@ -11,19 +13,24 @@ use crate::{
 /// than escaped text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnvsd {
-    /// Serialized inner segments.
-    inner_data: Vec<u8>,
+    /// Serialized inner segments, which can contain a plaintext PIN and TAN.
+    inner_data: Secret<Vec<u8>>,
 }
 
 impl Hnvsd {
     /// Creates an encrypted data container with the given inner segments.
     pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Segment<Self> {
-        Segment::new(seg_num, Self { inner_data })
+        Segment::new(
+            seg_num,
+            Self {
+                inner_data: Secret::new(inner_data),
+            },
+        )
     }
 
     /// Returns the inner data bytes.
     pub fn inner_data(&self) -> &[u8] {
-        &self.inner_data
+        self.inner_data.reveal()
     }
 }
 
@@ -32,7 +39,7 @@ impl SegmentPayload for Hnvsd {
     const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter) {
-        seg.deg().de_binary(&self.inner_data);
+        seg.deg().de_binary(self.inner_data());
     }
 }
 
@@ -57,10 +64,14 @@ mod tests {
         assert!(wire.ends_with("'"));
     }
 
+    /// Checks that credential bytes affect the wire payload but not debug output.
     #[test]
-    fn preserves_inner_delimiters() {
-        let inner = b"TEST:1:2+a+b'";
+    fn redacts_inner_credentials_without_changing_wire_data() {
+        let inner = b"HNSHA:3:2+REF++testpin:123456'";
         let container = Hnvsd::new(999, inner.to_vec());
+        let other = Hnvsd::new(999, b"HNSHA:3:2+REF++another:654321'".to_vec());
+        assert_eq!(format!("{container:?}"), format!("{other:?}"));
+
         let mut buf = Vec::new();
         container.write_to(&mut MessageWriter::new(&mut buf));
 
