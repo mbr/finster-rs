@@ -103,7 +103,9 @@ fn main() {
             codes,
         }) => {
             println!("=== Init Response ===");
-            println!("  System ID: {}", system_id);
+            if let Some(id) = system_id {
+                println!("  System ID: {id}");
+            }
             if let Some(name) = bank_name {
                 println!("  Bank: {}", name);
             }

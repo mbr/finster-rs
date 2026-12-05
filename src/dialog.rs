@@ -15,7 +15,7 @@
 //!     pin: Secret::new("mypin".to_owned()),
 //!     system_id: None,
 //! };
-//! let dialog = Dialog::new(config);
+//! let mut dialog = Dialog::new(config);
 //!
 //! let (handle, init_msg) = dialog.init_request(&InitRequest::new());
 //! // init_msg is ready to POST to the bank endpoint (after base64 encoding)
@@ -24,6 +24,8 @@
 
 mod init;
 mod request;
+#[cfg(test)]
+mod tests;
 
 use std::{collections::HashMap, fmt};
 
@@ -65,7 +67,12 @@ impl Responses {
         }
 
         // Check for errors first
-        if let Some(err) = combined.first_error() {
+        if let Some(err) = self
+            .global_codes
+            .iter()
+            .find(|code| code.is_error())
+            .or_else(|| combined.first_error())
+        {
             return Err(DialogError::BankError {
                 code: err.code.clone(),
                 message: err.text.clone(),
@@ -247,6 +254,8 @@ pub struct Dialog {
     system_id: Option<String>,
     /// Dialog ID assigned by the bank, or `"0"` for the initial message.
     dialog_id: String,
+    /// Request segment awaiting a mode-0 synchronization response.
+    sync_reference: Option<u16>,
     /// Message and security reference sequencing.
     sequencer: Sequencer,
 }
@@ -260,6 +269,7 @@ impl Dialog {
             pin: config.pin,
             system_id: config.system_id,
             dialog_id: "0".to_owned(),
+            sync_reference: None,
             sequencer: Sequencer::new(),
         }
     }
@@ -275,13 +285,13 @@ impl Dialog {
     }
 
     /// Creates the initialization request message.
-    pub fn init_request(&self, req: &InitRequest) -> (Handle<InitRequest>, Secret<Message>) {
+    pub fn init_request(&mut self, req: &InitRequest) -> (Handle<InitRequest>, Secret<Message>) {
         self.init_request_with(req, &mut rand::rng(), &jiff::Zoned::now())
     }
 
     /// Creates the initialization request message with provided RNG and timestamp.
     pub fn init_request_with<R: Rng>(
-        &self,
+        &mut self,
         req: &InitRequest,
         rng: &mut R,
         now: &jiff::Zoned,
@@ -301,6 +311,7 @@ impl Dialog {
             None
         };
 
+        self.sync_reference = seg_syn;
         let message = self.wrap(msg, rng, now);
 
         let mut segment_nums = vec![seg_idn, seg_vvb];
@@ -368,26 +379,35 @@ impl Dialog {
 
     /// Handles a response from the bank, returning parsed responses.
     ///
-    /// Updates internal bookkeeping (dialog ID, system ID, message number).
+    /// Commits the IDs and advances the counters only after an accepted reply.
+    /// Bank rejections remain available for inspection in [`Responses`].
     pub fn handle(&mut self, data: &[u8]) -> Result<Responses, DialogError> {
         let outer_segments = parse_message(data)?;
 
-        // Extract dialog_id from HNHBK (outer)
-        if let Some(hnhbk) = outer_segments.iter().find(|s| s.seg_type() == "HNHBK")
-            && let Some(dialog_id) = hnhbk.de(1, 0)
+        let header = outer_segments
+            .first()
+            .filter(|s| s.seg_type() == "HNHBK")
+            .ok_or(DialogError::MissingSegment("HNHBK"))?;
+        let dialog_id = header
+            .de(2, 0)
+            .filter(|id| !id.is_empty())
+            .ok_or(DialogError::MissingSegment("HNHBK dialog ID"))?;
+        let payload = outer_segments.iter().find(|s| s.seg_type() == "HNVSD");
+        let segments = if let Some(payload) = payload {
+            parse_message(
+                payload
+                    .de(0, 0)
+                    .ok_or(DialogError::MissingSegment("HNVSD data"))?,
+            )?
+        } else if let [_, status, trailer] = outer_segments.as_slice()
+            && status.seg_type() == "HIRMG"
+            && trailer.seg_type() == "HNHBS"
         {
-            self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
-        }
-
-        // Extract inner segments from HNVSD
-        let hnvsd = outer_segments
-            .iter()
-            .find(|s| s.seg_type() == "HNVSD")
-            .ok_or(DialogError::MissingSegment("HNVSD"))?;
-        let inner_data = hnvsd
-            .de(0, 0)
-            .ok_or(DialogError::MissingSegment("HNVSD data"))?;
-        let segments = parse_message(inner_data)?;
+            // Formals B.7.6 permits an unwrapped global status on dialog abort.
+            vec![status.clone()]
+        } else {
+            return Err(DialogError::MissingSegment("HNVSD"));
+        };
 
         let mut global_codes = Vec::new();
         let mut by_reference: HashMap<u16, ResponseSegments> = HashMap::new();
@@ -409,24 +429,6 @@ impl Dialog {
                         Self::extract_codes(&seg, &mut entry.codes);
                     }
                 }
-                "HISYN" => {
-                    // Update system ID
-                    if self.system_id.is_none()
-                        && let Some(sys_id) = seg.de(0, 0)
-                    {
-                        self.system_id = Some(String::from_utf8_lossy(sys_id).into_owned());
-                    }
-                    // Also store in responses
-                    if let Some(reference) = seg.reference() {
-                        by_reference
-                            .entry(reference)
-                            .or_insert_with(ResponseSegments::new)
-                            .data
-                            .push(seg);
-                    } else {
-                        unref_segments.push(seg);
-                    }
-                }
                 _ => {
                     // Data segment - store by reference
                     if let Some(reference) = seg.reference() {
@@ -442,7 +444,27 @@ impl Dialog {
             }
         }
 
-        self.sequencer.advance();
+        if global_codes.is_empty() {
+            return Err(DialogError::MissingSegment("HIRMG status"));
+        }
+        let global_error = global_codes.iter().any(ResponseCode::is_error);
+        if payload.is_none() && !global_error {
+            return Err(DialogError::MissingSegment("HNVSD"));
+        }
+        if !global_error && !by_reference.values().any(ResponseSegments::has_error) {
+            if let Some(reference) = self.sync_reference {
+                let system_id = by_reference
+                    .get(&reference)
+                    .and_then(|segments| segments.find_segment("HISYN"))
+                    .and_then(|segment| segment.de(0, 0))
+                    .filter(|id| !id.is_empty())
+                    .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
+                self.system_id = Some(String::from_utf8_lossy(system_id).into_owned());
+                self.sync_reference = None;
+            }
+            self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
+            self.sequencer.advance();
+        }
 
         Ok(Responses {
             global_codes,

@@ -51,8 +51,8 @@ impl Default for InitRequest {
 /// Response to dialog initialization.
 #[derive(Clone, Debug)]
 pub struct InitResponse {
-    /// System ID to persist for future sessions.
-    pub system_id: String,
+    /// Newly assigned system ID, absent when initialization did not request one.
+    pub system_id: Option<String>,
     /// Bank name from BPD.
     pub bank_name: Option<String>,
     /// Response codes from the bank.
@@ -69,8 +69,8 @@ impl Response for InitResponse {
         let system_id = segments
             .find_segment("HISYN")
             .and_then(|s| s.de(0, 0))
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_else(|| "0".to_owned());
+            .filter(|id| !id.is_empty())
+            .map(|b| String::from_utf8_lossy(b).into_owned());
 
         // Bank name from HIBPA
         let bank_name = segments

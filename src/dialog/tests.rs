@@ -1,0 +1,134 @@
+//! Offline dialog response regressions.
+
+use sec::Secret;
+
+use super::{Dialog, DialogConfig, DialogError, InitRequest};
+
+/// Creates a dialog with synthetic credentials.
+fn dialog(system_id: Option<&str>) -> Dialog {
+    Dialog::new(DialogConfig {
+        bank_code: "12345678".into(),
+        user_id: "tester".into(),
+        pin: Secret::new("test".into()),
+        system_id: system_id.map(str::to_owned),
+    })
+}
+
+/// Frames a response with a computed message size.
+fn frame(body: &str, trailer: usize) -> Vec<u8> {
+    let tail = format!("+300+4711+1+4711:1'{body}HNHBS:{trailer}:1+1'");
+    format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes()
+}
+
+/// Wraps response segments in a binary payload.
+fn wrapped(inner: &str) -> Vec<u8> {
+    let key = "HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:12345678:tester:V:0:0+0'";
+    frame(
+        &format!("{key}HNVSD:999:1+@{}@{inner}'", inner.len()),
+        2 + inner.matches('\'').count(),
+    )
+}
+
+/// Checks that no part of the dialog transitioned.
+fn assert_initial(d: &Dialog) {
+    assert_eq!(d.dialog_id, "0");
+    assert_eq!(d.system_id(), None);
+    assert_eq!(d.sequencer.message_number, 1);
+    assert_eq!(d.sequencer.security_ref_number, 1);
+}
+
+#[test]
+fn sync_commits_ids_and_advances_once() {
+    let mut d = dialog(None);
+    let handle = d.init_request(&InitRequest::new()).0;
+    let responses = d
+        .handle(&wrapped("HIRMG:2:2+0010::OK'HISYN:3:4:5+new'"))
+        .expect("sync");
+    assert_eq!(
+        responses
+            .get(&handle)
+            .expect("typed sync")
+            .system_id
+            .as_deref(),
+        Some("new")
+    );
+    assert_eq!(d.dialog_id, "4711");
+    assert_eq!(d.system_id(), Some("new"));
+    assert_eq!(d.sequencer.message_number, 2);
+    assert_eq!(d.sequencer.security_ref_number, 2);
+}
+
+#[test]
+fn malformed_inner_payload_leaves_state_unchanged() {
+    let mut d = dialog(None);
+    assert!(d.handle(&wrapped("broken'")).is_err());
+    assert_initial(&d);
+}
+
+#[test]
+fn rejected_init_leaves_state_unchanged() {
+    let mut d = dialog(None);
+    let handle = d.init_request(&InitRequest::new()).0;
+    let responses = d
+        .handle(&wrapped(
+            "HIRMG:2:2+3060::Warning'HISYN:3:4:5+new'HIRMS:4:2:3+9010::Rejected'",
+        ))
+        .expect("parsed response");
+    assert!(matches!(
+        responses.get(&handle),
+        Err(DialogError::BankError { .. })
+    ));
+    assert_initial(&d);
+}
+
+#[test]
+fn global_rejection_is_a_typed_error_even_without_segment_codes() {
+    for data in [
+        frame("HIRMG:2:2+9800::Aborted'", 3),
+        wrapped("HIRMG:2:2+9800::Aborted'"),
+    ] {
+        let mut d = dialog(None);
+        let handle = d.init_request(&InitRequest::new()).0;
+        let responses = d.handle(&data).expect("parsed rejection");
+        assert!(
+            matches!(responses.get(&handle), Err(DialogError::BankError { code, message }) if code == "9800" && message == "Aborted")
+        );
+        assert_initial(&d);
+    }
+}
+
+#[test]
+fn malformed_response_requires_header_and_global_status() {
+    for data in [
+        b"HNVSD:999:1+@18@HIRMG:2:2+0010::X''".to_vec(),
+        wrapped("HIRMS:2:2:3+0020::OK'"),
+        frame("HIRMG:2:2+0010::OK'", 3),
+    ] {
+        let mut d = dialog(Some("existing"));
+        assert!(d.handle(&data).is_err());
+        assert_eq!(d.dialog_id, "0");
+        assert_eq!(d.sequencer.message_number, 1);
+    }
+}
+
+#[test]
+fn sync_requires_an_assigned_id() {
+    for detail in ["", "HISYN:3:4:5+'", "HISYN:3:4:4+wrong'"] {
+        let mut d = dialog(None);
+        let _ = d.init_request(&InitRequest::new());
+        assert!(
+            d.handle(&wrapped(&format!("HIRMG:2:2+0010::OK'{detail}")))
+                .is_err()
+        );
+        assert_initial(&d);
+    }
+}
+
+#[test]
+fn init_with_known_id_accepts_global_only_success() {
+    let mut d = dialog(Some("existing"));
+    let handle = d.init_request(&InitRequest::new()).0;
+    let responses = d.handle(&wrapped("HIRMG:2:2+0010::OK'")).expect("init");
+    assert_eq!(responses.get(&handle).expect("typed init").system_id, None);
+    assert_eq!(d.system_id(), Some("existing"));
+}
