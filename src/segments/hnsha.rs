@@ -1,5 +1,7 @@
 //! Signature footer segment (`HNSHA`).
 
+use sec::Secret;
+
 use crate::{
     segments::{Segment, SegmentPayload},
     wire::{DegWriter, SegmentWriter, WriteDeg},
@@ -9,16 +11,16 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UserSignature {
     /// Personal identification number.
-    pub pin: String,
+    pub pin: Secret<String>,
     /// Transaction authentication number, if required.
-    pub tan: Option<String>,
+    pub tan: Option<Secret<String>>,
 }
 
 impl UserSignature {
     /// Creates a signature with PIN only (one-step authentication).
     pub fn pin_only<T: Into<String>>(pin: T) -> Self {
         Self {
-            pin: pin.into(),
+            pin: Secret::new(pin.into()),
             tan: None,
         }
     }
@@ -26,17 +28,17 @@ impl UserSignature {
     /// Creates a signature with both PIN and TAN (two-step authentication).
     pub fn with_tan<T: Into<String>, U: Into<String>>(pin: T, tan: U) -> Self {
         Self {
-            pin: pin.into(),
-            tan: Some(tan.into()),
+            pin: Secret::new(pin.into()),
+            tan: Some(Secret::new(tan.into())),
         }
     }
 }
 
 impl WriteDeg for UserSignature {
     fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.pin);
+        deg.de(self.pin.reveal());
         if let Some(tan) = &self.tan {
-            deg.de(tan);
+            deg.de(tan.reveal());
         }
     }
 }
@@ -121,6 +123,9 @@ mod tests {
     #[test]
     fn with_tan_serializes() {
         let footer = Hnsha::with_tan(5, "REF123", "secret", "123456");
+        let debug = format!("{footer:?}");
+        assert!(!debug.contains("secret"));
+        assert!(!debug.contains("123456"));
         let mut buf = Vec::new();
         footer.write_to(&mut MessageWriter::new(&mut buf));
         let wire = String::from_utf8(buf).expect("valid UTF-8");

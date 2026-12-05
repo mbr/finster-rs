@@ -14,12 +14,8 @@ use sec::Secret;
 use serde::Deserialize;
 
 /// Sends a FinTS message to a bank endpoint and returns the decoded response.
-fn send(endpoint: &str, msg: &Message) -> Result<Vec<u8>, String> {
-    println!("=== Request ===");
-    println!("{:?}", msg);
-    println!();
-
-    let encoded = BASE64.encode(msg.as_bytes());
+fn send(endpoint: &str, msg: &Secret<Message>) -> Result<Vec<u8>, String> {
+    let encoded = BASE64.encode(msg.reveal().as_bytes());
     let client = reqwest::blocking::Client::new();
     let response = client
         .post(endpoint)
@@ -29,23 +25,17 @@ fn send(endpoint: &str, msg: &Message) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("request failed: {}", e))?;
 
     let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status}"));
+    }
+
     let body = response
         .text()
         .map_err(|e| format!("failed to read response: {}", e))?;
 
-    if !status.is_success() {
-        return Err(format!("HTTP {}: {}", status, body));
-    }
-
-    let decoded = BASE64
+    BASE64
         .decode(&body)
-        .map_err(|e| format!("base64 decode failed: {}", e))?;
-
-    println!("=== Response ===");
-    println!("{}", String::from_utf8_lossy(&decoded));
-    println!();
-
-    Ok(decoded)
+        .map_err(|e| format!("base64 decode failed: {}", e))
 }
 
 /// Credentials loaded from JSON file.
@@ -58,7 +48,7 @@ struct Credentials {
     /// User identifier.
     user_id: String,
     /// PIN.
-    pin: String,
+    pin: Secret<String>,
 }
 
 fn main() {
@@ -72,7 +62,7 @@ fn main() {
     let config = DialogConfig {
         bank_code: creds.bank_code,
         user_id: creds.user_id,
-        pin: Secret::new(creds.pin),
+        pin: creds.pin,
         system_id: None,
     };
     let mut dialog = Dialog::new(config);
@@ -81,7 +71,7 @@ fn main() {
     let (handle, init_msg) = dialog.init_request(&InitRequest::new());
 
     // Send to bank
-    let response_bytes = match send(&creds.endpoint, init_msg.reveal()) {
+    let response_bytes = match send(&creds.endpoint, &init_msg) {
         Ok(data) => data,
         Err(e) => {
             eprintln!("Send error: {}", e);
