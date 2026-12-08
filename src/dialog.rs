@@ -208,6 +208,10 @@ impl MessageBuilder {
     /// Appends a segment payload, assigning the next segment number. Returns the assigned number.
     pub fn push<T: SegmentPayload>(&mut self, payload: T) -> Result<u16, WriteError> {
         let seg_num = self.next_seg_num;
+        // Leave positions for both trailers before the B.8 envelope (998/999).
+        if seg_num > 995 {
+            return Err(WriteError::InvalidHeader);
+        }
         let seg = Segment::new(seg_num, payload);
         seg.write_to(&mut MessageWriter::new(&mut self.payload))?;
         self.next_seg_num += 1;
@@ -351,8 +355,9 @@ impl Dialog {
         now: &jiff::Zoned,
     ) -> Result<Secret<Message>, WriteError> {
         let datetime = now.datetime();
-        let msg_num = self.sequencer.message_number() as u16;
-        let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
+        let msg_num = u16::try_from(self.sequencer.message_number())
+            .map_err(|_| WriteError::InvalidField("Nachrichtennummer"))?;
+        let security_reference = format!("{}", rng.random_range(1..100_000_000_000_000u64));
         let system_id = self.system_id_str();
 
         // Inner: HNSHK(2) + business segments + HNSHA

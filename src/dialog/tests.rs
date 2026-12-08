@@ -160,10 +160,10 @@ fn init_with_known_id_accepts_global_only_success() {
 fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
     let mut d = dialog(None);
     d.pin = Secret::new("p\u{e4}+ss".into());
-    let req = InitRequest::with_product_id("Gr\u{fc}n");
+    let req = InitRequest::with_product("Gr\u{fc}n", "3.2");
     let (_, msg) = d.init_request(&req).expect("encodable init");
     let bytes = msg.reveal().as_bytes();
-    for expected in [b"+Gr\xfcn+".as_slice(), b"+p\xe4?+ss'"] {
+    for expected in [b"+Gr\xfcn+3.2'".as_slice(), b"+p\xe4?+ss'"] {
         assert!(bytes.windows(expected.len()).any(|w| w == expected));
     }
     let size = std::str::from_utf8(&bytes[10..22]).expect("ASCII length");
@@ -176,6 +176,26 @@ fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
         Err(WriteError::InvalidCharacter)
     ));
     assert_eq!(invalid.sync_reference, None);
+}
+
+/// Formals B.8 reserves 998/999; signature and message trailers need positions.
+#[test]
+fn last_business_segment_leaves_room_for_both_trailers() {
+    let mut builder = MessageBuilder::new();
+    builder.next_seg_num = 995;
+    assert_eq!(builder.push(Hksyn::new_system_id()), Ok(995));
+    let len = builder.payload.len();
+    assert!(builder.push(Hksyn::new_system_id()).is_err());
+    assert_eq!(builder.payload.len(), len);
+    assert_eq!(builder.next_seg_num, 996);
+}
+
+/// The message number must fit `num ..4` before conversion to a header field.
+#[test]
+fn message_counter_cannot_wrap_to_a_valid_wire_number() {
+    let mut d = dialog(None);
+    d.sequencer.message_number = 65_537;
+    assert!(d.init_request(&InitRequest::new()).is_err());
 }
 
 /// Checks that business segments follow the message and signature headers.

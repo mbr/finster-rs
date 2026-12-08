@@ -3,7 +3,7 @@
 use sec::Secret;
 
 use crate::{
-    segments::{Segment, SegmentPayload},
+    segments::{Segment, SegmentPayload, shared::control_reference},
     wire::writer::{DegWriter, SegmentWriter, WireText, WriteDeg, WriteError},
 };
 
@@ -17,7 +17,7 @@ pub struct UserSignature {
 }
 
 impl UserSignature {
-    /// Creates a signature with PIN only (one-step authentication).
+    /// Creates a signature for a message that does not carry a TAN.
     pub fn pin_only<T: Into<String>>(pin: T) -> Self {
         Self {
             pin: Secret::new(pin.into()),
@@ -25,7 +25,7 @@ impl UserSignature {
         }
     }
 
-    /// Creates a signature with both PIN and TAN (two-step authentication).
+    /// Creates a signature with both PIN and TAN when the order requires it.
     pub fn with_tan<T: Into<String>, U: Into<String>>(pin: T, tan: U) -> Self {
         Self {
             pin: Secret::new(pin.into()),
@@ -36,9 +36,9 @@ impl UserSignature {
 
 impl WriteDeg for UserSignature {
     fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
-        deg.de(WireText::an(self.pin.reveal())?);
+        deg.de(WireText::an_required(self.pin.reveal(), 99, "PIN")?);
         if let Some(tan) = &self.tan {
-            deg.de(WireText::an(tan.reveal())?);
+            deg.de(WireText::an_required(tan.reveal(), 99, "TAN")?);
         }
         Ok(())
     }
@@ -51,14 +51,14 @@ impl WriteDeg for UserSignature {
 pub struct Hnsha {
     /// Reference that must match the corresponding `HNSHK`.
     pub security_reference: String,
-    /// Validation result (not used for PIN/TAN).
+    /// Validation result; must be absent in an outbound PIN/TAN signature.
     pub validation_result: Option<Vec<u8>>,
     /// PIN and optional TAN.
     pub user_signature: UserSignature,
 }
 
 impl Hnsha {
-    /// Creates a signature footer with PIN only (one-step authentication).
+    /// Creates a signature footer for a message that does not carry a TAN.
     pub fn pin_only<T: Into<String>, U: Into<String>>(
         seg_num: u16,
         security_reference: T,
@@ -74,7 +74,7 @@ impl Hnsha {
         )
     }
 
-    /// Creates a signature footer with PIN and TAN (two-step authentication).
+    /// Creates a signature footer with PIN and TAN when the order requires it.
     pub fn with_tan<T: Into<String>, U: Into<String>, V: Into<String>>(
         seg_num: u16,
         security_reference: T,
@@ -97,12 +97,11 @@ impl SegmentPayload for Hnsha {
     const VERSION: u16 = 2;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        seg.deg().de(WireText::an(&self.security_reference)?);
-        if let Some(data) = &self.validation_result {
-            seg.deg().de_binary(data);
-        } else {
-            seg.deg();
+        if self.validation_result.is_some() {
+            return Err(WriteError::InvalidField("PIN/TAN validation result"));
         }
+        seg.deg().de(control_reference(&self.security_reference)?);
+        seg.deg();
         seg.write_deg(&self.user_signature)
     }
 }
@@ -152,22 +151,20 @@ mod tests {
         assert_eq!(buf, b"previous'");
     }
 
-    /// Preserves opaque validation bytes next to a text signature.
+    /// Quotes delimiters inside the mandatory user signature.
     #[test]
-    fn validation_result_uses_binary_framing() {
-        let mut footer = Hnsha::pin_only(5, "REF123", "secret");
-        footer.inner.validation_result = Some(b"\xff+'\0".to_vec());
+    fn quotes_pin_delimiters() {
+        let footer = Hnsha::pin_only(5, "REF123", "a+b:c");
         let mut buf = Vec::new();
         footer
             .write_to(&mut MessageWriter::new(&mut buf))
             .expect("write footer");
-        assert_eq!(buf, b"HNSHA:5:2+REF123+@4@\xff+'\0+secret'");
+        assert_eq!(buf, b"HNSHA:5:2+REF123++a?+b?:c'");
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].0[0].0[0].0, b"HNSHA");
         assert_eq!(segments[0].0[1].0[0].0, b"REF123");
-        assert_eq!(segments[0].0[2].0[0].0, b"\xff+'\0");
-        assert_eq!(segments[0].0[3].0[0].0, b"secret");
+        assert_eq!(segments[0].0[3].0[0].0, b"a+b:c");
     }
 }

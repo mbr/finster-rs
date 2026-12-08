@@ -12,16 +12,14 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hnhbk {
     /// Total message size in bytes (including this header).
-    pub message_size: u32,
-    /// HBCI/FinTS version (300 = FinTS 3.0).
-    pub hbci_version: u16,
+    message_size: u64,
     /// Dialog identifier. Use "0" for the first message; the bank assigns an ID for subsequent
     /// messages.
-    pub dialog_id: String,
+    dialog_id: String,
     /// Message number within the dialog (starts at 1).
-    pub message_number: u16,
+    message_number: u16,
     /// Optional reference to a previous message (message number, dialog ID).
-    pub reference_message: Option<(u16, String)>,
+    reference_message: Option<(u16, String)>,
 }
 
 impl Hnhbk {
@@ -36,12 +34,42 @@ impl Hnhbk {
         message_number: u16,
         body_len: usize,
     ) -> Result<Segment<Self>, WriteError> {
+        Self::build(dialog_id.into(), message_number, body_len, None)
+    }
+
+    /// Creates a bank reply header including the mandatory request reference.
+    pub fn reply(
+        dialog_id: impl Into<String>,
+        message_number: u16,
+        body_len: usize,
+        request_dialog_id: impl Into<String>,
+        request_number: u16,
+    ) -> Result<Segment<Self>, WriteError> {
+        Self::build(
+            dialog_id.into(),
+            message_number,
+            body_len,
+            Some((request_number, request_dialog_id.into())),
+        )
+    }
+
+    /// Returns the declared length of the complete message in wire bytes.
+    pub fn message_size(&self) -> u64 {
+        self.message_size
+    }
+
+    /// Measures the encoded header with a fixed-width placeholder size.
+    fn build(
+        dialog_id: String,
+        message_number: u16,
+        body_len: usize,
+        reference_message: Option<(u16, String)>,
+    ) -> Result<Segment<Self>, WriteError> {
         let placeholder = Self {
             message_size: 0,
-            hbci_version: 300,
-            dialog_id: dialog_id.into(),
+            dialog_id,
             message_number,
-            reference_message: None,
+            reference_message,
         };
         let mut seg = Segment::new(1, placeholder);
         let mut buf = Vec::new();
@@ -50,7 +78,11 @@ impl Hnhbk {
             .len()
             .checked_add(body_len)
             .ok_or(WriteError::MessageTooLarge)?;
-        seg.inner.message_size = u32::try_from(len).map_err(|_| WriteError::MessageTooLarge)?;
+        let size = u64::try_from(len).map_err(|_| WriteError::MessageTooLarge)?;
+        if size > 999_999_999_999 {
+            return Err(WriteError::MessageTooLarge);
+        }
+        seg.inner.message_size = size;
         Ok(seg)
     }
 }
@@ -62,14 +94,25 @@ impl SegmentPayload for Hnhbk {
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         let size_str = format!("{:012}", self.message_size);
         seg.deg().de(WireText::an(&size_str)?);
-        seg.deg().de(self.hbci_version);
-        seg.deg().de(WireText::an(&self.dialog_id)?);
-        seg.deg().de(self.message_number);
+        seg.deg().de(300u16);
+        seg.deg()
+            .de(WireText::an_required(&self.dialog_id, 30, "dialog_id")?);
+        seg.deg().de(message_number(self.message_number)?);
         if let Some((msg_num, dialog_id)) = &self.reference_message {
-            seg.deg().de(WireText::an(dialog_id)?).de(*msg_num);
+            seg.deg()
+                .de(WireText::an_required(dialog_id, 30, "reference_dialog_id")?)
+                .de(message_number(*msg_num)?);
         }
         Ok(())
     }
+}
+
+/// Validates the message number shared by header, reference, and trailer.
+pub(super) fn message_number(number: u16) -> Result<u16, WriteError> {
+    if !(1..=9999).contains(&number) {
+        return Err(WriteError::InvalidField("message_number"));
+    }
+    Ok(number)
 }
 
 #[cfg(test)]
@@ -109,8 +152,7 @@ mod tests {
 
     #[test]
     fn with_reference_message() {
-        let mut header = Hnhbk::new("12345", 2, 0).expect("valid header");
-        header.inner.reference_message = Some((1, "12345".to_owned()));
+        let header = Hnhbk::reply("12345", 2, 0, "12345", 1).expect("valid header");
         let mut buf = Vec::new();
         header
             .write_to(&mut MessageWriter::new(&mut buf))
@@ -119,10 +161,13 @@ mod tests {
         assert!(wire.contains("+12345:1'"));
     }
 
-    /// Rejects totals outside the header size type, including arithmetic overflow.
+    /// Rejects totals outside the wire size or address space.
     #[test]
     fn oversized_body_is_rejected() {
-        for len in [u32::MAX as usize, usize::MAX] {
+        for len in [
+            usize::try_from(999_999_999_999u64).unwrap_or(usize::MAX),
+            usize::MAX,
+        ] {
             assert_eq!(
                 Hnhbk::new("0", 1, len).expect_err("oversized body"),
                 WriteError::MessageTooLarge

@@ -1,13 +1,13 @@
 //! Identification segment (`HKIDN`).
 
 use crate::{
-    segments::SegmentPayload,
+    segments::{SegmentPayload, shared::write_bank_id},
     wire::writer::{SegmentWriter, WireText, WriteError},
 };
 
 /// Identification payload (`HKIDN` version 2).
 ///
-/// Identifies the customer to the bank at the start of a dialog.
+/// Identifies the customer at the start of a dialog with a German bank.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hkidn {
     /// Country code (280 for Germany).
@@ -45,11 +45,14 @@ impl SegmentPayload for Hkidn {
     const VERSION: u16 = 2;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        if self.system_id_status > 1 {
+            return Err(WriteError::InvalidField("system_id_status"));
+        }
+        write_bank_id(&mut seg.deg(), &self.country, &self.bank_code)?;
         seg.deg()
-            .de(WireText::an(&self.country)?)
-            .de(WireText::an(&self.bank_code)?);
-        seg.deg().de(WireText::an(&self.customer_id)?);
-        seg.deg().de(WireText::an(&self.system_id)?);
+            .de(WireText::an_required(&self.customer_id, 30, "customer_id")?);
+        seg.deg()
+            .de(WireText::an_required(&self.system_id, 30, "system_id")?);
         seg.deg().de(u16::from(self.system_id_status));
         Ok(())
     }
@@ -69,11 +72,11 @@ mod tests {
     /// Encodes Latin-1 and quotes syntax in individual identification fields.
     #[test]
     fn serializes_to_wire_format() {
-        let idn = Segment::new(3, Hkidn::new("12:34", "J\u{f6}rg+?", "@'"));
+        let idn = Segment::new(3, Hkidn::new("01234567", "J\u{f6}rg+?", "@'"));
         let mut buf = Vec::new();
         idn.write_to(&mut MessageWriter::new(&mut buf))
             .expect("write identification");
-        assert_eq!(buf, b"HKIDN:3:2+280:12?:34+J\xf6rg?+??+?@?'+1'");
+        assert_eq!(buf, b"HKIDN:3:2+280:01234567+J\xf6rg?+??+?@?'+1'");
     }
 
     /// Leaves previous segments intact if the system ID cannot be encoded.

@@ -72,6 +72,15 @@ impl<T: SegmentPayload> Segment<T> {
 
     /// Writes the segment to the message writer.
     pub fn write_to(&self, msg: &mut MessageWriter) -> Result<(), WriteError> {
+        let fixed_number = match T::TYPE {
+            "HNHBK" => Some(1),
+            "HNVSK" => Some(998),
+            "HNVSD" => Some(999),
+            _ => None,
+        };
+        if fixed_number.is_some_and(|number| self.seg_num != number) {
+            return Err(WriteError::InvalidHeader);
+        }
         msg.append_segment(T::TYPE, self.seg_num, T::VERSION, |seg| {
             self.inner.write(seg)
         })

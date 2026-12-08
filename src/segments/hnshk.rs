@@ -4,8 +4,8 @@ use crate::{
     segments::{
         Segment, SegmentPayload,
         shared::{
-            KeyName, SecurityDatetime, SecurityFunction, SecurityIdDetails, SecurityProfile,
-            SecurityRole,
+            KeyName, KeyType, SecurityDatetime, SecurityFunction, SecurityIdDetails,
+            SecurityProfile, SecurityRole, control_reference,
         },
     },
     wire::writer::{DegWriter, SegmentWriter, WireText, WriteDe, WriteDeg, WriteError},
@@ -275,9 +275,25 @@ impl SegmentPayload for Hnshk {
     const VERSION: u16 = 4;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        match (&self.security_profile, &self.security_function) {
+            (SecurityProfile::PinTanOneStep, SecurityFunction::OneStep) => {}
+            (SecurityProfile::PinTanTwoStep, SecurityFunction::TanMethod(code))
+                if matches!(code.as_bytes(), [b'9', b'0'..=b'9', b'0'..=b'9'])
+                    && code.as_str() <= "997" => {}
+            _ => return Err(WriteError::InvalidField("signature profile and function")),
+        }
+        if self.security_area != SecurityArea::Shm {
+            return Err(WriteError::InvalidField("signature application area"));
+        }
+        if matches!(self.security_role, SecurityRole::Unknown(_)) {
+            return Err(WriteError::InvalidField("security supplier role"));
+        }
+        if self.key_name.key_type != KeyType::Signature {
+            return Err(WriteError::InvalidField("signature key type"));
+        }
         seg.write_deg(&self.security_profile)?;
         seg.deg().de(WireText::an(self.security_function.code())?);
-        seg.deg().de(WireText::an(&self.security_reference)?);
+        seg.deg().de(control_reference(&self.security_reference)?);
         seg.deg().de(self.security_area);
         seg.deg().de(self.security_role);
         seg.write_deg(&self.security_id_details)?;
@@ -293,7 +309,7 @@ impl SegmentPayload for Hnshk {
 mod tests {
     use jiff::civil::date;
 
-    use super::{Hnshk, SecurityArea};
+    use super::Hnshk;
     use crate::wire::{parse_segments, writer::MessageWriter};
 
     #[test]
@@ -325,7 +341,7 @@ mod tests {
             "0",
             date(2024, 3, 1).at(12, 0, 0, 0),
         );
-        sig.inner.security_area = SecurityArea::Unknown(b'+');
+        sig.inner.security_reference = "A+B".into();
         let mut buf = Vec::new();
         sig.write_to(&mut MessageWriter::new(&mut buf))
             .expect("write header");
@@ -333,7 +349,7 @@ mod tests {
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].0[0].0[0].0, b"HNSHK");
-        assert_eq!(segments[0].0[3].0[0].0, b"REF123");
-        assert_eq!(segments[0].0[4].0[0].0, b"+");
+        assert_eq!(segments[0].0[3].0[0].0, b"A+B");
+        assert_eq!(segments[0].0[4].0[0].0, b"1");
     }
 }

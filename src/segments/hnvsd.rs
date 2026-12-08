@@ -18,7 +18,9 @@ pub struct Hnvsd {
 }
 
 impl Hnvsd {
-    /// Creates an encrypted data container with the given inner segments.
+    /// Wraps pre-serialized inner segments without inspecting their contents.
+    ///
+    /// The caller supplies segment number 999 and at least one inner segment.
     pub fn new(seg_num: u16, inner_data: Vec<u8>) -> Segment<Self> {
         Segment::new(
             seg_num,
@@ -39,6 +41,9 @@ impl SegmentPayload for Hnvsd {
     const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        if self.inner_data().is_empty() {
+            return Err(WriteError::InvalidField("encrypted data"));
+        }
         seg.deg().de_binary(self.inner_data());
         Ok(())
     }

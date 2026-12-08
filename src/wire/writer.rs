@@ -11,6 +11,9 @@ pub enum WriteError {
     /// A character is outside the data element's FinTS repertoire.
     #[error("character not permitted in FinTS text")]
     InvalidCharacter,
+    /// A named schema field cannot represent its value.
+    #[error("invalid FinTS field: {0}")]
+    InvalidField(&'static str),
     /// The segment header is not representable.
     #[error("invalid FinTS segment header")]
     InvalidHeader,
@@ -30,6 +33,19 @@ impl<'a> WireText<'a> {
     /// Prepares an alphanumeric (`an`) element.
     pub fn an(text: &'a str) -> Result<Self, WriteError> {
         Self::validate(text.trim_matches(' '), false)
+    }
+
+    /// Checks the unescaped Latin-1 byte length of a required `an` field.
+    pub(crate) fn an_required(
+        text: &'a str,
+        max_len: usize,
+        field: &'static str,
+    ) -> Result<Self, WriteError> {
+        let value = Self::an(text)?;
+        if !(1..=max_len).contains(&value.0.chars().count()) {
+            return Err(WriteError::InvalidField(field));
+        }
+        Ok(value)
     }
 
     /// Prepares a space-trimmed `txt` element, allowing CR and LF.

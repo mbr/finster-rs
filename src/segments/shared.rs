@@ -4,6 +4,31 @@ use jiff::civil::DateTime;
 
 use crate::wire::writer::{DegWriter, WireText, WriteDe, WriteDeg, WriteError};
 
+/// Writes the institute identifier for the supported German banking profile.
+pub(crate) fn write_bank_id(
+    deg: &mut DegWriter,
+    country: &str,
+    bank_code: &str,
+) -> Result<(), WriteError> {
+    if country.trim_matches(' ') != "280" {
+        return Err(WriteError::InvalidField("country"));
+    }
+    let blz = bank_code.trim_matches(' ');
+    if blz.len() != 8 || !blz.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(WriteError::InvalidField("bank code"));
+    }
+    deg.de(b"280".as_slice()).de(blz.as_bytes());
+    Ok(())
+}
+
+/// Validates the mandatory nonzero control reference shared by header and footer.
+pub(crate) fn control_reference(text: &str) -> Result<WireText<'_>, WriteError> {
+    if text.trim_matches(' ') == "0" {
+        return Err(WriteError::InvalidField("security control reference"));
+    }
+    WireText::an_required(text, 14, "security control reference")
+}
+
 /// Security profile for PIN/TAN authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SecurityProfile {
@@ -25,21 +50,21 @@ impl WriteDeg for SecurityProfile {
         let (method, version): (&str, &str) = match self {
             Self::PinTanOneStep => ("PIN", "1"),
             Self::PinTanTwoStep => ("PIN", "2"),
-            Self::Unknown { method, version } => (method, version),
+            Self::Unknown { .. } => return Err(WriteError::InvalidField("security profile")),
         };
         deg.de(WireText::an(method)?).de(WireText::an(version)?);
         Ok(())
     }
 }
 
-/// Security party role in the authentication process.
+/// Role of the security supplier (not the message sender/receiver identifier).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SecurityRole {
     /// Issuer of the security information (code "1").
     Iss,
-    /// Consigner (code "2").
+    /// Co-signer (code "3").
     Con,
-    /// Witness (code "3").
+    /// Witness (code "4").
     Wit,
     /// Unrecognized role from bank response.
     Unknown(u8),
@@ -49,22 +74,31 @@ impl WriteDe for SecurityRole {
     fn write_de(&self, out: &mut Vec<u8>) {
         match self {
             Self::Iss => out.push(b'1'),
-            Self::Con => out.push(b'2'),
-            Self::Wit => out.push(b'3'),
+            Self::Con => out.push(b'3'),
+            Self::Wit => out.push(b'4'),
             Self::Unknown(code) => [*code].as_slice().write_de(out),
         }
     }
 }
 
+/// Direction of the message with respect to the customer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecurityParty {
+    /// Customer sending to bank (MS).
+    MessageSender,
+    /// Customer receiving from bank (MR).
+    MessageReceiver,
+}
+
 /// Identifies the party responsible for a security operation (signing or encryption).
 ///
 /// Used in `HNVSK` and `HNSHK` segments to identify who created the signature or encryption. For
-/// software clients using PIN/TAN, this typically contains the `ISS` role, no CID, and either
+/// software clients using PIN/TAN, this typically contains the `MS` identifier, no CID, and either
 /// `"0"` (first connection) or a bank-assigned system ID (subsequent connections).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SecurityIdDetails {
     /// Party's role in the security operation.
-    pub role: SecurityRole,
+    pub role: SecurityParty,
     /// Card identification for chipcard-based auth, empty for software clients.
     pub cid: Option<Vec<u8>>,
     /// Persistent system identifier. Use "0" on first connection; the bank assigns an ID to
@@ -73,10 +107,10 @@ pub struct SecurityIdDetails {
 }
 
 impl SecurityIdDetails {
-    /// Creates identification details for a software client with `ISS` (issuer) role.
+    /// Creates identification details for a software client sending to the bank.
     pub fn software<T: Into<String>>(system_id: T) -> Self {
         Self {
-            role: SecurityRole::Iss,
+            role: SecurityParty::MessageSender,
             cid: None,
             system_id: system_id.into(),
         }
@@ -85,12 +119,14 @@ impl SecurityIdDetails {
 
 impl WriteDeg for SecurityIdDetails {
     fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
-        deg.de(self.role);
-        match &self.cid {
-            Some(cid) => deg.de_binary(cid),
-            None => deg.de(b"".as_slice()),
-        };
-        deg.de(WireText::an(&self.system_id)?);
+        if self.role != SecurityParty::MessageSender || self.cid.is_some() {
+            return Err(WriteError::InvalidField(
+                "outbound PIN/TAN security identification",
+            ));
+        }
+        deg.de(b"1".as_slice())
+            .de(b"".as_slice())
+            .de(WireText::an_required(&self.system_id, 30, "system ID")?);
         Ok(())
     }
 }
@@ -100,8 +136,8 @@ impl WriteDeg for SecurityIdDetails {
 pub enum DatetimeType {
     /// Security timestamp (code "1").
     Stz,
-    /// Time of signature (code "6").
-    Tos,
+    /// Certificate revocation time (code "6").
+    Crt,
     /// Unrecognized type from bank response.
     Unknown(u8),
 }
@@ -110,7 +146,7 @@ impl WriteDe for DatetimeType {
     fn write_de(&self, out: &mut Vec<u8>) {
         match self {
             Self::Stz => out.push(b'1'),
-            Self::Tos => out.push(b'6'),
+            Self::Crt => out.push(b'6'),
             Self::Unknown(code) => [*code].as_slice().write_de(out),
         }
     }
@@ -137,6 +173,9 @@ impl SecurityDatetime {
 
 impl WriteDeg for SecurityDatetime {
     fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
+        if self.datetime_type != DatetimeType::Stz || self.datetime.year() < 0 {
+            return Err(WriteError::InvalidField("security timestamp"));
+        }
         let date_str = format!(
             "{:04}{:02}{:02}",
             self.datetime.year(),
@@ -222,9 +261,14 @@ impl KeyName {
 
 impl WriteDeg for KeyName {
     fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
-        deg.de(WireText::an(&self.country)?)
-            .de(WireText::an(&self.bank_code)?)
-            .de(WireText::an(&self.user_id)?)
+        if self.key_num > 999
+            || self.key_version > 999
+            || matches!(self.key_type, KeyType::Unknown(_))
+        {
+            return Err(WriteError::InvalidField("key name"));
+        }
+        write_bank_id(deg, &self.country, &self.bank_code)?;
+        deg.de(WireText::an_required(&self.user_id, 30, "user ID")?)
             .de(self.key_type)
             .de(self.key_num)
             .de(self.key_version);
@@ -261,21 +305,17 @@ mod tests {
     use super::{SecurityIdDetails, SecurityProfile};
     use crate::wire::writer::MessageWriter;
 
-    /// Distinguishes text fields from chipcard binary data in shared groups.
+    /// Writes the outbound software party identifier and Latin-1 system ID.
     #[test]
-    fn writes_profile_and_card_details() {
+    fn writes_profile_and_software_details() {
         let mut bytes = Vec::new();
         let mut msg = MessageWriter::new(&mut bytes);
         let mut seg = msg.segment("HNVSK", 998, 3).expect("valid header");
-        seg.write_deg(&SecurityProfile::Unknown {
-            method: "M\u{e4}+".into(),
-            version: "2".into(),
-        })
-        .expect("valid profile");
-        let mut details = SecurityIdDetails::software("S\u{ff}:");
-        details.cid = Some(vec![0, 0xff, b':', b'\'']);
+        seg.write_deg(&SecurityProfile::PinTanTwoStep)
+            .expect("valid profile");
+        let details = SecurityIdDetails::software("S\u{ff}:");
         seg.write_deg(&details).expect("valid details");
         drop(seg);
-        assert_eq!(bytes, b"HNVSK:998:3+M\xe4?+:2+1:@4@\0\xff:':S\xff?:'");
+        assert_eq!(bytes, b"HNVSK:998:3+PIN:2+1::S\xff?:'");
     }
 }

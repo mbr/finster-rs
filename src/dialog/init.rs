@@ -17,17 +17,19 @@ pub struct InitRequest {
 impl InitRequest {
     /// Creates a new init request with the default product ID.
     pub fn new() -> Self {
-        Self {
-            product_id: PRODUCT_ID.to_owned(),
-            product_version: "1.0.0".to_owned(),
-        }
+        Self::with_product_id(PRODUCT_ID)
     }
 
     /// Creates a new init request with a custom product ID.
     pub fn with_product_id(product_id: impl Into<String>) -> Self {
+        Self::with_product(product_id, "1.0.0")
+    }
+
+    /// Identifies the client application and its version (Formals C.3.1.3).
+    pub fn with_product(product_id: impl Into<String>, product_version: impl Into<String>) -> Self {
         Self {
             product_id: product_id.into(),
-            product_version: "1.0.0".to_owned(),
+            product_version: product_version.into(),
         }
     }
 

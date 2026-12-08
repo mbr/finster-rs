@@ -1,7 +1,7 @@
 //! Message trailer segment (`HNHBS`).
 
 use crate::{
-    segments::SegmentPayload,
+    segments::{SegmentPayload, hnhbk::message_number},
     wire::writer::{SegmentWriter, WriteError},
 };
 
@@ -27,7 +27,7 @@ impl SegmentPayload for Hnhbs {
     const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        seg.deg().de(self.message_number);
+        seg.deg().de(message_number(self.message_number)?);
         Ok(())
     }
 }

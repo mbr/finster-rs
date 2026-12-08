@@ -8,6 +8,8 @@ use crate::{
 /// Dialog language.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Language {
+    /// Bank's standard language (code "0").
+    Standard,
     /// German (code "1").
     German,
     /// English (code "2").
@@ -20,6 +22,7 @@ impl Language {
     /// Returns the FinTS code for this language.
     fn code(self) -> u16 {
         match self {
+            Self::Standard => 0,
             Self::German => 1,
             Self::English => 2,
             Self::French => 3,
@@ -54,7 +57,7 @@ impl Hkvvb {
         Self {
             bpd_version: 0,
             upd_version: 0,
-            language: Language::German,
+            language: Language::Standard,
             product_name: product_name.into(),
             product_version: product_version.into(),
         }
@@ -66,11 +69,25 @@ impl SegmentPayload for Hkvvb {
     const VERSION: u16 = 3;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        if self.bpd_version > 999 {
+            return Err(WriteError::InvalidField("bpd_version"));
+        }
+        if self.upd_version > 999 {
+            return Err(WriteError::InvalidField("upd_version"));
+        }
         seg.deg().de(self.bpd_version);
         seg.deg().de(self.upd_version);
         seg.deg().de(self.language.code());
-        seg.deg().de(WireText::an(&self.product_name)?);
-        seg.deg().de(WireText::an(&self.product_version)?);
+        seg.deg().de(WireText::an_required(
+            &self.product_name,
+            25,
+            "product_name",
+        )?);
+        seg.deg().de(WireText::an_required(
+            &self.product_version,
+            5,
+            "product_version",
+        )?);
         Ok(())
     }
 }
@@ -93,7 +110,7 @@ mod tests {
         let mut buf = Vec::new();
         vvb.write_to(&mut MessageWriter::new(&mut buf))
             .expect("write preparation");
-        assert_eq!(buf, b"HKVVB:4:3+0+0+1+Pr\xfcf?+??+1?:2?@?''");
+        assert_eq!(buf, b"HKVVB:4:3+0+0+0+Pr\xfcf?+??+1?:2?@?''");
     }
 
     /// Leaves previous segments intact if product metadata contains a newline.
@@ -118,6 +135,6 @@ mod tests {
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].0[0].0[0].0, b"HKVVB");
-        assert_eq!(segments[0].0[3].0[0].0, b"1");
+        assert_eq!(segments[0].0[3].0[0].0, b"0");
     }
 }
