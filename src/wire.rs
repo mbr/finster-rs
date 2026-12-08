@@ -3,9 +3,20 @@
 //! FinTS uses a text-based delimiter scheme with escape sequences and inline binary data.
 //! This module provides raw types representing the parsed structure, as well as
 //! [`ParsedSegment`] for typed header access.
+//!
+//! The grammar is FinTS 3.0 Formals H.1. [`parse_segments`] preserves field positions,
+//! including unshortened optional tails. Nested groups have no extra delimiter, so
+//! only a segment schema can recover their logical grouping. [`crate::parse_message`]
+//! also checks the common segment header (Formals A, B.5.1 and G); it does not
+//! validate complete message envelopes, dialog state, or version-specific bodies.
+//!
+//! Raw elements contain payload bytes, not their original text/binary notation.
+//! Use the original input for signature verification (C.2), not reserialized bytes.
+//! Use [`writer::WireText`] for outbound FinTS text and [`writer::DegWriter::de_binary`]
+//! for transparent data (B.3.4). The read-side binary size cap is a local resource
+//! limit, not the bank's negotiated maximum message size.
 
 use thiserror::Error;
-use tinystr::TinyStr8;
 
 pub mod writer;
 
@@ -92,6 +103,14 @@ pub enum ParseError {
     #[error("escape character at end of input")]
     UnterminatedEscape,
 
+    /// Escape character precedes a byte other than a FinTS syntax character.
+    #[error("escape before non-syntax byte")]
+    InvalidEscape,
+
+    /// Binary data shares an element with text or another binary value.
+    #[error("binary value must occupy an entire data element")]
+    MixedBinaryElement,
+
     /// Binary length prefix contains non-digit characters or overflows.
     #[error("invalid binary length")]
     InvalidBinaryLength,
@@ -117,7 +136,11 @@ pub enum ParseError {
     #[error("missing segment header")]
     MissingSegmentHeader,
 
-    /// Segment type is missing or not valid ASCII.
+    /// A transmitted header field uses binary rather than text encoding.
+    #[error("binary field in segment header")]
+    BinarySegmentHeaderField,
+
+    /// Segment type is missing or not a valid segment identifier.
     #[error("invalid or missing segment type")]
     InvalidOrMissingSegmentType,
 
@@ -129,6 +152,14 @@ pub enum ParseError {
     #[error("invalid or missing segment version")]
     InvalidOrMissingSegmentVersion,
 
+    /// A populated reference field is not a valid segment number.
+    #[error("invalid reference segment number")]
+    InvalidSegmentReference,
+
+    /// The segment header contains more than four fields.
+    #[error("unexpected field after segment reference")]
+    UnexpectedSegmentHeaderField,
+
     /// Input contains data after the last segment terminator.
     #[error("trailing data after last segment")]
     TrailingData,
@@ -137,52 +168,77 @@ pub enum ParseError {
 /// Parses raw FinTS wire format into segments.
 ///
 /// Interprets the delimiter scheme (`'` for segment end, `+` for DEG separator, `:` for DE
-/// separator), handles escape sequences (`?x`), and extracts inline binary data (`@NNN@...`).
+/// separator), releases escaped syntax characters, and extracts binary DEs
+/// (`@NNN@...`). Keeps explicit omission positions without inferring absent ones.
 ///
 /// # Errors
 ///
-/// Returns an error if the input contains malformed escape sequences or binary data.
+/// Returns an error on malformed escapes, binary elements or unterminated segments.
 pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
+    lex_segments(input, HeaderMode::Untyped)
+}
+
+/// Determines whether the lexer must enforce the header's text-only encoding.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum HeaderMode {
+    /// Treat every group as raw data.
+    Untyped,
+    /// Require the first group in each segment to contain only text fields.
+    Text,
+}
+
+/// Splits segments, checking binary tags before their encoding is discarded.
+pub(crate) fn lex_segments(
+    input: &[u8],
+    header: HeaderMode,
+) -> Result<Vec<RawSegment>, ParseError> {
     let mut segments = Vec::new();
     let mut current_segment = RawSegment::default();
     let mut current_deg = RawDeg::default();
     let mut current_de = RawDe::default();
 
-    // Pushes current DE to current DEG only if it has content or if the DEG already has elements.
-    // This ensures `++` produces an empty DEG rather than a DEG with one empty DE.
-    let finalize_de = |deg: &mut RawDeg, de: &mut RawDe| {
-        if !de.0.is_empty() || !deg.0.is_empty() {
-            deg.0.push(std::mem::take(de));
-        }
-    };
+    let mut binary = false;
 
     let mut i = 0;
     while i < input.len() {
         match input[i] {
-            b'\'' => {
-                finalize_de(&mut current_deg, &mut current_de);
+            separator @ (b'\'' | b'+') => {
+                // `++` omits a group, but `+@0@+` supplies one empty element.
+                if binary || !current_de.0.is_empty() || !current_deg.0.is_empty() {
+                    current_deg.0.push(std::mem::take(&mut current_de));
+                }
+                binary = false;
                 current_segment.0.push(std::mem::take(&mut current_deg));
-                segments.push(std::mem::take(&mut current_segment));
-                i += 1;
-            }
-            b'+' => {
-                finalize_de(&mut current_deg, &mut current_de);
-                current_segment.0.push(std::mem::take(&mut current_deg));
+                if separator == b'\'' {
+                    segments.push(std::mem::take(&mut current_segment));
+                }
                 i += 1;
             }
             b':' => {
+                binary = false;
                 current_deg.0.push(std::mem::take(&mut current_de));
                 i += 1;
             }
+            _ if binary => return Err(ParseError::MixedBinaryElement),
             b'?' => {
                 i += 1;
                 if i >= input.len() {
                     return Err(ParseError::UnterminatedEscape);
                 }
+                if !matches!(input[i], b'+' | b':' | b'\'' | b'?' | b'@') {
+                    return Err(ParseError::InvalidEscape);
+                }
                 current_de.0.push(input[i]);
                 i += 1;
             }
             b'@' => {
+                if header == HeaderMode::Text && current_segment.0.is_empty() {
+                    return Err(ParseError::BinarySegmentHeaderField);
+                }
+                if !current_de.0.is_empty() {
+                    return Err(ParseError::MixedBinaryElement);
+                }
+                binary = true;
                 i += 1;
                 let start = i;
                 while i < input.len() && input[i] != b'@' {
@@ -203,7 +259,7 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
                     return Err(ParseError::BinaryDataTooLarge);
                 }
                 i += 1; // skip closing @
-                if i + length > input.len() {
+                if length > input.len() - i {
                     return Err(ParseError::TruncatedBinaryData {
                         expected: length,
                         got: input.len() - i,
@@ -219,14 +275,22 @@ pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
         }
     }
 
-    if !current_de.0.is_empty() || !current_deg.0.is_empty() || !current_segment.0.is_empty() {
+    if binary
+        || !current_de.0.is_empty()
+        || !current_deg.0.is_empty()
+        || !current_segment.0.is_empty()
+    {
         return Err(ParseError::TrailingData);
     }
 
     Ok(segments)
 }
 
-/// Serializes multiple segments to wire format bytes.
+/// Serializes segments as escaped bytes, retaining explicit omission delimiters.
+///
+/// Raw DEs do not retain their binary tag. In particular, a standalone empty
+/// binary DE serializes like an omitted group. Use [`RawDe::write_binary`] when
+/// the schema specifies a binary DE.
 pub fn serialize_segments(segments: &[RawSegment]) -> Vec<u8> {
     let mut out = Vec::new();
     for segment in segments {
@@ -242,7 +306,7 @@ pub fn serialize_segments(segments: &[RawSegment]) -> Vec<u8> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedSegment {
     /// Segment type identifier (e.g., "HNHBK", "HIRMG").
-    seg_type: TinyStr8,
+    seg_type: String,
     /// Segment number within the message.
     seg_num: u16,
     /// Segment version.
@@ -256,8 +320,12 @@ pub struct ParsedSegment {
 impl ParsedSegment {
     /// Creates a segment from raw wire format data.
     ///
-    /// Parses the header (first DEG) which must contain at least segment type, number, and
-    /// version. An optional fourth element is parsed as a reference to another segment.
+    /// The first DEG contains the identifier, number, version and optional
+    /// reference. An omitted or empty fourth field denotes no reference.
+    /// Numbering across a message and sender-specific reference rules require
+    /// message context and are not checked here. Raw elements do not retain
+    /// binary tags, so this method checks field values but cannot check their
+    /// original encoding. Use [`crate::parse_message`] for transmitted bytes.
     ///
     /// # Errors
     ///
@@ -268,17 +336,26 @@ impl ParsedSegment {
         let mut fields = header.0.into_iter();
         let seg_type = fields
             .next()
-            .and_then(|de| TinyStr8::try_from_utf8(&de.0).ok())
+            .filter(|de| de.0.len() <= 6)
+            .map(|de| de.0.into_iter().map(char::from).collect::<String>())
             .ok_or(ParseError::InvalidOrMissingSegmentType)?;
         let seg_num = fields
             .next()
-            .and_then(|de| parse_u16(&de.0))
+            .and_then(|de| parse_header_num(&de.0))
             .ok_or(ParseError::InvalidOrMissingSegmentNumber)?;
         let version = fields
             .next()
-            .and_then(|de| parse_u16(&de.0))
+            .and_then(|de| parse_header_num(&de.0))
             .ok_or(ParseError::InvalidOrMissingSegmentVersion)?;
-        let reference = fields.next().and_then(|de| parse_u16(&de.0));
+        let reference = fields
+            .next()
+            .filter(|de| !de.0.is_empty())
+            .map(|de| parse_header_num(&de.0).ok_or(ParseError::InvalidSegmentReference))
+            .transpose()?;
+        if fields.next().is_some() {
+            return Err(ParseError::UnexpectedSegmentHeaderField);
+        }
+        validate_segment_header(seg_type.as_str(), seg_num, version, reference)?;
         let data = degs.collect();
         Ok(Self {
             seg_type,
@@ -320,10 +397,47 @@ impl ParsedSegment {
     }
 }
 
-/// Parses bytes as a u16.
-fn parse_u16(bytes: &[u8]) -> Option<u16> {
-    std::str::from_utf8(bytes).ok()?.parse().ok()
+/// Checks the fields common to incoming and outgoing segment headers.
+fn validate_segment_header(
+    seg_type: &str,
+    seg_num: u16,
+    version: u16,
+    reference: Option<u16>,
+) -> Result<(), ParseError> {
+    // A reserves the first byte; G requires uppercase `an ..6`, not a
+    // registry lookup. A Latin-1 character occupies one unescaped wire byte.
+    if !seg_type.starts_with(['B', 'D', 'G', 'H', 'V', 'X'])
+        || seg_type.chars().count() > 6
+        || seg_type.ends_with(' ')
+        || seg_type.chars().any(char::is_lowercase)
+        || writer::WireText::an(seg_type).is_err()
+    {
+        return Err(ParseError::InvalidOrMissingSegmentType);
+    }
+    if !(1..=999).contains(&seg_num) {
+        return Err(ParseError::InvalidOrMissingSegmentNumber);
+    }
+    if version > 999 {
+        return Err(ParseError::InvalidOrMissingSegmentVersion);
+    }
+    if reference.is_some_and(|n| !(1..=999).contains(&n)) {
+        return Err(ParseError::InvalidSegmentReference);
+    }
+    Ok(())
 }
+
+/// Parses a header field of format `num ..3` (Formals B.4.1 and G).
+fn parse_header_num(bytes: &[u8]) -> Option<u16> {
+    if !(1..=3).contains(&bytes.len()) || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    bytes.iter().try_fold(0, |n, &b| {
+        b.is_ascii_digit().then(|| n * 10 + u16::from(b - b'0'))
+    })
+}
+
+#[cfg(test)]
+mod header_tests;
 
 #[cfg(test)]
 mod tests;

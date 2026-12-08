@@ -12,16 +12,15 @@ pub const PRODUCT_ID: &str = "9FA6681DEC0CF3046BFC2F8A6";
 
 /// Parses a FinTS message into a sequence of parsed segments.
 ///
-/// This is the main entry point for parsing FinTS wire format data. It first splits the input
-/// into raw segments, then validates and wraps each as a [`wire::ParsedSegment`] with typed
-/// header access.
+/// Checks that transmitted header fields are text before decoding them as
+/// [`wire::ParsedSegment`] headers. Binary elements remain valid in segment bodies.
 ///
 /// # Errors
 ///
 /// Returns [`wire::ParseError`] if the wire format is malformed or any segment has an invalid
 /// header.
 pub fn parse_message(input: &[u8]) -> Result<Vec<wire::ParsedSegment>, wire::ParseError> {
-    wire::parse_segments(input)?
+    wire::lex_segments(input, wire::HeaderMode::Text)?
         .into_iter()
         .map(wire::ParsedSegment::from_raw)
         .collect()

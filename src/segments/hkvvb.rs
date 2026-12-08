@@ -1,6 +1,9 @@
 //! Processing preparation segment (`HKVVB`).
 
-use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
+use crate::{
+    segments::SegmentPayload,
+    wire::writer::{SegmentWriter, WireText, WriteError},
+};
 
 /// Dialog language.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,12 +65,13 @@ impl SegmentPayload for Hkvvb {
     const TYPE: &'static str = "HKVVB";
     const VERSION: u16 = 3;
 
-    fn write(&self, seg: &mut SegmentWriter) {
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         seg.deg().de(self.bpd_version);
         seg.deg().de(self.upd_version);
         seg.deg().de(self.language.code());
-        seg.deg().de(&self.product_name);
-        seg.deg().de(&self.product_version);
+        seg.deg().de(WireText::an(&self.product_name)?);
+        seg.deg().de(WireText::an(&self.product_version)?);
+        Ok(())
     }
 }
 
@@ -76,23 +80,40 @@ mod tests {
     use super::Hkvvb;
     use crate::{
         segments::Segment,
-        wire::{parse_segments, writer::MessageWriter},
+        wire::{
+            parse_segments,
+            writer::{MessageWriter, WriteError},
+        },
     };
 
+    /// Encodes product metadata as Latin-1 and quotes syntax characters.
     #[test]
     fn serializes_to_wire_format() {
-        let vvb = Segment::new(4, Hkvvb::new("finster", "0.1.0"));
+        let vvb = Segment::new(4, Hkvvb::new("Pr\u{fc}f+?", "1:2@'"));
         let mut buf = Vec::new();
-        vvb.write_to(&mut MessageWriter::new(&mut buf));
-        let wire = String::from_utf8(buf).expect("valid UTF-8");
-        assert_eq!(wire, "HKVVB:4:3+0+0+1+finster+0.1.0'");
+        vvb.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write preparation");
+        assert_eq!(buf, b"HKVVB:4:3+0+0+1+Pr\xfcf?+??+1?:2?@?''");
+    }
+
+    /// Leaves previous segments intact if product metadata contains a newline.
+    #[test]
+    fn rejects_invalid_version_without_appending() {
+        let vvb = Segment::new(4, Hkvvb::new("finster", "1\n2"));
+        let mut buf = b"HKSYN:3:3+0'".to_vec();
+        assert_eq!(
+            vvb.write_to(&mut MessageWriter::new(&mut buf)),
+            Err(WriteError::InvalidCharacter)
+        );
+        assert_eq!(buf, b"HKSYN:3:3+0'");
     }
 
     #[test]
     fn round_trip() {
         let vvb = Segment::new(4, Hkvvb::new("finster", "0.1.0"));
         let mut buf = Vec::new();
-        vvb.write_to(&mut MessageWriter::new(&mut buf));
+        vvb.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write preparation");
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

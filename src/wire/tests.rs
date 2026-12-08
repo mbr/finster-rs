@@ -167,11 +167,12 @@ fn serialize_escapes_metacharacters() {
 fn typed_writer_escapes_text_only() {
     let mut out = Vec::new();
     MessageWriter::new(&mut out)
-        .segment("SEG", 1, 1)
+        .segment("HKIDN", 1, 1)
+        .expect("valid header")
         .deg()
-        .de("@1@x")
+        .de(b"@1@x".as_slice())
         .de_binary(b"@1@x");
-    assert_eq!(out, b"SEG:1:1+?@1?@x:@4@@1@x'");
+    assert_eq!(out, b"HKIDN:1:1+?@1?@x:@4@@1@x'");
 }
 
 #[test]
@@ -240,6 +241,144 @@ fn round_trip_binary_produces_escaped() {
     assert_eq!(reparsed, parsed);
 }
 
+/// Checks the H.1.2 and H.1.5 positional examples without relying on a schema.
+#[test]
+fn retains_internal_and_optional_trailing_placeholders() {
+    for (wire, expected) in [
+        (
+            &b"H+1+1++++2+2'"[..],
+            RawSegment::from_slices(&[&[b"H"], &[b"1"], &[b"1"], &[], &[], &[], &[b"2"], &[b"2"]]),
+        ),
+        (
+            b"H+DE+GD:GD+GD:::GD'",
+            RawSegment::from_slices(&[
+                &[b"H"],
+                &[b"DE"],
+                &[b"GD", b"GD"],
+                &[b"GD", b"", b"", b"GD"],
+            ]),
+        ),
+        (
+            b"H+DE+GD:+GD:::++'",
+            RawSegment::from_slices(&[
+                &[b"H"],
+                &[b"DE"],
+                &[b"GD", b""],
+                &[b"GD", b"", b"", b""],
+                &[],
+                &[],
+            ]),
+        ),
+        (
+            b"H+DE+GD+GD'",
+            RawSegment::from_slices(&[&[b"H"], &[b"DE"], &[b"GD"], &[b"GD"]]),
+        ),
+    ] {
+        let parsed = parse_segments(wire).expect("valid omission sequence");
+        assert_eq!(parsed, [expected]);
+        assert_eq!(serialize_segments(&parsed), wire);
+    }
+}
+
+/// Checks that binary lengths count octets and delimiters resume after the payload.
+#[test]
+fn all_octets_in_binary_and_escaped_output() {
+    let payload: Vec<u8> = (0..=255).collect();
+    let mut wire = b"H+left:".to_vec();
+    RawDe(payload.clone()).write_binary(&mut wire);
+    assert_eq!(&wire[7..12], b"@256@");
+    assert_eq!(&wire[12..], payload);
+    wire.extend_from_slice(b":right'J+?@0?@'");
+    let parsed = parse_segments(&wire).expect("valid binary");
+    assert_eq!(
+        parsed,
+        [
+            RawSegment::from_slices(&[&[b"H"], &[b"left", &payload, b"right"]]),
+            RawSegment::from_slices(&[&[b"J"], &[b"@0@"]]),
+        ]
+    );
+    let escaped = serialize_segments(&parsed);
+    assert_eq!(
+        parse_segments(&escaped).expect("valid escaped bytes"),
+        parsed
+    );
+}
+
+/// Distinguishes an explicit zero-byte value from a skipped position on input.
+#[test]
+fn empty_binary_counts_as_a_present_element() {
+    let parsed = parse_segments(b"H++@0@+@0@:@0@'").expect("valid empty values");
+    assert_eq!(
+        parsed,
+        [RawSegment::from_slices(&[
+            &[b"H"],
+            &[],
+            &[b""],
+            &[b"", b""]
+        ])]
+    );
+    assert_eq!(serialize_segments(&parsed), b"H+++:'");
+}
+
+/// Rejects attempts to concatenate binary data with another value in one DE.
+#[test]
+fn binary_requires_element_boundaries() {
+    for wire in [
+        &b"H+x@1@y'"[..],
+        b"H+??@0@'",
+        b"H+@1@xy'",
+        b"H+@0@?+'",
+        b"H+@1@x@1@y'",
+    ] {
+        assert_eq!(
+            parse_segments(wire),
+            Err(ParseError::MixedBinaryElement),
+            "{wire:?}"
+        );
+    }
+}
+
+/// Checks malformed length fields without allocating their declared payloads.
+#[test]
+fn rejects_signed_overflowing_and_truncated_lengths() {
+    for wire in [
+        &b"@+1@x'"[..],
+        b"@-1@x'",
+        b"@ 1@x'",
+        b"@999999999999999999999999999999@'",
+    ] {
+        assert_eq!(parse_segments(wire), Err(ParseError::InvalidBinaryLength));
+    }
+    let limit = super::MAX_BINARY_LENGTH;
+    assert_eq!(
+        parse_segments(format!("@{limit}@'").as_bytes()),
+        Err(ParseError::TruncatedBinaryData {
+            expected: limit,
+            got: 1
+        })
+    );
+}
+
+/// Requires a real segment terminator even after empty or delimiter-like data.
+#[test]
+fn escaped_or_binary_apostrophe_does_not_terminate() {
+    for wire in [&b"H+?'"[..], b"H+@1@'", b"H'@0@", b"H+", b"H:"] {
+        assert_eq!(
+            parse_segments(wire),
+            Err(ParseError::TrailingData),
+            "{wire:?}"
+        );
+    }
+}
+
+/// Rejects a release character before ordinary text and non-ASCII bytes.
+#[test]
+fn rejects_non_syntax_escapes() {
+    for wire in [&b"H+?A'"[..], b"H+?\xff'"] {
+        assert_eq!(parse_segments(wire), Err(ParseError::InvalidEscape));
+    }
+}
+
 #[test]
 fn parsed_segment_extracts_header_fields() {
     let raw = RawSegment::from_slices(&[&[b"HNHBK", b"1", b"3"], &[b"000000000123"]]);
@@ -298,7 +437,7 @@ fn parsed_segment_error_on_invalid_version() {
 
 #[test]
 fn parsed_segment_accesses_deg_and_de() {
-    let raw = RawSegment::from_slices(&[&[b"SEG", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
+    let raw = RawSegment::from_slices(&[&[b"HKIDN", b"1", b"1"], &[b"foo", b"bar"], &[b"baz"]]);
     let seg = ParsedSegment::from_raw(raw).expect("valid segment");
 
     assert_eq!(seg.de(0, 0), Some(b"foo".as_slice()));

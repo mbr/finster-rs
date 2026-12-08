@@ -2,7 +2,7 @@
 
 use jiff::civil::DateTime;
 
-use crate::wire::writer::{DegWriter, WriteDe, WriteDeg};
+use crate::wire::writer::{DegWriter, WireText, WriteDe, WriteDeg, WriteError};
 
 /// Security profile for PIN/TAN authentication.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,13 +21,14 @@ pub enum SecurityProfile {
 }
 
 impl WriteDeg for SecurityProfile {
-    fn write_deg(&self, deg: &mut DegWriter) {
-        let (method, version): (&[u8], &[u8]) = match self {
-            Self::PinTanOneStep => (b"PIN", b"1"),
-            Self::PinTanTwoStep => (b"PIN", b"2"),
-            Self::Unknown { method, version } => (method.as_bytes(), version.as_bytes()),
+    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
+        let (method, version): (&str, &str) = match self {
+            Self::PinTanOneStep => ("PIN", "1"),
+            Self::PinTanTwoStep => ("PIN", "2"),
+            Self::Unknown { method, version } => (method, version),
         };
-        deg.de(method).de(version);
+        deg.de(WireText::an(method)?).de(WireText::an(version)?);
+        Ok(())
     }
 }
 
@@ -50,7 +51,7 @@ impl WriteDe for SecurityRole {
             Self::Iss => out.push(b'1'),
             Self::Con => out.push(b'2'),
             Self::Wit => out.push(b'3'),
-            Self::Unknown(code) => out.push(*code),
+            Self::Unknown(code) => [*code].as_slice().write_de(out),
         }
     }
 }
@@ -83,13 +84,14 @@ impl SecurityIdDetails {
 }
 
 impl WriteDeg for SecurityIdDetails {
-    fn write_deg(&self, deg: &mut DegWriter) {
+    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
         deg.de(self.role);
         match &self.cid {
-            Some(cid) => deg.de(cid.as_slice()),
-            None => deg.de(""),
+            Some(cid) => deg.de_binary(cid),
+            None => deg.de(b"".as_slice()),
         };
-        deg.de(&self.system_id);
+        deg.de(WireText::an(&self.system_id)?);
+        Ok(())
     }
 }
 
@@ -109,7 +111,7 @@ impl WriteDe for DatetimeType {
         match self {
             Self::Stz => out.push(b'1'),
             Self::Tos => out.push(b'6'),
-            Self::Unknown(code) => out.push(*code),
+            Self::Unknown(code) => [*code].as_slice().write_de(out),
         }
     }
 }
@@ -134,7 +136,7 @@ impl SecurityDatetime {
 }
 
 impl WriteDeg for SecurityDatetime {
-    fn write_deg(&self, deg: &mut DegWriter) {
+    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
         let date_str = format!(
             "{:04}{:02}{:02}",
             self.datetime.year(),
@@ -147,7 +149,10 @@ impl WriteDeg for SecurityDatetime {
             self.datetime.minute(),
             self.datetime.second()
         );
-        deg.de(self.datetime_type).de(&date_str).de(&time_str);
+        deg.de(self.datetime_type)
+            .de(date_str.as_bytes())
+            .de(time_str.as_bytes());
+        Ok(())
     }
 }
 
@@ -167,7 +172,7 @@ impl WriteDe for KeyType {
         match self {
             Self::Signature => out.push(b'S'),
             Self::Encryption => out.push(b'V'),
-            Self::Unknown(code) => out.push(*code),
+            Self::Unknown(code) => [*code].as_slice().write_de(out),
         }
     }
 }
@@ -216,13 +221,14 @@ impl KeyName {
 }
 
 impl WriteDeg for KeyName {
-    fn write_deg(&self, deg: &mut DegWriter) {
-        deg.de(&self.country)
-            .de(&self.bank_code)
-            .de(&self.user_id)
+    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
+        deg.de(WireText::an(&self.country)?)
+            .de(WireText::an(&self.bank_code)?)
+            .de(WireText::an(&self.user_id)?)
             .de(self.key_type)
             .de(self.key_num)
             .de(self.key_version);
+        Ok(())
     }
 }
 
@@ -239,13 +245,37 @@ pub enum SecurityFunction {
     Unknown(String),
 }
 
-impl WriteDe for SecurityFunction {
-    fn write_de(&self, out: &mut Vec<u8>) {
+impl SecurityFunction {
+    /// Returns the security function identifier.
+    pub(crate) fn code(&self) -> &str {
         match self {
-            Self::OneStep => out.extend_from_slice(b"999"),
-            Self::DummyEncryption => out.extend_from_slice(b"998"),
-            Self::TanMethod(code) => out.extend_from_slice(code.as_bytes()),
-            Self::Unknown(code) => out.extend_from_slice(code.as_bytes()),
+            Self::OneStep => "999",
+            Self::DummyEncryption => "998",
+            Self::TanMethod(code) | Self::Unknown(code) => code,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SecurityIdDetails, SecurityProfile};
+    use crate::wire::writer::MessageWriter;
+
+    /// Distinguishes text fields from chipcard binary data in shared groups.
+    #[test]
+    fn writes_profile_and_card_details() {
+        let mut bytes = Vec::new();
+        let mut msg = MessageWriter::new(&mut bytes);
+        let mut seg = msg.segment("HNVSK", 998, 3).expect("valid header");
+        seg.write_deg(&SecurityProfile::Unknown {
+            method: "M\u{e4}+".into(),
+            version: "2".into(),
+        })
+        .expect("valid profile");
+        let mut details = SecurityIdDetails::software("S\u{ff}:");
+        details.cid = Some(vec![0, 0xff, b':', b'\'']);
+        seg.write_deg(&details).expect("valid details");
+        drop(seg);
+        assert_eq!(bytes, b"HNVSK:998:3+M\xe4?+:2+1:@4@\0\xff:':S\xff?:'");
     }
 }

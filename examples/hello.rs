@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut dialog = Dialog::new(config);
 
     // Create init request
-    let (handle, init_msg) = dialog.init_request(&InitRequest::new());
+    let (handle, init_msg) = dialog.init_request(&InitRequest::new())?;
 
     // Send to bank
     let response_bytes = send(&creds.endpoint, &init_msg)?;

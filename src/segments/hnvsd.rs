@@ -4,7 +4,7 @@ use sec::Secret;
 
 use crate::{
     segments::{Segment, SegmentPayload},
-    wire::writer::SegmentWriter,
+    wire::writer::{SegmentWriter, WriteError},
 };
 
 /// Encrypted data container payload (`HNVSD` version 1).
@@ -38,8 +38,9 @@ impl SegmentPayload for Hnvsd {
     const TYPE: &'static str = "HNVSD";
     const VERSION: u16 = 1;
 
-    fn write(&self, seg: &mut SegmentWriter) {
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         seg.deg().de_binary(self.inner_data());
+        Ok(())
     }
 }
 
@@ -55,13 +56,13 @@ mod tests {
 
     #[test]
     fn uses_binary_format() {
-        let inner = b"HNSHK:2:4+stuff'";
+        let inner = b"\x00\xff@'?:+";
         let container = Hnvsd::new(999, inner.to_vec());
         let mut buf = Vec::new();
-        container.write_to(&mut MessageWriter::new(&mut buf));
-        let wire = String::from_utf8_lossy(&buf);
-        assert!(wire.starts_with("HNVSD:999:1+@16@"));
-        assert!(wire.ends_with("'"));
+        container
+            .write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write container");
+        assert_eq!(buf, b"HNVSD:999:1+@7@\x00\xff@'?:+'");
     }
 
     /// Checks that credential bytes affect the wire payload but not debug output.
@@ -73,7 +74,9 @@ mod tests {
         assert_eq!(format!("{container:?}"), format!("{other:?}"));
 
         let mut buf = Vec::new();
-        container.write_to(&mut MessageWriter::new(&mut buf));
+        container
+            .write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write container");
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
@@ -88,16 +91,20 @@ mod tests {
 
         let mut inner = Vec::new();
         let mut inner_msg = MessageWriter::new(&mut inner);
-        hnshk.write_to(&mut inner_msg);
-        hnsha.write_to(&mut inner_msg);
+        hnshk
+            .write_to(&mut inner_msg)
+            .expect("write signature header");
+        hnsha
+            .write_to(&mut inner_msg)
+            .expect("write signature footer");
 
         let hnvsk = Hnvsk::pin_tan("12345678", "user", "0", dt);
         let hnvsd = Hnvsd::new(999, inner);
 
         let mut msg_buf = Vec::new();
         let mut msg = MessageWriter::new(&mut msg_buf);
-        hnvsk.write_to(&mut msg);
-        hnvsd.write_to(&mut msg);
+        hnvsk.write_to(&mut msg).expect("write encryption header");
+        hnvsd.write_to(&mut msg).expect("write container");
 
         let segments = parse_segments(&msg_buf).expect("parse succeeds");
         assert_eq!(segments.len(), 2);

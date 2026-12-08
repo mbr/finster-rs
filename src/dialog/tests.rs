@@ -3,7 +3,14 @@
 use sec::Secret;
 
 use super::{Dialog, DialogConfig, DialogError, InitRequest, MessageBuilder};
-use crate::segments::hksyn::Hksyn;
+use crate::{dialog::request::Handle, segments::hksyn::Hksyn, wire::writer::WriteError};
+
+/// Encodes the default init request and keeps its response handle.
+fn init(d: &mut Dialog) -> Handle<InitRequest> {
+    d.init_request(&InitRequest::new())
+        .expect("valid init message")
+        .0
+}
 
 /// Creates a dialog with synthetic credentials.
 fn dialog(system_id: Option<&str>) -> Dialog {
@@ -41,7 +48,7 @@ fn assert_initial(d: &Dialog) {
 #[test]
 fn sync_commits_ids_and_advances_once() {
     let mut d = dialog(None);
-    let handle = d.init_request(&InitRequest::new()).0;
+    let handle = init(&mut d);
     let responses = d
         .handle(&wrapped("HIRMG:2:2+0010::OK'HISYN:3:4:5+new'"))
         .expect("sync");
@@ -63,7 +70,7 @@ fn sync_commits_ids_and_advances_once() {
 #[test]
 fn decodes_latin1_bank_error() {
     let mut d = dialog(None);
-    let handle = d.init_request(&InitRequest::new()).0;
+    let handle = init(&mut d);
     let mut data = frame("HIRMG:2:2+9800::Ung!ltig'", 3);
     let umlaut = data.iter_mut().find(|b| **b == b'!').expect("placeholder");
     *umlaut = 0xfc;
@@ -83,7 +90,7 @@ fn malformed_inner_payload_leaves_state_unchanged() {
 #[test]
 fn rejected_init_leaves_state_unchanged() {
     let mut d = dialog(None);
-    let handle = d.init_request(&InitRequest::new()).0;
+    let handle = init(&mut d);
     let responses = d
         .handle(&wrapped(
             "HIRMG:2:2+3060::Warning'HISYN:3:4:5+new'HIRMS:4:2:3+9010::Rejected'",
@@ -103,7 +110,7 @@ fn global_rejection_is_a_typed_error_even_without_segment_codes() {
         wrapped("HIRMG:2:2+9800::Aborted'"),
     ] {
         let mut d = dialog(None);
-        let handle = d.init_request(&InitRequest::new()).0;
+        let handle = init(&mut d);
         let responses = d.handle(&data).expect("parsed rejection");
         assert!(
             matches!(responses.get(&handle), Err(DialogError::BankError { code, message }) if code == "9800" && message == "Aborted")
@@ -130,7 +137,7 @@ fn malformed_response_requires_header_and_global_status() {
 fn sync_requires_an_assigned_id() {
     for detail in ["", "HISYN:3:4:5+'", "HISYN:3:4:4+wrong'"] {
         let mut d = dialog(None);
-        let _ = d.init_request(&InitRequest::new());
+        init(&mut d);
         assert!(
             d.handle(&wrapped(&format!("HIRMG:2:2+0010::OK'{detail}")))
                 .is_err()
@@ -142,18 +149,41 @@ fn sync_requires_an_assigned_id() {
 #[test]
 fn init_with_known_id_accepts_global_only_success() {
     let mut d = dialog(Some("existing"));
-    let handle = d.init_request(&InitRequest::new()).0;
+    let handle = init(&mut d);
     let responses = d.handle(&wrapped("HIRMG:2:2+0010::OK'")).expect("init");
     assert_eq!(responses.get(&handle).expect("typed init").system_id, None);
     assert_eq!(d.system_id(), Some("existing"));
+}
+
+/// Latin-1 encoding applies inside the binary wrapper, including to the PIN.
+#[test]
+fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
+    let mut d = dialog(None);
+    d.pin = Secret::new("p\u{e4}+ss".into());
+    let req = InitRequest::with_product_id("Gr\u{fc}n");
+    let (_, msg) = d.init_request(&req).expect("encodable init");
+    let bytes = msg.reveal().as_bytes();
+    for expected in [b"+Gr\xfcn+".as_slice(), b"+p\xe4?+ss'"] {
+        assert!(bytes.windows(expected.len()).any(|w| w == expected));
+    }
+    let size = std::str::from_utf8(&bytes[10..22]).expect("ASCII length");
+    assert_eq!(size.parse::<usize>().expect("digits"), bytes.len());
+
+    let mut invalid = dialog(None);
+    invalid.pin = Secret::new("private\u{20ac}".into());
+    assert!(matches!(
+        invalid.init_request(&req),
+        Err(WriteError::InvalidCharacter)
+    ));
+    assert_eq!(invalid.sync_reference, None);
 }
 
 /// Checks that business segments follow the message and signature headers.
 #[test]
 fn builders_number_business_segments_from_three() {
     for mut builder in [MessageBuilder::new(), MessageBuilder::default()] {
-        assert_eq!(builder.push(Hksyn::new_system_id()), 3);
-        assert_eq!(builder.push(Hksyn::new_system_id()), 4);
+        assert_eq!(builder.push(Hksyn::new_system_id()), Ok(3));
+        assert_eq!(builder.push(Hksyn::new_system_id()), Ok(4));
         assert_eq!(builder.payload, b"HKSYN:3:3+0'HKSYN:4:3+0'");
     }
 }

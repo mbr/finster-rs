@@ -28,7 +28,7 @@
 //! | [`Hksyn`](hksyn::Hksyn) | Synchronization to obtain system ID or message numbers. |
 //! | [`Hkvvb`](hkvvb::Hkvvb) | Processing preparation with product info and cached versions. |
 
-use crate::wire::writer::{MessageWriter, SegmentWriter};
+use crate::wire::writer::{MessageWriter, SegmentWriter, WriteError};
 
 pub mod hkidn;
 pub mod hksyn;
@@ -50,7 +50,7 @@ pub trait SegmentPayload {
     const VERSION: u16;
 
     /// Writes the segment payload (DEGs after the header) to the writer.
-    fn write(&self, seg: &mut SegmentWriter);
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError>;
 }
 
 /// A segment with its position in the message.
@@ -71,8 +71,9 @@ impl<T: SegmentPayload> Segment<T> {
     }
 
     /// Writes the segment to the message writer.
-    pub fn write_to(&self, msg: &mut MessageWriter) {
-        let mut seg = msg.segment(T::TYPE, self.seg_num, T::VERSION);
-        self.inner.write(&mut seg);
+    pub fn write_to(&self, msg: &mut MessageWriter) -> Result<(), WriteError> {
+        msg.append_segment(T::TYPE, self.seg_num, T::VERSION, |seg| {
+            self.inner.write(seg)
+        })
     }
 }

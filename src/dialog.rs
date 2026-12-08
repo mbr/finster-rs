@@ -17,9 +17,10 @@
 //! };
 //! let mut dialog = Dialog::new(config);
 //!
-//! let (handle, init_msg) = dialog.init_request(&InitRequest::new());
+//! let (handle, init_msg) = dialog.init_request(&InitRequest::new())?;
 //! // init_msg is ready to POST to the bank endpoint (after base64 encoding)
 //! assert!(init_msg.reveal().as_bytes().starts_with(b"HNHBK:1:3+"));
+//! # Ok::<(), finster::wire::writer::WriteError>(())
 //! ```
 
 pub mod init;
@@ -41,7 +42,10 @@ use crate::{
         Segment, SegmentPayload, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk,
         hnhbs::Hnhbs, hnsha::Hnsha, hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
     },
-    wire::{ParseError, ParsedSegment, writer::MessageWriter},
+    wire::{
+        ParseError, ParsedSegment,
+        writer::{MessageWriter, WriteError},
+    },
 };
 
 /// Decodes the ISO 8859-1 base character set (FinTS 3.0 Formals, I.3).
@@ -202,12 +206,12 @@ impl MessageBuilder {
     }
 
     /// Appends a segment payload, assigning the next segment number. Returns the assigned number.
-    pub fn push<T: SegmentPayload>(&mut self, payload: T) -> u16 {
+    pub fn push<T: SegmentPayload>(&mut self, payload: T) -> Result<u16, WriteError> {
         let seg_num = self.next_seg_num;
         let seg = Segment::new(seg_num, payload);
-        seg.write_to(&mut MessageWriter::new(&mut self.payload));
+        seg.write_to(&mut MessageWriter::new(&mut self.payload))?;
         self.next_seg_num += 1;
-        seg_num
+        Ok(seg_num)
     }
 }
 
@@ -295,7 +299,10 @@ impl Dialog {
     }
 
     /// Creates the initialization request message.
-    pub fn init_request(&mut self, req: &InitRequest) -> (Handle<InitRequest>, Secret<Message>) {
+    pub fn init_request(
+        &mut self,
+        req: &InitRequest,
+    ) -> Result<(Handle<InitRequest>, Secret<Message>), WriteError> {
         self.init_request_with(req, &mut rand::rng(), &jiff::Zoned::now())
     }
 
@@ -305,7 +312,7 @@ impl Dialog {
         req: &InitRequest,
         rng: &mut R,
         now: &jiff::Zoned,
-    ) -> (Handle<InitRequest>, Secret<Message>) {
+    ) -> Result<(Handle<InitRequest>, Secret<Message>), WriteError> {
         let need_sync = self.system_id.is_none();
 
         let mut msg = MessageBuilder::new();
@@ -313,23 +320,23 @@ impl Dialog {
             &self.bank_code,
             &self.user_id,
             self.system_id_str(),
-        ));
-        let seg_vvb = msg.push(Hkvvb::new(req.product_id(), req.product_version()));
+        ))?;
+        let seg_vvb = msg.push(Hkvvb::new(req.product_id(), req.product_version()))?;
         let seg_syn = if need_sync {
-            Some(msg.push(Hksyn::new_system_id()))
+            Some(msg.push(Hksyn::new_system_id())?)
         } else {
             None
         };
 
+        let message = self.wrap(msg, rng, now)?;
         self.sync_reference = seg_syn;
-        let message = self.wrap(msg, rng, now);
 
         let mut segment_nums = vec![seg_idn, seg_vvb];
         if let Some(n) = seg_syn {
             segment_nums.push(n);
         }
 
-        (Handle::new(segment_nums), message)
+        Ok((Handle::new(segment_nums), message))
     }
 
     /// Wraps business segments in a complete FinTS message with security envelope.
@@ -342,7 +349,7 @@ impl Dialog {
         msg: MessageBuilder,
         rng: &mut R,
         now: &jiff::Zoned,
-    ) -> Secret<Message> {
+    ) -> Result<Secret<Message>, WriteError> {
         let datetime = now.datetime();
         let msg_num = self.sequencer.message_number() as u16;
         let security_reference = format!("{}", rng.random_range(0..100_000_000_000_000u64));
@@ -359,32 +366,32 @@ impl Dialog {
             system_id,
             datetime,
         );
-        hnshk.write_to(&mut MessageWriter::new(&mut inner));
+        hnshk.write_to(&mut MessageWriter::new(&mut inner))?;
         inner.extend(msg.payload);
 
         let hnsha_seg_num = msg.next_seg_num;
         let hnsha = Hnsha::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
-        hnsha.write_to(&mut MessageWriter::new(&mut inner));
+        hnsha.write_to(&mut MessageWriter::new(&mut inner))?;
         let hnhbs_seg_num = hnsha_seg_num + 1;
 
         // Outer: HNVSK(998) + HNVSD(999, inner) + HNHBS
         let mut body = Vec::new();
         let hnvsk = Hnvsk::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
-        hnvsk.write_to(&mut MessageWriter::new(&mut body));
+        hnvsk.write_to(&mut MessageWriter::new(&mut body))?;
 
         let hnvsd = Hnvsd::new(999, inner);
-        hnvsd.write_to(&mut MessageWriter::new(&mut body));
+        hnvsd.write_to(&mut MessageWriter::new(&mut body))?;
 
         let hnhbs = Segment::new(hnhbs_seg_num, Hnhbs::new(msg_num));
-        hnhbs.write_to(&mut MessageWriter::new(&mut body));
+        hnhbs.write_to(&mut MessageWriter::new(&mut body))?;
 
         // Header: HNHBK(1) with computed message size
-        let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len());
+        let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len())?;
         let mut bytes = Vec::new();
-        hnhbk.write_to(&mut MessageWriter::new(&mut bytes));
+        hnhbk.write_to(&mut MessageWriter::new(&mut bytes))?;
         bytes.extend(body);
 
-        Secret::new(Message(bytes))
+        Ok(Secret::new(Message(bytes)))
     }
 
     /// Handles a response from the bank, returning parsed responses.

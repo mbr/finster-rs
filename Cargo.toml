@@ -10,7 +10,6 @@ jiff = "0.2"
 rand = "0.9"
 sec = "1"
 thiserror = "2"
-tinystr = "0.8"
 
 [dev-dependencies]
 base64 = "0.22"

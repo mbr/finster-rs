@@ -1,6 +1,9 @@
 //! Synchronization segment (`HKSYN`).
 
-use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
+use crate::{
+    segments::SegmentPayload,
+    wire::writer::{SegmentWriter, WriteError},
+};
 
 /// Synchronization mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,8 +50,9 @@ impl SegmentPayload for Hksyn {
     const TYPE: &'static str = "HKSYN";
     const VERSION: u16 = 3;
 
-    fn write(&self, seg: &mut SegmentWriter) {
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         seg.deg().de(&[self.mode.code()][..]);
+        Ok(())
     }
 }
 
@@ -64,7 +68,8 @@ mod tests {
     fn serializes_to_wire_format() {
         let syn = Segment::new(3, Hksyn::new_system_id());
         let mut buf = Vec::new();
-        syn.write_to(&mut MessageWriter::new(&mut buf));
+        syn.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write synchronization");
         assert_eq!(buf, b"HKSYN:3:3+0'");
     }
 
@@ -72,7 +77,8 @@ mod tests {
     fn round_trip() {
         let syn = Segment::new(3, Hksyn::new_system_id());
         let mut buf = Vec::new();
-        syn.write_to(&mut MessageWriter::new(&mut buf));
+        syn.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write synchronization");
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);

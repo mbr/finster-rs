@@ -1,6 +1,9 @@
 //! Identification segment (`HKIDN`).
 
-use crate::{segments::SegmentPayload, wire::writer::SegmentWriter};
+use crate::{
+    segments::SegmentPayload,
+    wire::writer::{SegmentWriter, WireText, WriteError},
+};
 
 /// Identification payload (`HKIDN` version 2).
 ///
@@ -41,11 +44,14 @@ impl SegmentPayload for Hkidn {
     const TYPE: &'static str = "HKIDN";
     const VERSION: u16 = 2;
 
-    fn write(&self, seg: &mut SegmentWriter) {
-        seg.deg().de(&self.country).de(&self.bank_code);
-        seg.deg().de(&self.customer_id);
-        seg.deg().de(&self.system_id);
-        seg.deg().de(self.system_id_status as u16);
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        seg.deg()
+            .de(WireText::an(&self.country)?)
+            .de(WireText::an(&self.bank_code)?);
+        seg.deg().de(WireText::an(&self.customer_id)?);
+        seg.deg().de(WireText::an(&self.system_id)?);
+        seg.deg().de(u16::from(self.system_id_status));
+        Ok(())
     }
 }
 
@@ -54,23 +60,40 @@ mod tests {
     use super::Hkidn;
     use crate::{
         segments::Segment,
-        wire::{parse_segments, writer::MessageWriter},
+        wire::{
+            parse_segments,
+            writer::{MessageWriter, WriteError},
+        },
     };
 
+    /// Encodes Latin-1 and quotes syntax in individual identification fields.
     #[test]
     fn serializes_to_wire_format() {
-        let idn = Segment::new(3, Hkidn::new("12345678", "testuser", "0"));
+        let idn = Segment::new(3, Hkidn::new("12:34", "J\u{f6}rg+?", "@'"));
         let mut buf = Vec::new();
-        idn.write_to(&mut MessageWriter::new(&mut buf));
-        let wire = String::from_utf8(buf).expect("valid UTF-8");
-        assert_eq!(wire, "HKIDN:3:2+280:12345678+testuser+0+1'");
+        idn.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write identification");
+        assert_eq!(buf, b"HKIDN:3:2+280:12?:34+J\xf6rg?+??+?@?'+1'");
+    }
+
+    /// Leaves previous segments intact if the system ID cannot be encoded.
+    #[test]
+    fn rejects_invalid_system_id_without_appending() {
+        let idn = Segment::new(3, Hkidn::new("12345678", "user", "bad\u{20ac}"));
+        let mut buf = b"HKSYN:2:3+0'".to_vec();
+        assert_eq!(
+            idn.write_to(&mut MessageWriter::new(&mut buf)),
+            Err(WriteError::InvalidCharacter)
+        );
+        assert_eq!(buf, b"HKSYN:2:3+0'");
     }
 
     #[test]
     fn round_trip() {
         let idn = Segment::new(3, Hkidn::new("12345678", "testuser", "0"));
         let mut buf = Vec::new();
-        idn.write_to(&mut MessageWriter::new(&mut buf));
+        idn.write_to(&mut MessageWriter::new(&mut buf))
+            .expect("write identification");
 
         let segments = parse_segments(&buf).expect("parse succeeds");
         assert_eq!(segments.len(), 1);
