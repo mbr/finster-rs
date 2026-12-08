@@ -37,6 +37,10 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
+    administration::{
+        envelope::{EnvelopeError, MessageHeader, MessageTrailer, SyncData, SyncResponse},
+        feedback::{Feedback, FeedbackError, FeedbackMessage, Scope},
+    },
     parse_message,
     segments::{
         Segment, SegmentPayload, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk,
@@ -47,11 +51,6 @@ use crate::{
         writer::{MessageWriter, WriteError},
     },
 };
-
-/// Decodes the ISO 8859-1 base character set (FinTS 3.0 Formals, I.3).
-fn decode_text(bytes: &[u8]) -> String {
-    bytes.iter().copied().map(char::from).collect()
-}
 
 /// Parsed responses from the bank.
 pub struct Responses {
@@ -83,8 +82,7 @@ impl Responses {
             .or_else(|| combined.first_error())
         {
             return Err(DialogError::BankError {
-                code: err.code.clone(),
-                message: err.text.clone(),
+                message: err.message.clone(),
             });
         }
 
@@ -238,17 +236,27 @@ pub enum DialogError {
     #[error("parse error: {0}")]
     Parse(#[source] ParseError),
 
+    /// A message boundary or synchronization segment violates its schema.
+    #[error("invalid bank response: {0}")]
+    InvalidEnvelope(#[source] EnvelopeError),
+
+    /// Bank parameters violate their declared schema.
+    #[error("invalid bank parameters: {0}")]
+    InvalidParameter(#[source] crate::administration::parameters::ParameterError),
+
+    /// A bank feedback segment violates its declared schema.
+    #[error("invalid bank feedback: {0}")]
+    InvalidFeedback(#[source] FeedbackError),
+
     /// Response missing expected segment.
     #[error("missing segment: {0}")]
     MissingSegment(&'static str),
 
     /// Bank returned an error response.
-    #[error("bank error {code}: {message}")]
+    #[error("bank error {message}")]
     BankError {
-        /// Response code.
-        code: String,
-        /// Error message.
-        message: String,
+        /// Original classified feedback; normal bank rejection text is printable.
+        message: FeedbackMessage,
     },
 }
 
@@ -410,12 +418,23 @@ impl Dialog {
             .first()
             .filter(|s| s.seg_type() == "HNHBK")
             .ok_or(DialogError::MissingSegment("HNHBK"))?;
-        let dialog_id = header
-            .de(2, 0)
-            .filter(|id| !id.is_empty())
-            .ok_or(DialogError::MissingSegment("HNHBK dialog ID"))?;
+        let header = MessageHeader::try_from(header).map_err(DialogError::InvalidEnvelope)?;
+        let trailer = MessageTrailer::try_from(outer_segments.last().expect("header present"))
+            .map_err(DialogError::InvalidEnvelope)?;
+        if header.message_size != data.len() as u64
+            || header.message_number != trailer.message_number
+        {
+            return Err(DialogError::InvalidEnvelope(EnvelopeError::Field(
+                "message length or trailer number",
+            )));
+        }
         let payload = outer_segments.iter().find(|s| s.seg_type() == "HNVSD");
         let segments = if let Some(payload) = payload {
+            if !payload.is_binary(0, 0) {
+                return Err(DialogError::InvalidEnvelope(EnvelopeError::Field(
+                    "HNVSD binary data",
+                )));
+            }
             parse_message(
                 payload
                     .de(0, 0)
@@ -438,18 +457,23 @@ impl Dialog {
         // Process each segment
         for seg in segments {
             match seg.seg_type() {
-                "HIRMG" => {
-                    // Global response codes
-                    Self::extract_codes(&seg, &mut global_codes);
-                }
-                "HIRMS" => {
-                    // Per-segment response codes
-                    if let Some(reference) = seg.reference() {
-                        let entry = by_reference
-                            .entry(reference)
-                            .or_insert_with(ResponseSegments::new);
-                        Self::extract_codes(&seg, &mut entry.codes);
-                    }
+                "HIRMG" | "HIRMS" => {
+                    let feedback = Feedback::decode(&seg).map_err(DialogError::InvalidFeedback)?;
+                    let codes = match feedback.scope {
+                        Scope::Message => &mut global_codes,
+                        Scope::Segment(reference) => {
+                            &mut by_reference
+                                .entry(reference)
+                                .or_insert_with(ResponseSegments::new)
+                                .codes
+                        }
+                    };
+                    codes.extend(
+                        feedback
+                            .entries
+                            .into_iter()
+                            .map(|entry| ResponseCode::from(entry.message)),
+                    );
                 }
                 _ => {
                     // Data segment - store by reference
@@ -478,13 +502,16 @@ impl Dialog {
                 let system_id = by_reference
                     .get(&reference)
                     .and_then(|segments| segments.find_segment("HISYN"))
-                    .and_then(|segment| segment.de(0, 0))
-                    .filter(|id| !id.is_empty())
                     .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
-                self.system_id = Some(decode_text(system_id));
+                let sync =
+                    SyncResponse::try_from(system_id).map_err(DialogError::InvalidEnvelope)?;
+                let SyncData::SystemId(id) = sync.data else {
+                    return Err(DialogError::MissingSegment("HISYN system ID"));
+                };
+                self.system_id = Some(id);
                 self.sync_reference = None;
             }
-            self.dialog_id = decode_text(dialog_id);
+            self.dialog_id = header.dialog_id;
             self.sequencer.advance();
         }
 
@@ -493,16 +520,5 @@ impl Dialog {
             by_reference,
             unref_segments,
         })
-    }
-
-    /// Extracts response codes from a HIRMG/HIRMS segment.
-    fn extract_codes(seg: &ParsedSegment, codes: &mut Vec<ResponseCode>) {
-        let mut deg_idx = 0;
-        while let Some(code_bytes) = seg.de(deg_idx, 0) {
-            let code = decode_text(code_bytes);
-            let text = seg.de(deg_idx, 2).map(decode_text).unwrap_or_default();
-            codes.push(ResponseCode::new(code, text));
-            deg_idx += 1;
-        }
     }
 }

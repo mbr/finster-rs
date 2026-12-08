@@ -211,8 +211,20 @@ impl<'a> MessageWriter<'a> {
         version: u16,
         write: impl FnOnce(&mut SegmentWriter) -> Result<(), WriteError>,
     ) -> Result<(), WriteError> {
+        self.append_with_reference(kind, number, version, None, write)
+    }
+
+    /// Appends a complete segment with an optional reference, or restores the buffer.
+    pub(crate) fn append_with_reference(
+        &mut self,
+        kind: &str,
+        number: u16,
+        version: u16,
+        reference: Option<u16>,
+        write: impl FnOnce(&mut SegmentWriter) -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         let start = self.out.len();
-        let result = write(&mut self.segment(kind, number, version)?);
+        let result = write(&mut self.start_segment(kind, number, version, reference)?);
         if result.is_err() {
             self.out.truncate(start);
         }

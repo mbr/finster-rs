@@ -32,6 +32,10 @@ The Markdown companions reproduce the German text, page by page. Each `Seite` he
 
 Official source: <https://www.fints.org/>
 
+## Segment coverage
+
+The [segment inventory](segment-inventory.tsv) gives PDF page numbers for each segment ID and version. It distinguishes full definitions from aliases, profile-specific qualifications, and mentions without a layout. The [coverage report](segment-coverage.tsv) checks which pairs the crate's `typed::decode` actually recognizes. Recognition does not imply support for the banking operation, signature verification, or every profile-specific rule. For business tables that cannot be decoded without guessing a field rule, the [schema compiler report](../tools/schema/coverage.tsv) records the source line and reason; these pairs remain available through the raw parser.
+
 ## Checking the companions
 
 All 2,045 physical pages, including blank pages, have a corresponding heading. The conversion was checked page by page against Poppler text extraction, allowing for Markdown markup, line-end hyphenation, symbol fonts and table reading order. Rendered-page checks were sampled rather than exhaustive. For example:

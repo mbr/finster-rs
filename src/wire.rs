@@ -175,7 +175,7 @@ pub enum ParseError {
 ///
 /// Returns an error on malformed escapes, binary elements or unterminated segments.
 pub fn parse_segments(input: &[u8]) -> Result<Vec<RawSegment>, ParseError> {
-    lex_segments(input, HeaderMode::Untyped)
+    lex_segments(input, HeaderMode::Untyped, |segment, _| Ok(segment))
 }
 
 /// Determines whether the lexer must enforce the header's text-only encoding.
@@ -187,12 +187,14 @@ pub(crate) enum HeaderMode {
     Text,
 }
 
-/// Splits segments, checking binary tags before their encoding is discarded.
-pub(crate) fn lex_segments(
+/// Splits segments and records body fields with binary framing in typed mode.
+pub(crate) fn lex_segments<T>(
     input: &[u8],
     header: HeaderMode,
-) -> Result<Vec<RawSegment>, ParseError> {
+    finish: impl Fn(RawSegment, Vec<(usize, usize)>) -> Result<T, ParseError>,
+) -> Result<Vec<T>, ParseError> {
     let mut segments = Vec::new();
+    let mut binary_fields = Vec::new();
     let mut current_segment = RawSegment::default();
     let mut current_deg = RawDeg::default();
     let mut current_de = RawDe::default();
@@ -210,7 +212,10 @@ pub(crate) fn lex_segments(
                 binary = false;
                 current_segment.0.push(std::mem::take(&mut current_deg));
                 if separator == b'\'' {
-                    segments.push(std::mem::take(&mut current_segment));
+                    segments.push(finish(
+                        std::mem::take(&mut current_segment),
+                        std::mem::take(&mut binary_fields),
+                    )?);
                 }
                 i += 1;
             }
@@ -237,6 +242,9 @@ pub(crate) fn lex_segments(
                 }
                 if !current_de.0.is_empty() {
                     return Err(ParseError::MixedBinaryElement);
+                }
+                if header == HeaderMode::Text {
+                    binary_fields.push((current_segment.0.len() - 1, current_deg.0.len()));
                 }
                 binary = true;
                 i += 1;
@@ -303,7 +311,7 @@ pub fn serialize_segments(segments: &[RawSegment]) -> Vec<u8> {
 ///
 /// The header (segment type, number, version, optional reference) is parsed and stored directly.
 /// Data element groups following the header are accessible via [`Self::deg`] and [`Self::de`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct ParsedSegment {
     /// Segment type identifier (e.g., "HNHBK", "HIRMG").
     seg_type: String,
@@ -315,6 +323,19 @@ pub struct ParsedSegment {
     reference: Option<u16>,
     /// Data element groups following the header.
     data: Vec<RawDeg>,
+    /// Binary body field positions in wire order, excluding the common header.
+    binary_fields: Vec<(usize, usize)>,
+}
+
+impl std::fmt::Debug for ParsedSegment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParsedSegment")
+            .field("seg_type", &self.seg_type)
+            .field("seg_num", &self.seg_num)
+            .field("version", &self.version)
+            .field("reference", &self.reference)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ParsedSegment {
@@ -331,6 +352,14 @@ impl ParsedSegment {
     ///
     /// Returns a [`ParseError`] if the header DEG is missing or malformed.
     pub fn from_raw(raw: RawSegment) -> Result<Self, ParseError> {
+        Self::from_wire(raw, Vec::new())
+    }
+
+    /// Decodes the common header, retaining known binary field positions.
+    pub(crate) fn from_wire(
+        raw: RawSegment,
+        binary_fields: Vec<(usize, usize)>,
+    ) -> Result<Self, ParseError> {
         let mut degs = raw.0.into_iter();
         let header = degs.next().ok_or(ParseError::MissingSegmentHeader)?;
         let mut fields = header.0.into_iter();
@@ -363,6 +392,7 @@ impl ParsedSegment {
             version,
             reference,
             data,
+            binary_fields,
         })
     }
 
@@ -389,6 +419,14 @@ impl ParsedSegment {
     /// Returns a data element group by index (0 = first DEG after header).
     pub fn deg(&self, index: usize) -> Option<&RawDeg> {
         self.data.get(index)
+    }
+
+    /// Tests whether a body field used binary framing in the parsed message.
+    ///
+    /// Returns false for absent fields and for segments built via [`Self::from_raw`],
+    /// which has no framing information.
+    pub fn is_binary(&self, deg: usize, de: usize) -> bool {
+        self.binary_fields.binary_search(&(deg, de)).is_ok()
     }
 
     /// Returns the bytes of a data element (0-indexed DEGs after header).

@@ -1,0 +1,912 @@
+segment_id	version	status	pdf	page	note
+DKPAE	?	reference-only	FinTS_Rueckmeldungscodes.pdf	16	Unversioned mention; no matching format declaration in bundle
+DKPSA	?	reference-only	FinTS_Rueckmeldungscodes.pdf	17	Unversioned mention; no matching format declaration in bundle
+DKPSP	?	reference-only	FinTS_Rueckmeldungscodes.pdf	32	Unversioned mention; no matching format declaration in bundle
+HIADRS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	350	Adressänderung Parameter
+HIAOMS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	275	Auslandsüberweisung ohne Meldeteil Parameter
+HIAPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	381	Erstellung Postfach-Kontoauszug bestätigen
+HIAPES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	382	Postfach-Kontoauszug erstellen Parameter
+HIAPN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	369	Auswahl Postfach-Nachrichtentypen rückmelden
+HIAPNS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	370	Postfach-Nachrichtentypen auswählen Parameter
+HIAUBS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	258	Auslandsüberweisung Parameter
+HIAUBS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	262	Auslandsüberweisung Parameter
+HIAUBS	8	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	265	Auslandsüberweisung Parameter
+HIAUBS	9	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	269	Auslandsüberweisung Parameter
+HIAUPS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	272	Auslandsüberweisung auf pain-Basis Parameter
+HIAZK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	283	Kartenanzeige
+HIAZKS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	284	Kartenanzeige Parameter
+HIAZS	1	definition	FinTS_3.0_Security_Secoder.pdf	30	segment format
+HIAZSS	1	definition	FinTS_3.0_Security_Secoder.pdf	32	segment format
+HIBAZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	598	Bestand Zahlungsverkehrsdateien
+HIBAZS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	599	Bestandsabfrage Zahlungsverkehrsdateien Parameter
+HIBBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	494	Bestand terminierter SEPA-Firmeneinzellastschriften rückmelden
+HIBBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	496	Bestand terminierter SEPA-Firmeneinzellastschriften rückmelden
+HIBBSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	495	Bestand terminierter SEPA-Firmeneinzellastschriften Parameter
+HIBBSS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	497	Bestand terminierter SEPA-Firmeneinzellastschriften Parameter
+HIBDDS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HIBDS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HIBMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	568	Bestand terminierter SEPA-Firmensammellastschriften rückmelden
+HIBMBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	569	Bestand terminierter SEPA-Firmensammellastschriften Parameter
+HIBME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	563	Einreichung terminierter SEPA-Firmensammellastschrift bestätigen
+HIBME	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	565	Einreichung terminierter SEPA-Firmensammellastschrift bestätigen
+HIBMES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	563	Terminierte SEPA-Firmensammellastschrift einreichen Parameter
+HIBMES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	565	Terminierte SEPA-Firmensammellastschrift einreichen Parameter
+HIBMLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	571	Terminierte SEPA-Firmensammellastschrift löschen Parameter
+HIBPA	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HIBPA	3	definition	FinTS_3.0_Formals.pdf	87	Bankparameter allgemein
+HIBPD	?	reference-only	FinTS_3.0_Security_PINTAN.pdf	51	Unversioned mention; no matching format declaration in bundle
+HIBSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	492	Änderung terminierter SEPA-Firmeneinzellastschrift bestätigen
+HIBSAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	492	Terminierte SEPA-Firmeneinzellastschrift ändern Parameter
+HIBSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	486	Einreichung terminierter SEPA-Firmeneinzellastschrift bestätigen
+HIBSE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	489	Einreichung terminierter SEPA-Firmeneinzellastschrift bestätigen
+HIBSES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	487	Terminierte SEPA-Firmeneinzellastschrift einreichen Parameter
+HIBSES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	489	Terminierte SEPA-Firmeneinzellastschrift einreichen Parameter
+HIBSLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	499	Terminierte SEPA-Firmeneinzellastschrift löschen Parameter
+HIBVAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	395	ePayment-Vertrag Änderung Referenzkonto Parameter; Version on p396
+HIBVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	397	ePayment-Vertrag Änderung Benutzername rückmelden
+HIBVBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	398	ePayment-Vertrag Änderung Benutzername Parameter
+HIBVDS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	401	ePayment-Vertrag deregistrieren/sperren Parameter
+HIBVES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	403	ePayment-Vertrag entsperren/Status ändern Parameter
+HIBVP	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	400	ePayment-Vertrag Änderung Passwort rückmelden
+HIBVPS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	400	ePayment-Vertrag Änderung Passwort Parameter
+HIBVR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	393	Registrierung ePayment-Vertrag rückmelden
+HIBVRS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	393	Registrierung ePayment-Vertrag Parameter
+HIBVS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	389	ePayment-Vertrag Status rückmelden
+HIBVSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	391	Statusabfrage ePayment-Vertrag Parameter
+HICAN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	105	Kontoumsätze rückmelden/neue Umsätze camt
+HICANS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HICANS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	106	Format says 7; CAN request, response and overview say 1
+HICAZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	103	Kontoumsätze rückmelden/Zeitraum camt
+HICAZS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	104	Kontoumsätze/Zeitraum camt Parameter
+HICCMS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	536	SEPA-Sammelüberweisung Parameter
+HICCS	?	reference-only	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	31	Unversioned mention; no matching format declaration in bundle
+HICCSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	417	SEPA Einzelüberweisung Parameter
+HICCSS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HICDA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	447	SEPA-Dauerauftragsänderungsvormerkungen rückmelden
+HICDAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	448	SEPA-Dauerauftragsänderungsvormerkungen Parameter
+HICDB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	444	SEPA-Dauerauftragsbestand rückmelden
+HICDBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	445	SEPA-Dauerauftragsbestand Parameter
+HICDDS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HICDE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	435	SEPA-Dauerauftragseinrichtung bestätigen
+HICDES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	435	SEPA-Dauerauftrag einrichten Parameter
+HICDLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	451	SEPA-Dauerauftrag löschen Parameter
+HICDN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	438	SEPA-Dauerauftragsänderung bestätigen
+HICDNS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	438	SEPA-Dauerauftrag ändern Parameter
+HICDSS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HICDU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	441	SEPA-Dauerauftragsaussetzung bestätigen
+HICDUS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	442	SEPA-Dauerauftrag aussetzen Parameter
+HICERS	1	definition	FinTS_3.0_Security_HBCI.pdf	30	segment format; omitted from E.1
+HICIMS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HICISS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HICMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	541	Bestand terminierter SEPA-Sammelüberweisungen rückmelden
+HICMBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	542	Bestand terminierter SEPA-Sammelüberweisungen Parameter
+HICME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	539	Einreichung terminierter SEPA-Sammelüberweisung bestätigen
+HICMES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	540	Terminierte SEPA-Sammelüberweisung einreichen Parameter
+HICMLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	545	Terminierte SEPA-Sammelüberweisung löschen Parameter
+HICMUS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	573	Sammeleilzahlung Parameter
+HICSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	422	Änderung terminierter SEPA-Überweisung bestätigen
+HICSAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	423	Terminierte SEPA-Überweisung ändern Parameter
+HICSB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	425	Bestand terminierter SEPA-Überweisungen rückmelden
+HICSB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	427	Bestand terminierter SEPA-Überweisungen rückmelden
+HICSBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	425	Bestand terminierter SEPA-Überweisungen Parameter
+HICSBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	428	Bestand terminierter SEPA-Überweisungen Parameter
+HICSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	419	Einreichung terminierter SEPA-Überweisung bestätigen
+HICSES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	419	Terminierte SEPA-Überweisung einreichen Parameter
+HICSES	4	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HICSES	5	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HICSLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	431	Terminierte SEPA-Überweisung löschen Parameter
+HICSUS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	520	Eilzahlung Parameter
+HICTAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	592	Auslösen von C-Transaktionen Parameter
+HICTD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	589	Auftragsdetails für C-Transaktionen rückmelden
+HICTDS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	590	Auftragsdetails für C-Transaktionen Parameter
+HICUB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	522	Empfängerkontenbestand rückmelden
+HICUBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	522	Empfängerkontenbestand Parameter
+HICUMS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	525	SEPA-Überweisung auf ein Empfängerkonto Parameter
+HICVAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	456	Vorbereitete SEPA-Überweisung ändern Parameter
+HICVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	457	Bestand vorbereiteter SEPA-Überweisungen
+HICVBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	458	Bestand vorbereiteter SEPA-Überweisungen Parameter
+HICVE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	453	Anlage vorbereiteter SEPA-Überweisung bestätigen
+HICVES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	454	Vorbereitete SEPA-Überweisung anlegen Parameter
+HICVLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	460	Vorbereitete SEPA-Überweisung löschen Parameter
+HIDAB	4	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HIDBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	478	Bestand terminierter SEPA-Einzellastschriften rückmelden
+HIDBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	480	Bestand terminierter SEPA-Einzellastschriften rückmelden
+HIDBSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	479	Bestand terminierter SEPA-Einzellastschriften Parameter
+HIDBSS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	481	Bestand terminierter SEPA-Einzellastschriften Parameter
+HIDDA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	515	SEPA-Dauereinzelastschriftänderungsvormerkungen rückmelden
+HIDDAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	516	SEPA-Dauereinzellastschriftänderungsvormerkungen Parameter
+HIDDB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	512	SEPA-Dauereinzellastschriftbestand rückmelden
+HIDDBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	513	SEPA-Dauereinzellastschriftbestand Parameter
+HIDDE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	503	SEPA-Dauereinzellastschrifteinrichtung bestätigen
+HIDDES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	504	SEPA-Dauereinzellastschrift einrichten Parameter
+HIDDLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	518	SEPA-Dauereinzellastschrift löschen Parameter
+HIDDN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	507	SEPA-Dauereinzellastschriftänderung bestätigen
+HIDDNS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	508	SEPA-Dauereinzellastschrift ändern Parameter
+HIDDU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	510	SEPA-Dauereinzellastschriftaussetzung bestätigen
+HIDDUS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	510	SEPA-Dauereinzellastschrift aussetzen Parameter
+HIDMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	556	Bestand terminierter SEPA-Sammellastschriften rückmelden
+HIDMBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	557	Bestand terminierter SEPA-Sammellastschriften Parameter
+HIDMC	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	553	Einreichung terminierter SEPA-COR1-Sammellastschrift bestätigen
+HIDMCS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	554	Terminierte SEPA-COR1-Sammellastschrift Parameter
+HIDME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	548	Einreichung terminierter SEPA-Sammellastschrift bestätigen
+HIDME	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	550	Einreichung terminierter SEPA-Sammellastschrift bestätigen
+HIDMES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	549	Terminierte SEPA-Sammellastschrift einreichen Parameter
+HIDMES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	551	Terminierte SEPA-Sammellastschrift einreichen Parameter
+HIDMLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	559	Terminierte SEPA-Sammellastschrift löschen Parameter
+HIDSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	476	Änderung terminierter SEPA-Einzellastschrift bestätigen
+HIDSAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	477	Terminierte SEPA-Einzellastschriften ändern Parameter
+HIDSB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	465	Bestand SEPA-Lastschriftwiderspruch rückmelden
+HIDSBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	467	Bestand Lastschriftwiderspruch Parameter
+HIDSC	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	473	Einreichung terminierter SEPA-COR1-Einzellastschrift bestätigen
+HIDSCS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	474	Terminierte SEPA-COR1-Einzellastschrift Parameter
+HIDSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	469	Einreichung terminierter SEPA-Einzellastschrift bestätigen
+HIDSE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	471	Einreichung terminierter SEPA-Einzellastschrift bestätigen
+HIDSES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	469	Terminierte SEPA-Einzellastschrift einreichen Parameter
+HIDSES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	472	Terminierte SEPA-Einzellastschrift einreichen Parameter
+HIDSLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	483	Terminierte SEPA-Einzellastschrift löschen Parameter
+HIDSWS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	464	SEPA-Lastschriftwiderspruch Parameter
+HIDVK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	288	Devisenkurse rückmelden
+HIDVKS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	288	Devisenkurse Parameter
+HIECA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	108	Kontoauszug camt
+HIECAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	109	Kontoauszug camt Parameter
+HIEKA	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIEKA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIEKA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	51	Kontoauszug
+HIEKA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	54	Kontoauszug
+HIEKA	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	57	Kontoauszug
+HIEKA	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	60	Kontoauszug
+HIEKAS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIEKAS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIEKAS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	52	Kontoauszug Parameter
+HIEKAS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	55	Kontoauszug Parameter
+HIEKAS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	58	Kontoauszug Parameter
+HIEKAS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	62	Kontoauszug Parameter
+HIEKB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	365	Bestätigung Elektronischer Kontoauszug beantragen
+HIEKBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	366	Elektronischen Kontoauszug beantragen Parameter
+HIEKP	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	117	Kontoauszug PDF
+HIEKP	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	119	Kontoauszug PDF
+HIEKPS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	118	Kontoauszug PDF Parameter
+HIEKPS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	120	Kontoauszug PDF Parameter
+HIESUS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HIEUES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	279	Euro-Eilüberweisung Parameter
+HIFDA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIFDA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	333	Dokument rückmelden
+HIFDAS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HIFDAS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	333	Dokument anfordern Parameter
+HIFDB	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	963	Segment overview; no matching format declaration in bundle
+HIFDB	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	328	Bearbeitungsstatus Dokument rückmelden; overview lists 2, format says 3
+HIFDBS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	963	Segment overview; no matching format declaration in bundle
+HIFDBS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	328	Bearbeitungsstatus Dokument Parameter; overview lists 2, format says 3
+HIFDL	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIFDL	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	330	Dokumentliste rückmelden; overview lists 2, format says 3
+HIFDLS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIFDLS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	330	Dokumentliste anfordern Parameter; overview lists 2, format says 3
+HIFDS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	325	Bearbeitungsstatus Dokument rückmelden; absent from segment overview
+HIFDSS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HIFDSS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	326	Dokument senden Parameter
+HIFGA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	129	Festgeldänderung bestätigen
+HIFGAS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	130	Festgeld ändern Parameter
+HIFGB	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	134	Festgeldbestand rückmelden
+HIFGBS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	135	Festgeldbestand Parameter
+HIFGK	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	123	Festgeldkonditionen rückmelden
+HIFGKS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	124	Festgeldkonditionen Parameter
+HIFGN	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	127	Festgeldneuanlage bestätigen
+HIFGNS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	127	Festgeldneuanlage Parameter
+HIFGP	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	132	Festgeldprolongation bestätigen
+HIFGPS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	133	Festgeldprolongation Parameter
+HIFGWS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	138	Festgeldneuanlage widerrufen Parameter
+HIFPB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	629	Registrierte FinTS-Kundenprodukte rückmelden
+HIFPB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	632	Registrierte FinTS-Kundenprodukte rückmelden
+HIFPBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	630	Registrierte FinTS-Kundenprodukte anzeigen Parameter
+HIFPBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	633	Registrierte FinTS-Kundenprodukte anzeigen Parameter
+HIFPO	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	238	Festpreisordereinreichung bestätigen
+HIFPO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	242	Festpreisordereinreichung bestätigen
+HIFPOS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	239	Festpreisorder Parameter
+HIFPOS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	243	Festpreisorder Parameter
+HIFPTS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	973	Segment overview; no matching format declaration in bundle
+HIFPWS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	140	Festgeldprolongation widerrufen Parameter
+HIFRA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	317	Einreichung Freistellungsauftrag bestätigen
+HIFRAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	317	Freistellungsauftrag anlegen Parameter
+HIFRD	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	308	Freistellungsdaten rückmelden
+HIFRD	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	311	Freistellungsdaten rückmelden
+HIFRD	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	313	Freistellungsdaten rückmelden
+HIFRDS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	309	Freistellungsdaten Parameter
+HIFRDS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	312	Freistellungsdaten Parameter
+HIFRDS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	315	Freistellungsdaten Parameter
+HIFRLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	323	Freistellungsdaten löschen Parameter
+HIFRNS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	321	Freistellungsdaten ändern Parameter
+HIGAMS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	299	Gastmeldung Parameter
+HIHSI	1	definition	FinTS_3.0_Security_PINTAN.pdf	91	Shared format; PIN/TAN Reader-ID is conditional (optional for G, prohibited otherwise); compare Secoder p71.
+HIHSI	1	definition	FinTS_3.0_Security_Secoder.pdf	71	Shared format; Secoder Reader-ID is optional without the class condition printed in PIN/TAN p91. No global precedence implied.
+HIHSIS	1	definition	FinTS_3.0_Security_PINTAN.pdf	92	segment format; shared PIN/TAN and Secoder format
+HIHSIS	1	definition	FinTS_3.0_Security_Secoder.pdf	71	segment format; shared PIN/TAN and Secoder format
+HIHSIS	1	profile-rule	FinTS_3.0_Security_PINTAN.pdf	166	Procedure confirmation may be required on switching two-step methods; contrast Secoder p75 (fixed N).
+HIHSIS	1	profile-rule	FinTS_3.0_Security_Secoder.pdf	75	FinTS_3.0_Security_PINTAN.pdf p92: same parameter segment (Secoder p71); dictionary requires N filler for Verfahrensbestätigung erforderlich when used with a Secoder.
+HIINF	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	303	Informationen rückmelden
+HIINFS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	304	Informationsanforderung Parameter
+HIIPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	582	Terminierte SEPA-Instant Payment Sammelzahlung rückmelden
+HIIPE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	585	Terminierte SEPA-Instant Payment Sammelzahlung rückmelden
+HIIPES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	583	Terminiert SEPA-Instant Payment Sammelzahlung Parameter
+HIIPES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	586	Terminiert SEPA-Instant Payment Sammelzahlung Parameter
+HIIPM	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	576	SEPA-Instant Payment Sammelzahlung rückmelden
+HIIPM	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	579	SEPA-Instant Payment Sammelzahlung rückmelden
+HIIPMS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	577	SEPA-Instant Payment Sammelzahlung Parameter
+HIIPMS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	580	SEPA-Instant Payment Sammelzahlung Parameter
+HIIPS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	532	SEPA-Instant Payment Status rückmelden
+HIIPSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	533	SEPA-Instant Payment Status Parameter
+HIIPZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	527	SEPA-Instant Payment Zahlung rückmelden
+HIIPZ	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	530	SEPA-Instant Payment Zahlung rückmelden
+HIIPZS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	528	SEPA-Instant Payment Zahlung Parameter
+HIIPZS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	531	SEPA-Instant Payment Zahlung Parameter
+HIISA	3	definition	FinTS_3.0_Security_HBCI.pdf	49	segment format
+HIISA	3	delegation	FinTS_3.0_Formals.pdf	59	FinTS_3.0_Security_HBCI.pdf p49: in init return only changed asymmetric bank keys; authenticate via signed reply or independent hash. Prohibited for symmetric HBCI or TAN with HKTAN >4.
+HIISA	3	usage-rule	FinTS_3.0_Security_HBCI.pdf	49	FinTS_3.0_Formals.pdf p59 (normal dialog response; version 3 p175): on a key-file medium exchange reference may be 0 and message reference any valid value, rather than referencing a request. First key distribution on p61 returns only the encryption key if bank does not sign.
+HIISS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	587	SEPA-Instant Payment Sammelzahlung Status rückmelden
+HIISSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	588	SEPA-Instant Payment Sammelzahlung Status Parameter
+HIKAA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	377	Postfach-Nachricht rückmelden
+HIKAA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	379	Postfach-Nachricht rückmelden
+HIKAAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	377	Postfach-Nachricht abrufen Parameter
+HIKAAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	380	Postfach-Nachricht rückmelden Parameter
+HIKAN	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	45	Kontoumsätze rückmelden/neue Umsätze
+HIKAN	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	48	Kontoumsätze rückmelden/neue Umsätze
+HIKAN	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HIKANS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HIKANS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	46	Kontoumsätze/neu Parameter
+HIKANS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	48	Kontoumsätze/neu Parameter
+HIKANS	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HIKASS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	286	Kartensperre beantragen Parameter
+HIKAU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	64	Übersicht Kontoauszüge
+HIKAU	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	67	Übersicht Kontoauszüge
+HIKAU	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	69	Übersicht Kontoauszüge
+HIKAUS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	65	Übersicht Kontoauszüge Parameter
+HIKAUS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	68	Übersicht Kontoauszüge Parameter
+HIKAUS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	70	Übersicht Kontoauszüge Parameter
+HIKAZ	1	reference-only	FinTS_3.0_Formals.pdf	143	Wire header; no matching format declaration in bundle
+HIKAZ	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	40	Kontoumsätze rückmelden/Zeitraum
+HIKAZ	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	43	Kontoumsätze rückmelden/Zeitraum
+HIKAZ	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HIKAZS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HIKAZS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	41	Kontoumsätze/Zeitraum Parameter
+HIKAZS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	44	Kontoumsätze/Zeitraum Parameter
+HIKAZS	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HIKDD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	348	Kundendaten rückmelden
+HIKDDS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	349	Kundendaten Parameter
+HIKDMS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	297	Kundenmeldung Parameter
+HIKIA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	301	Kreditinstitutsangebote rückmelden
+HIKIAS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	302	Kreditinstitutsangebote Parameter
+HIKIF	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	84	Kontoinformationen rückmelden
+HIKIF	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	86	Kontoinformationen rückmelden
+HIKIF	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	89	Kontoinformationen rückmelden
+HIKIF	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	92	Kontoinformationen rückmelden
+HIKIF	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	95	Kontoinformationen rückmelden
+HIKIF	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	98	Kontoinformationen rückmelden
+HIKIFS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	85	Kontoinformationen Parameter
+HIKIFS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	87	Kontoinformationen Parameter
+HIKIFS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	91	Kontoinformationen Parameter
+HIKIFS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	94	Kontoinformationen Parameter
+HIKIFS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	97	Kontoinformationen Parameter
+HIKIFS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	100	Kontoinformationen Parameter
+HIKIM	2	definition	FinTS_3.0_Formals.pdf	60	Kreditinstitutsmeldung
+HIKOM	4	definition	FinTS_3.0_Formals.pdf	195	Kommunikationszugang rückmelden; p88 BPD use refers to this format, with HKVVB instead of HKKOM as Bezugssegment
+HIKOM	4	delegation	FinTS_3.0_Formals.pdf	88	Uses the format on p195 with HKVVB instead of HKKOM as reference segment.
+HIKOM	4	profile-rule	FinTS_3.0_Security_PINTAN.pdf	19	FinTS_3.0_Formals.pdf p.195 (BPD usage p.88): PINTAN requires HTTPS from version 4; service code 3 identifies the access method (PINTAN p.16).
+HIKOMS	4	definition	FinTS_3.0_Formals.pdf	195	Kommunikationszugang Parameter
+HIKPV	1	definition	FinTS_3.0_Formals.pdf	90	Komprimierungsverfahren
+HILASS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HILASS	5	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HILGAS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGB	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGBS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGD	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGDS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGE	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGES	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGO	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HILGOS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HILGRS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGSS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGT	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGTS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HILGV	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HILGVS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HILGX	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HILGXS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HIMTAS	1	definition	FinTS_3.0_Security_PINTAN.pdf	225	archive format
+HIMTAS	2	definition	FinTS_3.0_Security_PINTAN.pdf	227	archive format
+HIMTAS	3	definition	FinTS_3.0_Security_PINTAN.pdf	104	segment format
+HIMTFS	1	definition	FinTS_3.0_Security_PINTAN.pdf	221	archive format
+HIMTFS	2	definition	FinTS_3.0_Security_PINTAN.pdf	223	archive format
+HIMTFS	3	definition	FinTS_3.0_Security_PINTAN.pdf	102	segment format
+HIMTLS	1	reference-only	FinTS_3.0_Security_PINTAN.pdf	232	Overview spelling; corresponding format declaration uses HITMLS.
+HIMTLS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	232	Overview spelling; corresponding format declaration uses HITMLS.
+HIMTRS	1	definition	FinTS_3.0_Security_PINTAN.pdf	218	archive format
+HIMTRS	2	definition	FinTS_3.0_Security_PINTAN.pdf	220	archive format
+HIMTRS	3	definition	FinTS_3.0_Security_PINTAN.pdf	100	segment format
+HINEA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	245	Liste Neuemissionen
+HINEAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	246	Liste Neuemissionen Parameter
+HINEZ	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	249	Einreichung Zeichnung bestätigen
+HINEZ	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	253	Einreichung Zeichnung bestätigen
+HINEZS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	250	Neuemission zeichnen Parameter
+HINEZS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	254	Neuemission zeichnen Parameter
+HIOAN	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	190	Orderanzeige
+HIOAN	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	192	Orderanzeige
+HIOAN	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	195	Orderanzeige
+HIOANS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	191	Orderanzeige Parameter
+HIOANS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	193	Orderanzeige Parameter
+HIOANS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	196	Orderanzeige Parameter
+HIPAES	1	definition	FinTS_3.0_Security_PINTAN.pdf	82	segment format
+HIPBA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	387	Postfach-Berechtigungen rückmelden
+HIPBAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	387	Postfach-Berechtigungen Parameter
+HIPCRS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	626	Registrieren eines PIISP Zahlungsinstruments Parameter
+HIPCRS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	627	Registrieren eines PIISP Zahlungsinstruments Parameter
+HIPINS	1	definition	FinTS_3.0_Security_PINTAN.pdf	75	segment format
+HIPKAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	611	PSD2 Konfigurationsparameter ändern Parameter
+HIPKAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	613	PSD2 Konfigurationsparameter ändern Parameter
+HIPKB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	605	PSD2 Konfigurationsparameter rückmelden
+HIPKB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	607	PSD2 Konfigurationsparameter rückmelden
+HIPKBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	606	PSD2 Konfigurationsparameter anzeigen Parameter
+HIPKBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	608	PSD2 Konfigurationsparameter anzeigen Parameter
+HIPKS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	385	Postfach-Konversation senden rückmelden
+HIPKSS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	386	Postfach-Nachricht senden Parameter
+HIPNA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	367	Postfach-Nachrichtentypen rückmelden
+HIPNAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	368	Postfach-Nachrichtentypen anfordern Parameter
+HIPNLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	383	Postfach-Nachricht löschen Parameter
+HIPOF	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	371	Postfach-Nachrichtenliste rückmelden
+HIPOF	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	374	Postfach-Nachrichtenliste rückmelden
+HIPOFS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	372	Postfach-Nachrichtenliste anfordern Parameter
+HIPOFS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	375	Postfach-Nachrichtenliste anfordern Parameter
+HIPPB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	359	Bestand Daueraufträge Prepaidkarte laden rückmelden
+HIPPBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	359	Bestand Daueraufträge Prepaidkarte laden Parameter
+HIPPDS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	352	Prepaidkarte laden Parameter
+HIPPDS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	354	Prepaidkarte laden Parameter
+HIPPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	356	Dauerauftrag Prepaidkarte laden bestätigen
+HIPPES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	357	Dauerauftrag Prepaidkarte laden einrichten Parameter; name on p356
+HIPPLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	361	Löschen Dauerauftrag Prepaidkarte laden Parameter
+HIPRB	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	18	List response; one segment per registered product
+HIPRBS	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	19	Registered product list parameters
+HIPRLS	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	21	Deregistration parameters
+HIPRO	4	definition	FinTS_3.0_Formals.pdf	72	Statusprotokoll rückmelden; field table p73
+HIPROS	4	definition	FinTS_3.0_Formals.pdf	73	Statusprotokoll Parameter
+HIPSAS	1	definition	FinTS_3.0_Security_PINTAN.pdf	86	segment format
+HIPSPS	1	definition	FinTS_3.0_Security_PINTAN.pdf	85	segment format
+HIPUA	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	16	Registration change response
+HIPUAS	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	17	Registration change parameters
+HIPUR	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	13	Registration response
+HIPURS	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	14	Registration parameters
+HIPVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	615	Registrierte Drittdienstleister rückmelden
+HIPVB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	618	Registrierte Drittdienstleister rückmelden
+HIPVBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	616	Registrierte Drittdienstleister anzeigen Parameter
+HIPVBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	619	Registrierte Drittdienstleister anzeigen Parameter
+HIPVLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	621	Eintrag eines registrierten Drittdienstleisters widerrufen Parameter
+HIPVLS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	624	Eintrag eines registrierten Drittdienstleisters widerrufen Parameter
+HIPVTS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	973	Segment overview; no matching format declaration in bundle
+HIPWAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	639	Eintrag in einer PSD2 Whitelist ändern Parameter
+HIPWAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	642	Eintrag in einer PSD2 Whitelist ändern Parameter
+HIPWB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	643	Einträge einer PSD2 Whitelist rückmelden
+HIPWB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	645	Einträge einer PSD2 Whitelist rückmelden
+HIPWBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	644	Einträge einer PSD2 Whitelist abrufen Parameter
+HIPWBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	646	Einträge einer PSD2 Whitelist abrufen Parameter
+HIPWE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	635	Anlegen eines Eintrags in einer PSD2 Whitelist bestätigen
+HIPWE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	637	Anlegen eines Eintrags in einer PSD2 Whitelist bestätigen
+HIPWES	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	635	Eintrag in einer PSD2 Whitelist anlegen Parameter
+HIPWES	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	637	Eintrag in einer PSD2 Whitelist anlegen Parameter
+HIPWLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	647	Eintrag aus einer PSD2 Whitelist löschen Parameter
+HIQTGS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	345	Empfangsquittung Parameter
+HIRMG	2	definition	FinTS_3.0_Formals.pdf	32	Rückmeldungen zur Gesamtnachricht
+HIRMS	2	definition	FinTS_3.0_Formals.pdf	33	Rückmeldungen zu Segmenten
+HIRMS	2	usage-rule	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	30	FinTS_3.0_Formals.pdf p33: feedback to HKTAN pairs 3957 (wait for push) with 3090 (one-use token in feedback text, push p22); do not repeat these codes on fallback polling (p32).
+HIRMS	2	usage-rule	FinTS_3.0_Messages_VOP.pdf	30	FinTS_3.0_Formals.pdf p33: 3945 is feedback specifically to HKTAN, not a payment rejection or a VOP result; triggers new authorization even for some matches (p31).
+HIRMS	2	usage-rule	FinTS_Rueckmeldungscodes.pdf	14	FinTS_3.0_Formals.pdf p33: VOP order feedback 3090 means check mismatch result or read opt-out notice, unlike 3090 to HKTAN carrying a push token in FinTS_3.0_Echtzeitbenachrichtigungen.pdf p9.
+HISAL	3	reference-only	FinTS_3.0_Security_PINTAN.pdf	238	Wire header; no matching format declaration in bundle
+HISAL	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	74	Saldenrückmeldung
+HISAL	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	77	Saldenrückmeldung
+HISAL	8	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	80	Saldenrückmeldung
+HISALS	3	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HISALS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	76	Saldenabfrage Parameter
+HISALS	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	79	Saldenabfrage Parameter
+HISALS	8	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	82	Saldenabfrage Parameter
+HISCCS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	596	SEPA Card Clearing Nachricht einreichen Parameter
+HISHV	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HISHV	3	definition	FinTS_3.0_Formals.pdf	89	Sicherheitsverfahren
+HISHV	3	profile-rule	FinTS_3.0_Security_PINTAN.pdf	74	FinTS_3.0_Formals.pdf p.89: deliberate non-extension; HISHV cannot advertise PIN/TAN, whose presence is signalled by HIPINS instead.
+HISHV	3	profile-rule	FinTS_3.0_Security_Secoder.pdf	59	FinTS_3.0_Formals.pdf p89: no AZS value is added to supported procedures; clients must detect AZS via HIVISS presence instead. Interpretation only.
+HISLAS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HISLAS	6	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HISPA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	408	SPA v1: Version 1, Anzahl 1
+HISPA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	411	SPA v2: printed Version 1, Anzahl 2; overview lists v2
+HISPA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	414	SPA v3: printed Version 1, Anzahl 3; overview lists v3
+HISPA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HISPA	3	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HISPAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	408	SEPA-Kontoverbindung anfordern, Parameter
+HISPAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	411	SEPA-Kontoverbindung anfordern, Parameter
+HISPAS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	414	SEPA-Kontoverbindung anfordern, Parameter
+HISRBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	294	Sorten- und Reisescheckbestellung Parameter
+HISRK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	290	Sorten- und Reisescheckkonditionen rückmelden
+HISRKS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	292	Sorten- und Reisescheckkonditionen Parameter
+HISSP	3	definition	FinTS_3.0_Security_HBCI.pdf	53	segment format
+HISSR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	593	SEPA-Statusreport rückmelden
+HISSRS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	594	SEPA-Statusreport Parameter
+HISTPS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HISTPS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HISTPS	3	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HISUBS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HISUBS	6	reference-only	FinTS_3.0_Formals.pdf	162	Wire header; no matching format declaration in bundle
+HISYN	3	reference-only	FinTS_3.0_Formals.pdf	157	Wire header; no matching format declaration in bundle
+HISYN	4	definition	FinTS_3.0_Formals.pdf	77	Synchronisierungsantwort; field table p78
+HISZT	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	346	Serverzeit
+HISZTS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	347	Serverzeit Parameter
+HITAB	1	definition	FinTS_3.0_Security_PINTAN.pdf	204	archive format
+HITAB	2	definition	FinTS_3.0_Security_PINTAN.pdf	207	archive format
+HITAB	3	definition	FinTS_3.0_Security_PINTAN.pdf	208	archive format
+HITAB	4	definition	FinTS_3.0_Security_PINTAN.pdf	210	archive format
+HITAB	5	definition	FinTS_3.0_Security_PINTAN.pdf	88	segment format
+HITABS	1	definition	FinTS_3.0_Security_PINTAN.pdf	205	archive format
+HITABS	2	definition	FinTS_3.0_Security_PINTAN.pdf	207	archive format
+HITABS	3	definition	FinTS_3.0_Security_PINTAN.pdf	209	archive format
+HITABS	4	definition	FinTS_3.0_Security_PINTAN.pdf	211	archive format
+HITABS	5	definition	FinTS_3.0_Security_PINTAN.pdf	89	segment format
+HITAN	1	definition	FinTS_3.0_Security_PINTAN.pdf	180	archive format
+HITAN	2	definition	FinTS_3.0_Security_PINTAN.pdf	183	archive format
+HITAN	3	definition	FinTS_3.0_Security_PINTAN.pdf	189	archive format
+HITAN	4	definition	FinTS_3.0_Security_PINTAN.pdf	195	archive format
+HITAN	5	definition	FinTS_3.0_Security_PINTAN.pdf	201	archive format
+HITAN	6	definition	FinTS_3.0_Security_PINTAN.pdf	61	segment format
+HITAN	7	definition	FinTS_3.0_Security_PINTAN.pdf	67	segment format
+HITANS	1	definition	FinTS_3.0_Security_PINTAN.pdf	181	archive format
+HITANS	2	definition	FinTS_3.0_Security_PINTAN.pdf	185	archive format
+HITANS	3	definition	FinTS_3.0_Security_PINTAN.pdf	191	archive format
+HITANS	4	definition	FinTS_3.0_Security_PINTAN.pdf	197	archive format
+HITANS	5	definition	FinTS_3.0_Security_PINTAN.pdf	203	archive format
+HITANS	6	definition	FinTS_3.0_Security_PINTAN.pdf	63	segment format
+HITANS	7	definition	FinTS_3.0_Security_PINTAN.pdf	69	segment format
+HITANS	7	usage-rule	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	9	FinTS_3.0_Security_PINTAN.pdf p69 (DK TAN-Verfahren values p123): basic push requires DecoupledPush in the selected method; after the first fallback status query apply the Decoupled parameters (push pp31-32).
+HITAUS	1	definition	FinTS_3.0_Security_PINTAN.pdf	213	archive format
+HITAUS	2	definition	FinTS_3.0_Security_PINTAN.pdf	95	segment format; printed v2 with parameter DEG v3; F.1 lists v3
+HITAUS	2	definition	FinTS_3.0_Security_PINTAN.pdf	216	archive format; parameter DEG v2 (compare p95)
+HITAUS	3	reference-only	FinTS_3.0_Security_PINTAN.pdf	233	Segment overview; no matching format declaration in bundle
+HITAZ	1	definition	FinTS_3.0_Security_PINTAN.pdf	230	archive format
+HITAZ	2	definition	FinTS_3.0_Security_PINTAN.pdf	108	segment format
+HITAZS	1	definition	FinTS_3.0_Security_PINTAN.pdf	231	archive format
+HITAZS	2	definition	FinTS_3.0_Security_PINTAN.pdf	108	segment format
+HITMLS	1	definition	FinTS_3.0_Security_PINTAN.pdf	229	archive format; F.1 misprints HIMTLS
+HITMLS	2	definition	FinTS_3.0_Security_PINTAN.pdf	106	segment format; F.1 misprints HIMTLS
+HITMVS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	306	Terminvereinbarung Parameter
+HITSYS	1	definition	FinTS_3.0_Security_PINTAN.pdf	97	segment format
+HIUEBS	?	reference-only	FinTS_3.0_Security_Secoder.pdf	86	Unversioned mention; no matching format declaration in bundle
+HIUPA	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HIUPA	3	reference-only	FinTS_3.0_Formals.pdf	158	Wire header; no matching format declaration in bundle
+HIUPA	4	definition	FinTS_3.0_Formals.pdf	95	Userparameter allgemein
+HIUPD	4	reference-only	FinTS_3.0_Security_PINTAN.pdf	236	Wire header; no matching format declaration in bundle
+HIUPD	5	reference-only	FinTS_3.0_Formals.pdf	150	Wire header; no matching format declaration in bundle
+HIUPD	6	definition	FinTS_3.0_Formals.pdf	96	Kontoinformation; IBAN limit corrected from 35 to 34 without version bump
+HIUTA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	111	Übersicht institutsverwalteter Aufträge rückmelden
+HIUTA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	113	Übersicht institutsverwalteter Aufträge rückmelden
+HIUTAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	112	Übersicht institutsverwalteter Aufträge Parameter
+HIUTAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	114	Übersicht institutsverwalteter Aufträge Parameter
+HIVDBS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	282	Vordruckbestellung Parameter
+HIVISS	1	definition	FinTS_3.0_Security_Secoder.pdf	54	segment format
+HIVMK	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	72	Vormerkposten anfordern
+HIVMKS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	72	Vormerkposten anfordern Parameter
+HIVOO	1	definition	FinTS_3.0_Messages_VOP.pdf	16	Opt-out response; field table continues on p. 17
+HIVOOS	1	definition	FinTS_3.0_Messages_VOP.pdf	17	Opt-out parameters
+HIVPAS	1	definition	FinTS_3.0_Messages_VOP.pdf	15	Execution request parameters
+HIVPP	1	definition	FinTS_3.0_Messages_VOP.pdf	11	Verification result; SRZ opt-out under E.8.3.1 uses HIVOO semantics (p. 43)
+HIVPPS	1	definition	FinTS_3.0_Messages_VOP.pdf	13	Verification request parameters
+HIWDU	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	212	Depotumsätze rückmelden
+HIWDU	6	reference-only	FinTS_3.0_Formals.pdf	145	Wire header; no matching format declaration in bundle
+HIWDUS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	213	Depotumsätze Parameter
+HIWDUS	6	reference-only	FinTS_3.0_Formals.pdf	144	Wire header; no matching format declaration in bundle
+HIWEKS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	363	Willenserklärung des Kunden Parameter
+HIWFO	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	183	Fondsordereinreichung bestätigen
+HIWFO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	187	Fondsordereinreichung bestätigen
+HIWFOS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	184	Fondsorder Parameter
+HIWFOS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	188	Fondsorder Parameter
+HIWFP	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	235	Festpreisangebote rückmelden
+HIWFPS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	235	Festpreisangebote Parameter
+HIWOA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	170	Wertpapierorderänderung bestätigen
+HIWOA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	175	Wertpapierorderänderung bestätigen
+HIWOAS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	173	Wertpapierorderänderung Parameter
+HIWOAS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	177	Wertpapierorderänderung Parameter
+HIWOH	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	208	Wertpapierorderhistorie rückmelden
+HIWOHS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	208	Wertpapierorderhistorie Parameter
+HIWPD	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	210	Depotaufstellung rückmelden
+HIWPD	7	reference-only	FinTS_3.0_Formals.pdf	144	Wire header; no matching format declaration in bundle
+HIWPDS	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	211	Depotaufstellung Parameter
+HIWPDS	7	reference-only	FinTS_3.0_Formals.pdf	144	Wire header; no matching format declaration in bundle
+HIWPH	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	147	Wichtige Informationen rückmelden
+HIWPHS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	148	Wichtige Informationen Parameter
+HIWPI	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	232	Wertpapierinformationen rückmelden
+HIWPIS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	233	Wertpapierinformationen Parameter
+HIWPK	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	229	Wertpapierkurse rückmelden
+HIWPKS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	230	Wertpapierkurse Parameter
+HIWPO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	152	Wertpapierordereinreichung bestätigen
+HIWPO	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	158	Wertpapierordereinreichung bestätigen
+HIWPO	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	165	Wertpapierordereinreichung bestätigen
+HIWPOS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	153	Wertpapierorder Parameter
+HIWPOS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	159	Wertpapierorder Parameter
+HIWPOS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	167	Wertpapierorder Parameter
+HIWPR	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	215	Wertpapierreferenznummern rückmelden
+HIWPRS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	216	Wertpapierreferenznummern Parameter
+HIWPS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	180	Wertpapierorderstreichung bestätigen
+HIWPSS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	181	Wertpapierorderstreichung Parameter
+HIWSD	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	218	Wertpapierstammdaten rückmelden
+HIWSD	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	220	Wertpapierstammdaten rückmelden
+HIWSD	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	224	Wertpapierstammdaten rückmelden
+HIWSDS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	219	Wertpapierstammdaten Parameter
+HIWSDS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	222	Wertpapierstammdaten Parameter
+HIWSDS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	226	Wertpapierstammdaten Parameter
+HIWSO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	198	Orderstatus
+HIWSO	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	201	Orderstatus
+HIWSO	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	204	Orderstatus
+HIWSOS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	199	Orderstatus Parameter
+HIWSOS	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	203	Orderstatus Parameter
+HIWSOS	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	206	Orderstatus Parameter
+HIZDAS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	603	Ändern Ausführungsdatum Zahlungsverkehrsdatei Parameter
+HIZDFS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	601	Zahlungsverkehrsdatei freigeben Parameter
+HIZDLS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	602	Zahlungsverkehrsdatei löschen Parameter
+HKADR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	349	Adressänderung
+HKAOM	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	274	Auslandsüberweisung ohne Meldeteil
+HKAPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	381	Postfach-Kontoauszug erstellen
+HKAPN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	369	Postfach-Nachrichtentypen auswählen
+HKAUB	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	257	Auslandsüberweisung
+HKAUB	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	261	Auslandsüberweisung
+HKAUB	8	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	264	Auslandsüberweisung
+HKAUB	9	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	268	Auslandsüberweisung
+HKAUP	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	270	Auslandsüberweisung auf pain-Basis
+HKAZK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	283	Kartenanzeige anfordern
+HKAZS	1	definition	FinTS_3.0_Security_Secoder.pdf	29	segment format
+HKBAZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	597	Bestandsabfrage Zahlungsverkehrsdateien
+HKBBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	493	Bestand terminierter SEPA-Firmeneinzellastschriften anfordern
+HKBBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	496	Bestand terminierter SEPA-Firmeneinzellastschriften anfordern
+HKBDD	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HKBDS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HKBMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	567	Bestand terminierter SEPA-Firmensammellastschriften anfordern
+HKBME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	561	Terminierte SEPA-Firmensammellastschrift einreichen
+HKBME	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	564	Terminierte SEPA-Firmensammellastschrift einreichen
+HKBML	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	570	Terminierte SEPA-Firmensammellastschrift löschen
+HKBSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	491	Terminierte SEPA-Firmeneinzellastschrift ändern
+HKBSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	485	Terminierte SEPA-Firmeneinzellastschrift einreichen
+HKBSE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	488	Terminierte SEPA-Firmeneinzellastschrift einreichen
+HKBSL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	498	Terminierte SEPA-Firmeneinzellastschrift löschen
+HKBVA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	395	ePayment-Vertrag Referenzkonto ändern
+HKBVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	397	ePayment-Vertrag Benutzername ändern
+HKBVD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	401	ePayment-Vertrag deregistrieren/sperren
+HKBVE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	403	ePayment-Vertrag entsperren/Status ändern
+HKBVP	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	399	ePayment-Vertrag Passwort ändern
+HKBVR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	392	Registrierung ePayment-Vertrag anfordern
+HKBVS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	388	ePayment-Vertrag Status anfordern
+HKCAN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	105	Kontoumsätze anfordern/neue Umsätze camt
+HKCAZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	101	Kontoumsätze anfordern/Zeitraum camt
+HKCCM	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	535	SEPA-Sammelüberweisung
+HKCCS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	415	SEPA Einzelüberweisung
+HKCCS	2	reference-only	FinTS_3.0_Security_PINTAN.pdf	237	Wire header; no matching format declaration in bundle
+HKCDA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	446	SEPA-Dauerauftragsänderungsvormerkungen anfordern
+HKCDB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	443	SEPA-Dauerauftragsbestand anfordern
+HKCDD	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HKCDE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	434	SEPA-Dauerauftrag einrichten
+HKCDL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	449	SEPA-Dauerauftrag löschen
+HKCDN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	436	SEPA-Dauerauftrag ändern
+HKCDS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	971	Segment overview; no matching format declaration in bundle
+HKCDU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	440	SEPA-Dauerauftrag aussetzen
+HKCIM	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKCIS	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKCMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	540	Bestand terminierter SEPA-Sammelüberweisungen anfordern
+HKCME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	538	Terminierte SEPA-Sammelüberweisung einreichen
+HKCML	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	544	Terminierte SEPA-Sammelüberweisung löschen
+HKCMU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	572	Sammeleilzahlung einreichen
+HKCSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	421	Terminierte SEPA-Überweisung ändern
+HKCSB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	424	Bestand terminierter SEPA-Überweisungen anfordern
+HKCSB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	426	Bestand terminierter SEPA-Überweisungen anfordern
+HKCSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	418	Terminierte SEPA-Überweisung einreichen
+HKCSL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	430	Terminierte SEPA-Überweisung löschen
+HKCSU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	519	Eilzahlung einreichen
+HKCTA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	591	Auslösen von C-Transaktionen
+HKCTD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	589	Auftragsdetails für C-Transaktionen
+HKCUB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	521	Bestand Empfängerkonten anfordern
+HKCUM	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	523	SEPA-Überweisung auf ein Empfängerkonto
+HKCVA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	455	Vorbereitete SEPA-Überweisung ändern
+HKCVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	457	Bestand vorbereiteter SEPA-Überweisungen abfragen
+HKCVE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	453	Vorbereitete SEPA-Überweisung anlegen
+HKCVL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	459	Vorbereitete SEPA-Überweisung löschen
+HKDAA	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDAB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	444	Unversioned mention; no matching format declaration in bundle
+HKDAE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDAL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDAN	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDAS	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDBS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	477	Bestand terminierter SEPA-Einzellastschriften anfordern
+HKDBS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	479	Bestand terminierter SEPA-Einzellastschriften anfordern
+HKDDA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	514	SEPA-Dauereinzellastschriftänderungsvormerkungen anfordern
+HKDDB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	511	SEPA-Dauereinzellastschriftbestand anfordern
+HKDDE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	502	SEPA-Dauereinzellastschrift einrichten
+HKDDL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	517	SEPA-Dauereinzellastschrift löschen
+HKDDN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	505	SEPA-Dauereinzellastschrift ändern
+HKDDU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	509	SEPA-Dauereinzellastschrift aussetzen
+HKDEA	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	994	Unversioned mention; no matching format declaration in bundle
+HKDEB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDEE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDEL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDEU	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	994	Unversioned mention; no matching format declaration in bundle
+HKDEV	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDMB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	555	Bestand terminierter SEPA-Sammellastschriften anfordern
+HKDMC	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	552	Terminierte SEPA-COR1-Sammellastschrift einreichen
+HKDME	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	547	Terminierte SEPA-Sammellastschrift einreichen
+HKDME	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	549	Terminierte SEPA-Sammellastschrift einreichen
+HKDML	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	558	Terminierte SEPA-Sammellastschrift löschen
+HKDSA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	475	Terminierte SEPA-Einzellastschrift ändern
+HKDSB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	465	Bestand SEPA-Lastschriftwiderspruch anfordern
+HKDSC	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	472	Terminierte SEPA-COR1-Einzellastschrift einreichen
+HKDSE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	468	Terminierte SEPA-Einzellastschrift einreichen
+HKDSE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	470	Terminierte SEPA-Einzellastschrift einreichen
+HKDSL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	482	Terminierte SEPA-Einzellastschrift löschen; overview prints I, format says 1
+HKDSW	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	462	SEPA-Lastschriftwiderspruch einreichen
+HKDTE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKDVK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	287	Devisenkurse anfordern
+HKECA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	107	Kontoauszug camt anfordern
+HKEIL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKEKA	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKEKA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKEKA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	49	Kontoauszug anfordern
+HKEKA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	52	Kontoauszug anfordern
+HKEKA	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	55	Kontoauszug anfordern
+HKEKA	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	59	Kontoauszug anfordern
+HKEKB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	365	Elektronischen Kontoauszug beantragen
+HKEKP	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	116	Kontoauszug PDF anfordern
+HKEKP	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	118	Kontoauszug PDF anfordern
+HKELA	?	reference-only	FinTS_Rueckmeldungscodes.pdf	22	Unversioned mention; no matching format declaration in bundle
+HKEND	1	definition	FinTS_3.0_Formals.pdf	62	Dialogende
+HKESU	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HKEUE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	278	Euro-Eilüberweisung
+HKFDA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HKFDA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	332	Dokument anfordern
+HKFDB	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	963	Segment overview; no matching format declaration in bundle
+HKFDB	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	327	Bearbeitungsstatus Dokument anfordern; overview lists 2, format says 3
+HKFDL	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKFDL	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	329	Dokumentliste anfordern
+HKFDS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	967	Segment overview; no matching format declaration in bundle
+HKFDS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	325	Dokument senden
+HKFGA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	128	Festgeldanlage ändern
+HKFGB	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	134	Festgeldbestand anfordern
+HKFGK	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	123	Festgeldkonditionen anfordern
+HKFGN	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	125	Festgeldneuanlage
+HKFGP	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	131	Festgeldanlage prolongieren
+HKFGW	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	137	Festgeldneuanlage widerrufen
+HKFPB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	628	Registrierte FinTS-Kundenprodukte anzeigen
+HKFPB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	631	Registrierte FinTS-Kundenprodukte anzeigen
+HKFPO	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	237	Festpreisorder
+HKFPO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	240	Festpreisorder
+HKFPT	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	973	Segment overview; no matching format declaration in bundle
+HKFPW	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	139	Festgeldprolongation widerrufen
+HKFRA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	315	Freistellungsauftrag anlegen
+HKFRD	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	307	Freistellungsdaten abfragen
+HKFRD	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	310	Freistellungsdaten abfragen
+HKFRD	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	312	Freistellungsdaten abfragen
+HKFRL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	322	Freistellungsdaten löschen
+HKFRN	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	319	Freistellungsdaten ändern
+HKGAM	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	298	Gastmeldung
+HKHSI	1	definition	FinTS_3.0_Security_PINTAN.pdf	90	segment format; shared PIN/TAN and Secoder format
+HKHSI	1	definition	FinTS_3.0_Security_Secoder.pdf	70	segment format; shared PIN/TAN and Secoder format
+HKIDN	2	definition	FinTS_3.0_Formals.pdf	51	Identifikation
+HKINF	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	303	Informationen anfordern
+HKIPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	581	Terminierte SEPA-Instant Payment Sammelzahlung
+HKIPE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	583	Terminierte SEPA-Instant Payment Sammelzahlung
+HKIPM	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	575	SEPA-Instant Payment Sammelzahlung
+HKIPM	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	577	SEPA-Instant Payment Sammelzahlung
+HKIPS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	532	SEPA-Instant Payment Status anfordern
+HKIPZ	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	526	SEPA-Instant Payment Zahlung
+HKIPZ	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	528	SEPA-Instant Payment Zahlung
+HKISA	3	definition	FinTS_3.0_Security_HBCI.pdf	48	segment format
+HKISA	3	delegation	FinTS_3.0_Formals.pdf	55	FinTS_3.0_Security_HBCI.pdf p48: asymmetric HBCI init must request the encryption key (also the signing key if bank signing is intended); prohibited for symmetric HBCI or TAN with HKTAN >4.
+HKISA	3	usage-rule	FinTS_3.0_Security_HBCI.pdf	60	FinTS_3.0_Formals.pdf p55 (normal dialog initialization; version 3 p175): first bank-key request asks for all keys even if bank does not sign; key-name user ID 999. HBCI p61 limits this to two requests (no bank D key), despite p60 message table showing three; layout/version p48.
+HKISS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	586	SEPA-Instant Payment Sammelzahlung Status anfordern
+HKKAA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	376	Postfach-Nachricht abrufen
+HKKAA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	378	Postfach-Nachricht abrufen
+HKKAN	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	45	Kontoumsätze anfordern/neue Umsätze
+HKKAN	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	47	Kontoumsätze anfordern/neue Umsätze
+HKKAN	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKKAS	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	285	Kartensperre beantragen
+HKKAU	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	63	Übersicht Kontoauszüge
+HKKAU	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	65	Übersicht Kontoauszüge
+HKKAU	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	68	Übersicht Kontoauszüge
+HKKAZ	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	39	Kontoumsätze anfordern/Zeitraum
+HKKAZ	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	42	Kontoumsätze anfordern/Zeitraum
+HKKAZ	8	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKKDD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	348	Kundendaten abfragen
+HKKDM	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	296	Kundenmeldung
+HKKIA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	301	Kreditinstitutsangebote anfordern
+HKKIF	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	83	Kontoinformationen anfordern
+HKKIF	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	85	Kontoinformationen anfordern
+HKKIF	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	88	Kontoinformationen anfordern
+HKKIF	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	91	Kontoinformationen anfordern
+HKKIF	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	94	Kontoinformationen anfordern
+HKKIF	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	97	Kontoinformationen anfordern
+HKKOM	4	definition	FinTS_3.0_Formals.pdf	193	Kommunikationszugang anfordern; field table p194
+HKLAS	?	reference-only	FinTS_3.0_Formals.pdf	150	Unversioned mention; no matching format declaration in bundle
+HKLGA	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGB	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGD	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGE	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGO	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HKLGR	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGS	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGT	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLGV	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	969	Segment overview; no matching format declaration in bundle
+HKLGX	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	968	Segment overview; no matching format declaration in bundle
+HKLIF	1	definition	FinTS_3.0_Formals.pdf	80	Life-Indikator
+HKLSW	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	466	Unversioned mention; no matching format declaration in bundle
+HKLWB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	467	Unversioned mention; no matching format declaration in bundle
+HKMTA	1	definition	FinTS_3.0_Security_PINTAN.pdf	224	archive format
+HKMTA	2	definition	FinTS_3.0_Security_PINTAN.pdf	226	archive format
+HKMTA	3	definition	FinTS_3.0_Security_PINTAN.pdf	103	segment format
+HKMTB	1	alias	FinTS_3.0_Security_PINTAN.pdf	223	explicit alternate ID for HKMTA v1
+HKMTB	2	alias	FinTS_3.0_Security_PINTAN.pdf	225	explicit alternate ID for HKMTA v2
+HKMTB	3	alias	FinTS_3.0_Security_PINTAN.pdf	102	explicit alternate ID for HKMTA v3
+HKMTF	1	definition	FinTS_3.0_Security_PINTAN.pdf	221	archive format
+HKMTF	2	definition	FinTS_3.0_Security_PINTAN.pdf	222	archive format
+HKMTF	3	definition	FinTS_3.0_Security_PINTAN.pdf	101	segment format
+HKMTR	1	definition	FinTS_3.0_Security_PINTAN.pdf	217	archive format
+HKMTR	2	definition	FinTS_3.0_Security_PINTAN.pdf	219	archive format
+HKMTR	3	definition	FinTS_3.0_Security_PINTAN.pdf	99	segment format
+HKMTS	1	alias	FinTS_3.0_Security_PINTAN.pdf	216	explicit alternate ID for HKMTR v1
+HKMTS	2	alias	FinTS_3.0_Security_PINTAN.pdf	219	explicit alternate ID for HKMTR v2
+HKMTS	3	alias	FinTS_3.0_Security_PINTAN.pdf	99	explicit alternate ID for HKMTR v3
+HKNEA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	244	Liste Neuemissionen anfordern
+HKNEZ	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	248	Neuemission zeichnen
+HKNEZ	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	251	Neuemission zeichnen
+HKOAN	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	189	Orderanzeige anfordern
+HKOAN	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	191	Orderanzeige anfordern
+HKOAN	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	194	Orderanzeige anfordern
+HKPAE	1	definition	FinTS_3.0_Security_PINTAN.pdf	82	segment format
+HKPBA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	386	Postfach-Berechtigungen abfragen
+HKPCR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	625	Registrieren eines PIISP-Zahlungsinstruments
+HKPCR	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	626	Registrieren eines PIISP-Zahlungsinstruments
+HKPKA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	609	PSD2 Konfigurationsparameter ändern
+HKPKA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	611	PSD2 Konfigurationsparameter ändern
+HKPKB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	605	PSD2 Konfigurationsparameter anzeigen
+HKPKB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	607	PSD2 Konfigurationsparameter anzeigen
+HKPKS	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	384	Postfach-Konversation senden
+HKPNA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	367	Postfach-Nachrichtentypen anfordern
+HKPNL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	382	Postfach-Nachricht löschen
+HKPOF	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	370	Postfach-Nachrichtenliste anfordern
+HKPOF	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	373	Postfach-Nachrichtenliste anfordern
+HKPPB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	358	Bestand Daueraufträge Prepaidkarte laden anfordern
+HKPPD	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	351	Prepaidkarte laden
+HKPPD	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	353	Prepaidkarte laden
+HKPPE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	355	Dauerauftrag Prepaidkarte laden einrichten
+HKPPL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	360	Löschen Dauerauftrag Prepaidkarte laden
+HKPRB	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	18	List registered client products
+HKPRL	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	20	Deregister client product; no business data response segment
+HKPRO	4	definition	FinTS_3.0_Formals.pdf	72	Statusprotokoll anfordern
+HKPSA	1	definition	FinTS_3.0_Security_PINTAN.pdf	86	segment format
+HKPSP	1	definition	FinTS_3.0_Security_PINTAN.pdf	84	segment format
+HKPUA	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	15	Change registered push services
+HKPUR	1	definition	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	12	Register for push services
+HKPVB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	614	Registrierte Drittdienstleister anzeigen
+HKPVB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	617	Registrierte Drittdienstleister anzeigen
+HKPVL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	620	Eintrag eines registrierten Drittdienstleisters widerrufen
+HKPVL	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	622	Eintrag eines registrierten Drittdienstleisters widerrufen
+HKPVT	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	973	Segment overview; no matching format declaration in bundle
+HKPWA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	638	Eintrag in einer PSD2 Whitelist ändern
+HKPWA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	640	Eintrag in einer PSD2 Whitelist ändern
+HKPWB	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	642	Einträge einer PSD2 Whitelist abrufen
+HKPWB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	644	Einträge einer PSD2 Whitelist abrufen
+HKPWE	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	634	Eintrag in einer PSD2 Whitelist anlegen
+HKPWE	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	636	Eintrag in einer PSD2 Whitelist anlegen
+HKPWL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	646	Eintrag aus einer PSD2 Whitelist löschen
+HKQTG	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	344	Empfangsquittung
+HKSAK	3	definition	FinTS_3.0_Security_HBCI.pdf	47	segment format
+HKSAL	3	reference-only	FinTS_3.0_Security_PINTAN.pdf	238	Wire header; no matching format declaration in bundle
+HKSAL	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	73	Saldenabfrage
+HKSAL	7	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	76	Saldenabfrage
+HKSAL	8	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	79	Saldenabfrage
+HKSCC	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	595	SEPA Card Clearing Nachricht einreichen
+HKSLA	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	991	Unversioned mention; no matching format declaration in bundle
+HKSLB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	557	Unversioned mention; no matching format declaration in bundle
+HKSLE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKSLL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKSPA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	407	SEPA-Kontoverbindung anfordern
+HKSPA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	410	SEPA-Kontoverbindung anfordern
+HKSPA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	413	SEPA-Kontoverbindung anfordern
+HKSRB	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	293	Sorten- und Reisescheckbestellung
+HKSRK	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	290	Sorten- und Reisescheckkonditionen anfordern
+HKSSP	3	definition	FinTS_3.0_Security_HBCI.pdf	51	segment format
+HKSSR	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	592	SEPA-Statusreport; overview version blank
+HKSTP	1	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HKSTP	2	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HKSTP	3	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	966	Segment overview; no matching format declaration in bundle
+HKSUB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	991	Unversioned mention; no matching format declaration in bundle
+HKSYN	2	reference-only	FinTS_3.0_Formals.pdf	157	Wire header; no matching format declaration in bundle
+HKSYN	3	definition	FinTS_3.0_Formals.pdf	76	Synchronisierung
+HKSZT	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	346	Serverzeitabfrage
+HKTAB	1	definition	FinTS_3.0_Security_PINTAN.pdf	204	archive format
+HKTAB	2	definition	FinTS_3.0_Security_PINTAN.pdf	206	archive format
+HKTAB	3	definition	FinTS_3.0_Security_PINTAN.pdf	208	archive format
+HKTAB	4	definition	FinTS_3.0_Security_PINTAN.pdf	210	archive format
+HKTAB	5	definition	FinTS_3.0_Security_PINTAN.pdf	88	segment format
+HKTAN	1	definition	FinTS_3.0_Security_PINTAN.pdf	178	archive format
+HKTAN	2	definition	FinTS_3.0_Security_PINTAN.pdf	182	archive format
+HKTAN	3	definition	FinTS_3.0_Security_PINTAN.pdf	186	archive format
+HKTAN	4	definition	FinTS_3.0_Security_PINTAN.pdf	192	archive format
+HKTAN	5	definition	FinTS_3.0_Security_PINTAN.pdf	198	archive format
+HKTAN	6	definition	FinTS_3.0_Security_PINTAN.pdf	58	segment format
+HKTAN	7	definition	FinTS_3.0_Security_PINTAN.pdf	64	segment format; version and fields continue on p65
+HKTAN	7	usage-rule	FinTS_3.0_Echtzeitbenachrichtigungen.pdf	9	FinTS_3.0_Security_PINTAN.pdf pp64-65: push requires >=7; selection auto-registers HKTAN, not via HKPUR (push pp11-12). Wait on 3957; process S polling permitted after HIPURS failure timeout (pp30-32).
+HKTAU	1	definition	FinTS_3.0_Security_PINTAN.pdf	212	archive format
+HKTAU	2	definition	FinTS_3.0_Security_PINTAN.pdf	214	archive format
+HKTAU	3	definition	FinTS_3.0_Security_PINTAN.pdf	93	segment format
+HKTAZ	1	definition	FinTS_3.0_Security_PINTAN.pdf	230	archive format
+HKTAZ	2	definition	FinTS_3.0_Security_PINTAN.pdf	107	segment format
+HKTLA	?	reference-only	FinTS_3.0_Formals.pdf	156	Unversioned mention; no matching format declaration in bundle
+HKTML	1	definition	FinTS_3.0_Security_PINTAN.pdf	228	archive format
+HKTML	2	definition	FinTS_3.0_Security_PINTAN.pdf	105	segment format
+HKTMV	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	305	Terminvereinbarung
+HKTSB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	542	Unversioned mention; no matching format declaration in bundle
+HKTSE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKTSL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKTSY	1	definition	FinTS_3.0_Security_PINTAN.pdf	97	segment format
+HKTUA	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	991	Unversioned mention; no matching format declaration in bundle
+HKTUB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	425	Unversioned mention; no matching format declaration in bundle
+HKTUE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	991	Unversioned mention; no matching format declaration in bundle
+HKTUL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	991	Unversioned mention; no matching format declaration in bundle
+HKUEB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	896	Unversioned mention; no matching format declaration in bundle
+HKUTA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	110	Übersicht institutsverwalteter Aufträge anfordern
+HKUTA	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	113	Übersicht institutsverwalteter Aufträge anfordern
+HKVDB	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	281	Vordruckbestellung
+HKVMK	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	71	Vormerkposten anfordern
+HKVOO	1	definition	FinTS_3.0_Messages_VOP.pdf	16	Opt-out request
+HKVPA	1	definition	FinTS_3.0_Messages_VOP.pdf	14	Execution request; no business data response segment
+HKVPP	1	definition	FinTS_3.0_Messages_VOP.pdf	10	Payee verification request
+HKVUA	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKVUB	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	458	Unversioned mention; no matching format declaration in bundle
+HKVUE	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	992	Unversioned mention; no matching format declaration in bundle
+HKVUL	?	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	993	Unversioned mention; no matching format declaration in bundle
+HKVVB	2	reference-only	FinTS_3.0_Formals.pdf	158	Wire header; no matching format declaration in bundle
+HKVVB	3	definition	FinTS_3.0_Formals.pdf	53	Verarbeitungsvorbereitung; version corrected to 3 in change 0496 (p6)
+HKWDU	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	212	Depotumsätze anfordern
+HKWDU	6	reference-only	FinTS_3.0_Formals.pdf	144	Wire header; no matching format declaration in bundle
+HKWEK	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	362	Willenserklärung des Kunden
+HKWFO	2	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	182	Fondsorder einreichen
+HKWFO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	185	Fondsorder einreichen
+HKWFP	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	234	Festpreisangebote anfordern
+HKWOA	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	169	Wertpapierorderänderung
+HKWOA	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	174	Wertpapierorderänderung
+HKWOH	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	207	Wertpapierorderhistorie anfordern
+HKWPD	6	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	210	Depotaufstellung anfordern
+HKWPD	7	reference-only	FinTS_3.0_Formals.pdf	144	Wire header; no matching format declaration in bundle
+HKWPH	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	146	Wichtige Informationen anfordern
+HKWPI	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	232	Wertpapierinformationen anfordern
+HKWPK	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	228	Wertpapierkurse anfordern
+HKWPO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	150	Wertpapierorder einreichen
+HKWPO	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	156	Wertpapierorder einreichen
+HKWPO	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	163	Wertpapierorder einreichen
+HKWPR	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	214	Wertpapierreferenznummern anfordern
+HKWPS	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	179	Wertpapierorderstreichung
+HKWSD	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	217	Wertpapierstammdaten anfordern
+HKWSD	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	220	Wertpapierstammdaten anfordern
+HKWSD	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	223	Wertpapierstammdaten anfordern
+HKWSO	3	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	197	Orderstatus anfordern
+HKWSO	4	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	200	Orderstatus anfordern
+HKWSO	5	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	203	Orderstatus anfordern
+HKZDA	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	603	Ändern Ausführungsdatum Zahlungsverkehrsdatei
+HKZDA	1	usage-rule	FinTS_3.0_Messages_VOP.pdf	42	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf p603: same SRZ rules as HKZDF only if HKZDA has release effect; not unconditional for every HKZDA (also VOP p44).
+HKZDF	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	600	Zahlungsverkehrsdatei freigeben
+HKZDF	1	usage-rule	FinTS_3.0_Messages_VOP.pdf	42	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf p600: SRZ release triggers stored-result delivery; list in HIVPPS only for fixed agreement. If customer may choose at release, pair with HKVPP/HKVOO and advertise both options (VOP p44).
+HKZDL	1	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf	601	Zahlungsverkehrsdatei löschen
+HKZDL	1	usage-rule	FinTS_3.0_Messages_VOP.pdf	43	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf p601: SRZ fixed-agreement case: changing VOP treatment requires deletion and new submission, not an in-place switch. Also a fallback if retrospective opt-in is refused (VOP p48).
+HNHBK	3	definition	FinTS_3.0_Formals.pdf	23	Nachrichtenkopf
+HNHBS	1	definition	FinTS_3.0_Formals.pdf	24	Nachrichtenabschluss
+HNSHA	1	reference-only	FinTS_3.0_Formals.pdf	165	Wire header; no matching format declaration in bundle
+HNSHA	2	definition	FinTS_3.0_Security_HBCI.pdf	44	segment format; omitted from E.1; field rules: PIN/TAN p79, Secoder p60
+HNSHA	2	profile-rule	FinTS_3.0_Security_PINTAN.pdf	79	FinTS_3.0_Security_HBCI.pdf p.44: validation result forbidden; user-defined signature carries PIN and, when permitted, TAN. Variant 2 submits a single TAN via HKTAN; bank envelope carries neither PIN nor TAN (PINTAN p.73).
+HNSHA	2	profile-rule	FinTS_3.0_Security_Secoder.pdf	60	FinTS_3.0_Security_HBCI.pdf p44: explicitly requires v2 but prohibits Validierungsresultat; signature data move to HKAZS/HIAZS. Control reference must match the AZS segment (Secoder p80).
+HNSHK	4	definition	FinTS_3.0_Security_HBCI.pdf	41	segment format; field rules: PIN/TAN p78, Secoder p60
+HNSHK	4	profile-rule	FinTS_3.0_Security_PINTAN.pdf	78	FinTS_3.0_Security_HBCI.pdf p.41: PIN profile version 1/2, function 999 or 900-997; customer system ID instead of CID, no certificate or hash parameter, signature-algorithm fillers. Profile version is not segment version.
+HNSHK	4	profile-rule	FinTS_3.0_Security_Secoder.pdf	17	FinTS_3.0_Security_HBCI.pdf p41: AZS adds functions 800-899 (only 811 specified); select function at init and do not change it during the dialog; users in multisignature may have different methods.
+HNSHK	4	profile-rule	FinTS_3.0_Security_Secoder.pdf	59	FinTS_3.0_Security_HBCI.pdf p41: AZS function 811 in signature header (Secoder pp55-56); restricted RDH/RAH profiles, CID and system ID; certificate, hash and signature-algorithm field rules continue on p60.
+HNVSD	1	definition	FinTS_3.0_Security_HBCI.pdf	46	segment format; field rules: PIN/TAN p79, Secoder p61
+HNVSD	1	profile-rule	FinTS_3.0_Security_PINTAN.pdf	79	FinTS_3.0_Security_HBCI.pdf p.46: encrypted-data field contains plaintext; the segment remains present and HTTPS provides transport encryption.
+HNVSK	2	reference-only	FinTS_3.0_Formals.pdf	164	Wire header; no matching format declaration in bundle
+HNVSK	3	definition	FinTS_3.0_Security_HBCI.pdf	45	segment format; field rules: PIN/TAN p79, Secoder p60
+HNVSK	3	profile-rule	FinTS_3.0_Security_PINTAN.pdf	79	FinTS_3.0_Security_HBCI.pdf p.45: function 998 (cleartext), no certificate, key parameter fillers and no IV value; shared PIN security profile/identification rules on PINTAN p.78.
+HNVSK	3	profile-rule	FinTS_3.0_Security_Secoder.pdf	60	FinTS_3.0_Security_HBCI.pdf p45: security function 811 instead of the usual encryption function; no certificate, key parameter fillers and no IV parameter value.

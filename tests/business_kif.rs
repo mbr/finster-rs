@@ -1,0 +1,198 @@
+//! Independent HIKIF wire fixtures from FinTS Messages C.2.2 and dictionary D.
+
+use finster::{business::kif::Body, parse_message, wire::ParsedSegment};
+
+/// Builds literal fields by one-based wire position, counting the header as one.
+/// Repeated authorizations occupy consecutive positions, not one nested group.
+fn fixture(version: u16, kind: u8, fields: &[(usize, &str)]) -> Vec<u8> {
+    let mut groups = vec![
+        format!("HIKIF:8:{version}:3"),
+        "DE89370400440532013000:COBADEFFXXX".into(),
+        kind.to_string(),
+        "A?+B?:C??D?'E?@F".into(),
+    ];
+    for &(number, value) in fields {
+        groups.resize_with(groups.len().max(number), String::new);
+        groups[number - 1] = value.into();
+    }
+    (groups.join("+") + "'").into_bytes()
+}
+
+/// Parses the framing without consulting the KIF layout.
+fn segment(wire: &[u8]) -> ParsedSegment {
+    let [seg] = parse_message(wire)
+        .expect("valid framing")
+        .try_into()
+        .expect("one segment");
+    seg
+}
+
+/// Checks both semantic decoding and the complete canonical wire representation.
+fn check(version: u16, kind: u8, fields: &[(usize, &str)], purpose: Option<&str>) -> Body {
+    let wire = fixture(version, kind, fields);
+    let body = Body::decode(&segment(&wire)).expect("valid account information");
+    assert_eq!((body.version, body.account_type), (version, kind));
+    assert_eq!(body.holder, "A+B:C?D'E@F");
+    assert_eq!(body.purpose.as_deref(), purpose);
+    assert_eq!(body.encode(8, Some(3)).expect("encode response"), wire);
+    body
+}
+
+/// Rejects a well-framed segment at the typed boundary.
+fn reject(wire: &[u8]) {
+    assert!(
+        Body::decode(&segment(wire)).is_err(),
+        "accepted {}",
+        String::from_utf8_lossy(wire)
+    );
+}
+
+/// Version four has three independent rates, a credit line, and nine fixed slots.
+#[test]
+fn legacy_rates_and_fixed_authorizations() {
+    check(4, 1, &[(26, "")], None);
+    reject(&fixture(4, 1, &[(25, "")]));
+    check(
+        4,
+        99,
+        &[
+            (9, "4,5"),
+            (10, "1,25"),
+            (11, "8,"),
+            (12, "500,:EUR"),
+            (13, "DE89370400440532013000:COBADEFFXXX"),
+            (14, "Ben::Weg 7:12345:Berlin"),
+            (18, "Ann::2:1:75,:EUR:B"),
+            (19, "Ben"),
+            (27, "Loan"),
+            (31, "1000,:EUR"),
+        ],
+        Some("Loan"),
+    );
+}
+
+/// Terminal repeats do not need padding; a following scalar starts after slot nine.
+#[test]
+fn authorization_boundaries() {
+    for version in 5..=7 {
+        check(version, 1, &[], None);
+        check(version, 1, &[(17, "First"), (18, "Second")], None);
+        check(
+            version,
+            1,
+            &[(17, "First"), (26, "Rent?+bills"), (27, "20240229:235959")],
+            Some("Rent+bills"),
+        );
+        let fields = (17..=25).map(|i| (i, "Signer")).collect::<Vec<_>>();
+        check(version, 1, &fields, None);
+        let mut too_many = fields;
+        too_many.push((26, "Tenth::2:1"));
+        reject(&fixture(version, 1, &too_many));
+        let mut edited = check(version, 1, &[(17, "First"), (26, "Bills")], Some("Bills"));
+        edited.purpose = None;
+        assert_eq!(
+            edited.encode(8, Some(3)).expect("remove purpose"),
+            fixture(version, 1, &[(17, "First")])
+        );
+    }
+}
+
+/// Later rate lists contain flattened records; a scalar rate is used in version five.
+#[test]
+fn rate_layout_changes() {
+    check(
+        5,
+        20,
+        &[(10, "1,75"), (29, "100,:EUR:20240101:20241231:1,75:A:2")],
+        None,
+    );
+    let bonus_rates = "1:1:0,:EUR:1,5:2:3:500,:EUR:2,";
+    check(
+        6,
+        10,
+        &[
+            (9, "2:100,:EUR:5,:3,:2,"),
+            (10, bonus_rates),
+            (11, "1:500,:EUR:4,"),
+            (28, "20240101::25,:EUR"),
+        ],
+        None,
+    );
+    reject(&fixture(6, 1, &[(11, "1:500,:EUR")]));
+    reject(&fixture(5, 10, &[(10, bonus_rates)]));
+    reject(&fixture(6, 10, &[(10, "3:1:0,:EUR:1,5")]));
+    let info = "x".repeat(2049);
+    reject(&fixture(5, 1, &[(16, &info)]));
+    check(6, 1, &[(16, &info)], None);
+}
+
+/// Fee groups repeat at segment level and contain repeated amount-or-count fees.
+#[test]
+fn fees_and_savings_extensions() {
+    let savings = "20240101:::::::::::::Early:10,:EUR";
+    check(
+        7,
+        19,
+        &[
+            (28, savings),
+            (31, "Service:Letter:2,:EUR::Call:::3"),
+            (32, "Other:Visit:::1"),
+        ],
+        None,
+    );
+    reject(&fixture(6, 19, &[(28, savings)]));
+    reject(&fixture(6, 19, &[(31, "Other:Visit:::1")]));
+    reject(&fixture(7, 19, &[(32, "Other:Visit:::1")]));
+    for fee in [
+        "Other",
+        "Other:Call",
+        "Other:Call:2,",
+        "Other:Call:2,:EUR:3",
+        "Other:Call::EUR:3",
+    ] {
+        reject(&fixture(7, 1, &[(31, fee)]));
+    }
+}
+
+/// Account-specific information must agree with the reported classification.
+#[test]
+fn account_type_conditions() {
+    for (field, valid, invalid, group) in [
+        (28, 19, 20, "20240101"),
+        (29, 29, 30, "100,:EUR"),
+        (30, 49, 50, "100,:EUR"),
+    ] {
+        let mut body = check(7, valid, &[(field, group)], None);
+        body.account_type = invalid;
+        assert!(body.encode(8, Some(3)).is_err());
+        reject(&fixture(7, invalid, &[(field, group)]));
+    }
+}
+
+/// Binary text, malformed nested groups, and incorrect response headers are rejected.
+#[test]
+fn invalid_fields_and_headers() {
+    for (field, value) in [
+        (4, "@3@Ann"),
+        (4, "A:B"),
+        (14, "5"),
+        (15, "0"),
+        (17, "Ann::2:1:15,"),
+        (17, "Ann::@1@2"),
+        (27, "20240229:256100"),
+    ] {
+        reject(&fixture(6, 1, &[(field, value)]));
+    }
+    for header in ["HKKIF:8:6:3", "HIKIF:8:8:3", "HIKIF:8:6"] {
+        reject(&fixture(6, 1, &[(1, header)]));
+    }
+    let mut body = check(5, 1, &[], None);
+    for (number, reference) in [(0, Some(3)), (8, None), (8, Some(1000))] {
+        assert!(body.encode(number, reference).is_err());
+    }
+    body.purpose = Some("A+B".into());
+    assert_eq!(
+        body.encode(9, Some(4)).expect("edit response"),
+        fixture(5, 1, &[(1, "HIKIF:9:5:4"), (26, "A?+B")])
+    );
+}

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use super::DialogError;
-use crate::wire::ParsedSegment;
+use crate::{administration::feedback::FeedbackMessage, wire::ParsedSegment};
 
 /// Severity level of a response code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,10 +34,8 @@ impl Severity {
 /// A response code from HIRMG or HIRMS.
 #[derive(Clone, Debug)]
 pub struct ResponseCode {
-    /// The 4-digit code (e.g., "0020", "3920").
-    pub code: String,
-    /// Human-readable message text.
-    pub text: String,
+    /// Bank code and its display-safe text or protected credential.
+    pub message: FeedbackMessage,
     /// Severity level derived from the code.
     pub severity: Severity,
 }
@@ -45,17 +43,19 @@ pub struct ResponseCode {
 impl ResponseCode {
     /// Creates a response code, deriving severity from the code string.
     pub fn new(code: String, text: String) -> Self {
-        let severity = Severity::from_code(&code).unwrap_or(Severity::Error);
-        Self {
-            code,
-            text,
-            severity,
-        }
+        FeedbackMessage::new(code, text).into()
     }
 
     /// Returns true if this is an error code (9xxx).
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+}
+
+impl From<FeedbackMessage> for ResponseCode {
+    fn from(message: FeedbackMessage) -> Self {
+        let severity = Severity::from_code(message.code()).unwrap_or(Severity::Error);
+        Self { message, severity }
     }
 }
 

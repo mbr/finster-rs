@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Print global codes
     println!("=== Global Codes ===");
     for code in &responses.global_codes {
-        println!("  {:?} {} - {}", code.severity, code.code, code.text);
+        println!("  {:?} {}", code.severity, code.message);
     }
     println!();
 
@@ -113,7 +113,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!("  Codes:");
     for code in codes {
-        println!("    {:?} {} - {}", code.severity, code.code, code.text);
+        println!("    {:?} {}", code.severity, code.message);
     }
 
     // Show unreferenced segments (BPD, etc.)

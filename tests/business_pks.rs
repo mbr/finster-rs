@@ -1,0 +1,108 @@
+//! Independent wire examples for the mailbox conversation parameter layout.
+
+use finster::{
+    business::{
+        Error,
+        pks::{Body, Choice},
+    },
+    parse_message,
+};
+
+/// Parses one syntactically valid segment before applying its layout.
+fn decode(wire: &[u8]) -> Result<Body, Error> {
+    Body::decode(&parse_message(wire).expect("valid FinTS framing")[0])
+}
+
+/// Constructs a typed choice independently of the parser.
+fn choice(index: u8, label: &str) -> Choice {
+    Choice {
+        index,
+        label: label.to_owned(),
+    }
+}
+
+/// Distinguishes flag-like labels from flags and counts unescaped Latin-1.
+#[test]
+fn bare_flag_separates_mandatory_lists() {
+    let wire = b"HIPKSS:9:1:3+999+3+4+J:N:2;N:99;R\xfcckruf?+Brief:J:3;J:1;Giro?:Konto'";
+    let expected = Body {
+        max_orders: 999,
+        min_signatures: 3,
+        security_class: 4,
+        permits_contact_method: true,
+        structured_text: false,
+        contact_methods: vec![choice(2, "N"), choice(99, "R\u{fc}ckruf+Brief")],
+        permits_subject_area: true,
+        subject_areas: vec![choice(3, "J"), choice(1, "Giro:Konto")],
+    };
+    assert_eq!(decode(wire), Ok(expected.clone()));
+    assert_eq!(expected.encode(9, Some(3)).expect("valid parameters"), wire);
+}
+
+/// Rejects empty choices, spurious boundaries, binary DEs and invalid labels.
+#[test]
+fn malformed_parameters_are_not_guessed() {
+    for params in [
+        "J:N:J:1;X",
+        "J:N:1;X:N",
+        "J:N:1;X:1;Y",
+        "J:N:1;X::J:2;Y",
+        "J:N:1;X:J:N:1;Y",
+        "J:N:X:J:1;Y",
+        "J:N:1;X:N:Y",
+        "J:N:0;X:N:1;Y",
+        "J:N:01;X:N:1;Y",
+        "J:N:100;X:N:1;Y",
+        "J:N:1;:J:2;Y",
+        "J:N:1;X:J:2;123456789012345678901",
+        "J:N:1;X:J:1; Y",
+        "J:N:@3@1;X:J:1;Y",
+        "J:N:1;X:@1@J:2;Y",
+        "1:N:1;X:J:2;Y",
+        "J:N:1;X:J:2;Y+",
+    ] {
+        let wire = format!("HIPKSS:9:1:3+1+0+0+{params}'");
+        assert!(decode(wire.as_bytes()).is_err(), "{params}");
+    }
+    for prefix in [
+        "HIPKSS:9:1+1+0+0",
+        "HIPKSS:9:2:3+1+0+0",
+        "HIPKSS:9:1:3+01+0+0",
+        "HIPKSS:9:1:3+1000+0+0",
+        "HIPKSS:9:1:3+1:+0+0",
+        "HIPKSS:9:1:3+1+4+0",
+        "HIPKSS:9:1:3+1+0+5",
+    ] {
+        assert!(
+            decode(format!("{prefix}+N:J:1;X:N:1;Y'").as_bytes()).is_err(),
+            "{prefix}"
+        );
+    }
+}
+
+/// Verifies both list limits, including layouts with permission flags cleared.
+#[test]
+fn repeated_choice_bounds_apply_independently() {
+    let choices = (1..=99)
+        .map(|i| format!("{i};X"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let prefix = "HIPKSS:1:1:1+0+0+0+N:J";
+    let wire = format!("{prefix}:{choices}:N:{choices}'");
+    let mut body = decode(wire.as_bytes()).expect("maximum counts");
+    assert_eq!(
+        body.encode(1, Some(1)).expect("valid lists"),
+        wire.as_bytes()
+    );
+    for (a, b) in [
+        (format!("{choices}:1;Y"), "1;Y".into()),
+        ("1;Y".into(), format!("{choices}:1;Y")),
+    ] {
+        assert!(decode(format!("{prefix}:{a}:N:{b}'").as_bytes()).is_err());
+    }
+    assert!(body.encode(1, None).is_err());
+    body.contact_methods[0].label = "\u{20ac}".into();
+    assert!(body.encode(1, Some(1)).is_err());
+    body.contact_methods.clear();
+    assert!(body.encode(1, Some(1)).is_err());
+}

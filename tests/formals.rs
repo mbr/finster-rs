@@ -2,6 +2,24 @@
 
 use finster::{parse_message, wire};
 
+/// Typed body readers distinguish identical payloads with different framing.
+#[test]
+fn tracks_binary_fields_by_segment_group_and_element() {
+    let input = b"HITST:1:1+abc:@3@abc++@0@'HITST:2:1+abc+?@0?@'";
+    let segments = parse_message(input).expect("mixed binary and text");
+    let [first, second] = segments.as_slice() else {
+        panic!("two segments")
+    };
+    assert_eq!(first.de(0, 0), first.de(0, 1));
+    assert!(!first.is_binary(0, 0));
+    assert!(first.is_binary(0, 1));
+    assert!(!first.is_binary(1, 0));
+    assert!(first.is_binary(2, 0));
+    assert!(!second.is_binary(0, 1));
+    assert!(!second.is_binary(1, 0));
+    assert!(!second.is_binary(2, 0));
+}
+
 /// The BPD/UPD examples in H.2.4.1 retain positions without a segment schema.
 #[test]
 fn reads_bank_and_user_parameters_without_schema() {

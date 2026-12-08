@@ -1,10 +1,16 @@
 //! Dialog initialization request and response.
 
 use super::{
-    DialogError, decode_text,
+    DialogError,
     request::{Request, Response, ResponseCode, ResponseSegments},
 };
-use crate::PRODUCT_ID;
+use crate::{
+    PRODUCT_ID,
+    administration::{
+        envelope::{SyncData, SyncResponse},
+        parameters::ParameterData,
+    },
+};
 
 /// Dialog initialization request.
 pub struct InitRequest {
@@ -67,18 +73,24 @@ impl Request for InitRequest {
 
 impl Response for InitResponse {
     fn parse(segments: &ResponseSegments) -> Result<Self, DialogError> {
-        // System ID from HISYN
         let system_id = segments
             .find_segment("HISYN")
-            .and_then(|s| s.de(0, 0))
-            .filter(|id| !id.is_empty())
-            .map(decode_text);
-
-        // Bank name from HIBPA
+            .map(SyncResponse::try_from)
+            .transpose()
+            .map_err(DialogError::InvalidEnvelope)?
+            .and_then(|sync| match sync.data {
+                SyncData::SystemId(id) => Some(id),
+                _ => None,
+            });
         let bank_name = segments
             .find_segment("HIBPA")
-            .and_then(|s| s.de(2, 0))
-            .map(decode_text);
+            .map(ParameterData::decode)
+            .transpose()
+            .map_err(DialogError::InvalidParameter)?
+            .and_then(|parameters| match parameters {
+                ParameterData::Bank(bank) => Some(bank.name),
+                _ => None,
+            });
 
         Ok(Self {
             system_id,

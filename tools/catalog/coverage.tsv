@@ -1,0 +1,664 @@
+id	version	catalog_status	reason_or_module	definition_lines	overview_lines
+HIADRS	1	implemented	parameters	17884	54846
+HIAOMS	2	not-in-catalog	no verified catalog codec: group	14325	54865
+HIAPE	1	not-in-catalog	no verified catalog codec	19671	55026
+HIAPES	1	implemented	parameters	19712	55215
+HIAPN	1	not-in-catalog	no verified catalog codec	18937	54869
+HIAPNS	1	implemented	parameters	18977	55230
+HIAUBS	6	not-in-catalog	no verified catalog codec: group	13543	54866
+HIAUBS	7	not-in-catalog	no verified catalog codec: group	13714	54866
+HIAUBS	8	not-in-catalog	no verified catalog codec: group	13872	54866
+HIAUBS	9	not-in-catalog	no verified catalog codec: group	14034	54866
+HIAUPS	1	not-in-catalog	no verified catalog codec: group	14192	54863
+HIAZK	2	not-in-catalog	no verified catalog codec: group	14678	55099
+HIAZKS	2	implemented	parameters	14738	55101
+HIBAZ	1	not-in-catalog	no verified catalog codec: group, repetition	31194	54930
+HIBAZS	1	implemented	parameters	31266	54932
+HIBBS	1	not-in-catalog	no verified catalog codec: group, conditional	25575	54905
+HIBBS	2	not-in-catalog	no verified catalog codec: group, conditional	25711	54905
+HIBBSS	1	implemented	parameters	25632	54903
+HIBBSS	2	not-in-catalog	no verified catalog codec: group	25771	54903
+HIBDDS	1	excluded	index reference without matching body		55325
+HIBDS	1	excluded	index reference without matching body		55323
+HIBMB	1	not-in-catalog	no verified catalog codec: group	29511	54911
+HIBMBS	1	implemented	parameters	29582	54909
+HIBME	1	not-in-catalog	no verified catalog codec	29232	54974
+HIBME	2	not-in-catalog	no verified catalog codec	29367	54974
+HIBMES	1	not-in-catalog	no verified catalog codec: group	29267	55400
+HIBMES	2	not-in-catalog	no verified catalog codec: group	29402	55400
+HIBMLS	1	implemented	parameters	29709	55402
+HIBSA	1	not-in-catalog	no verified catalog codec	25444	54852
+HIBSAS	1	not-in-catalog	no verified catalog codec: group	25484	55391
+HIBSE	1	not-in-catalog	no verified catalog codec	25151	54972
+HIBSE	2	not-in-catalog	no verified catalog codec	25292	54972
+HIBSES	1	not-in-catalog	no verified catalog codec: group	25197	55394
+HIBSES	2	not-in-catalog	no verified catalog codec: group	25329	55394
+HIBSLS	1	not-in-catalog	no verified catalog codec: group	25890	55397
+HIBVAS	1	implemented	parameters	20478	55017
+HIBVB	1	not-in-catalog	no verified catalog codec	20561	55001
+HIBVBS	1	implemented	parameters	20604	55000
+HIBVDS	1	implemented	parameters	20801	55020
+HIBVES	1	not-in-catalog	no verified catalog codec: group	20892	55022
+HIBVP	1	not-in-catalog	no verified catalog codec	20683	55015
+HIBVPS	1	not-in-catalog	no verified catalog codec: group	20716	55014
+HIBVR	1	not-in-catalog	no verified catalog codec: conditional	20347	55261
+HIBVRS	1	not-in-catalog	no verified catalog codec: group	20379	55260
+HIBVS	1	not-in-catalog	no verified catalog codec: group, repetition	20149	55025
+HIBVSS	1	not-in-catalog	no verified catalog codec: group	20244	55373
+HICAN	1	implemented	turnover	5421	55142
+HICANS	1	unresolved	chapter C version conflicts with E.1		55145
+HICANS	7	unresolved	chapter C version conflicts with E.1	5476	
+HICAZ	1	implemented	turnover	5265	55144
+HICAZS	1	implemented	turnover	5327	55147
+HICCMS	1	not-in-catalog	no verified catalog codec: group	27870	55347
+HICCSS	1	implemented	parameters	21466	55270
+HICDA	1	not-in-catalog	no verified catalog codec: group	22984	55282
+HICDAS	1	not-in-catalog	no verified catalog codec: group	23044	55281
+HICDB	1	not-in-catalog	no verified catalog codec: group	22818	55287
+HICDBS	1	not-in-catalog	no verified catalog codec: group	22888	55286
+HICDDS	1	excluded	index reference without matching body		55345
+HICDE	1	not-in-catalog	no verified catalog codec	22350	55288
+HICDES	1	not-in-catalog	no verified catalog codec: group	22384	55276
+HICDLS	1	implemented	retention	23188	55278
+HICDN	1	not-in-catalog	no verified catalog codec	22517	55279
+HICDNS	1	not-in-catalog	no verified catalog codec: group	22562	55272
+HICDSS	1	excluded	index reference without matching body		55197
+HICDU	1	not-in-catalog	no verified catalog codec	22674	55284
+HICDUS	1	not-in-catalog	no verified catalog codec: group	22722	55274
+HICIMS	1	excluded	index reference without matching body		55095
+HICISS	1	excluded	index reference without matching body		55092
+HICMB	1	not-in-catalog	no verified catalog codec: group	28126	54922
+HICMBS	1	implemented	parameters	28197	54920
+HICME	1	not-in-catalog	no verified catalog codec	27991	54978
+HICMES	1	not-in-catalog	no verified catalog codec: group	28037	55425
+HICMLS	1	implemented	parameters	28333	55428
+HICMUS	1	not-in-catalog	no verified catalog codec: group	29830	55266
+HICSA	1	not-in-catalog	no verified catalog codec	21726	54854
+HICSAS	1	implemented	retention	21777	55431
+HICSB	1	not-in-catalog	no verified catalog codec: group, conditional	21870	54926
+HICSB	2	not-in-catalog	no verified catalog codec: group, conditional	22011	54926
+HICSBS	1	implemented	parameters	21920	54925
+HICSBS	2	not-in-catalog	no verified catalog codec: group	22073	54925
+HICSE	1	not-in-catalog	no verified catalog codec	21579	54980
+HICSES	1	implemented	retention	21615	55433
+HICSLS	1	implemented	parameters	22199	55435
+HICSUS	1	not-in-catalog	no verified catalog codec: group	27006	54965
+HICTAS	1	not-in-catalog	no verified catalog codec: group	30849	54868
+HICTD	1	not-in-catalog	no verified catalog codec: group, repetition	30701	54860
+HICTDS	1	not-in-catalog	no verified catalog codec: group	30755	54859
+HICUB	1	not-in-catalog	no verified catalog codec: group, repetition	27086	54997
+HICUBS	1	implemented	parameters	27118	54996
+HICUMS	1	not-in-catalog	no verified catalog codec: group	27253	55352
+HICVAS	1	implemented	parameters	23450	55453
+HICVB	1	not-in-catalog	no verified catalog codec: group	23524	54927
+HICVBS	1	implemented	parameters	23581	54929
+HICVE	1	not-in-catalog	no verified catalog codec	23295	54855
+HICVES	1	implemented	parameters	23339	55455
+HICVLS	1	implemented	parameters	23696	55457
+HIDBS	1	not-in-catalog	no verified catalog codec: group, conditional	24713	54900
+HIDBS	2	not-in-catalog	no verified catalog codec: group, conditional	24850	54900
+HIDBSS	1	implemented	parameters	24769	54899
+HIDBSS	2	not-in-catalog	no verified catalog codec: group	24909	54899
+HIDDA	1	not-in-catalog	no verified catalog codec: group	26679	55289
+HIDDAS	1	not-in-catalog	no verified catalog codec: group	26746	55314
+HIDDB	1	not-in-catalog	no verified catalog codec: group	26521	55319
+HIDDBS	1	not-in-catalog	no verified catalog codec: group	26587	55318
+HIDDE	1	not-in-catalog	no verified catalog codec	26045	55320
+HIDDES	1	not-in-catalog	no verified catalog codec: group	26089	55308
+HIDDLS	1	not-in-catalog	no verified catalog codec: group	26882	55310
+HIDDN	1	not-in-catalog	no verified catalog codec	26228	55311
+HIDDNS	1	not-in-catalog	no verified catalog codec: group	26282	55292
+HIDDU	1	not-in-catalog	no verified catalog codec	26384	55316
+HIDDUS	1	not-in-catalog	no verified catalog codec: group	26423	55294
+HIDMB	1	not-in-catalog	no verified catalog codec: group	28896	54916
+HIDMBS	1	implemented	parameters	28968	54914
+HIDMC	1	not-in-catalog	no verified catalog codec	28745	54969
+HIDMCS	1	not-in-catalog	no verified catalog codec: group	28796	55382
+HIDME	1	not-in-catalog	no verified catalog codec	28463	54976
+HIDME	2	not-in-catalog	no verified catalog codec	28599	54976
+HIDMES	1	not-in-catalog	no verified catalog codec: group	28508	55408
+HIDMES	2	not-in-catalog	no verified catalog codec: group	28646	55408
+HIDMLS	1	implemented	parameters	29094	55411
+HIDSA	1	not-in-catalog	no verified catalog codec	24580	54850
+HIDSAS	1	not-in-catalog	no verified catalog codec: group	24631	55384
+HIDSB	1	not-in-catalog	no verified catalog codec: group	23958	54897
+HIDSBS	1	implemented	retention	24053	54880
+HIDSC	1	not-in-catalog	no verified catalog codec	24426	54967
+HIDSCS	1	not-in-catalog	no verified catalog codec: group	24473	55380
+HIDSE	1	not-in-catalog	no verified catalog codec	24161	54971
+HIDSE	2	not-in-catalog	no verified catalog codec	24293	54971
+HIDSES	1	not-in-catalog	no verified catalog codec: group	24197	55386
+HIDSES	2	not-in-catalog	no verified catalog codec: group	24338	55386
+HIDSLS	1	implemented	parameters	25026	55388
+HIDSWS	1	not-in-catalog	no verified catalog codec: group	23877	55343
+HIDVK	2	not-in-catalog	no verified catalog codec: group	14946	54957
+HIDVKS	2	not-in-catalog	no verified catalog codec: group	14981	54956
+HIECA	1	not-in-catalog	no verified catalog codec: group	5583	55111
+HIECAS	1	not-in-catalog	no verified catalog codec: group	5657	55113
+HIEKA	1	excluded	index reference without matching body		55107
+HIEKA	2	excluded	index reference without matching body		55107
+HIEKA	3	not-in-catalog	no verified catalog codec: group	2451	55107
+HIEKA	4	not-in-catalog	no verified catalog codec: group	2621	55107
+HIEKA	5	not-in-catalog	no verified catalog codec: group	2791	55107
+HIEKA	6	not-in-catalog	no verified catalog codec: group	2987	55107
+HIEKAS	1	excluded	index reference without matching body		55114
+HIEKAS	2	excluded	index reference without matching body		55114
+HIEKAS	3	not-in-catalog	no verified catalog codec: group	2515	55114
+HIEKAS	4	not-in-catalog	no verified catalog codec: group	2685	55114
+HIEKAS	5	not-in-catalog	no verified catalog codec: group	2864	55114
+HIEKAS	6	not-in-catalog	no verified catalog codec: group	3088	55114
+HIEKB	1	not-in-catalog	no verified catalog codec	18718	54933
+HIEKBS	1	implemented	parameters	18757	54995
+HIEKP	1	not-in-catalog	no verified catalog codec	6078	55116
+HIEKP	2	not-in-catalog	no verified catalog codec: group	6217	55116
+HIEKPS	1	implemented	parameters	6126	55118
+HIEKPS	2	implemented	parameters	6276	55118
+HIESUS	1	excluded	index reference without matching body		55032
+HIEUES	2	not-in-catalog	no verified catalog codec: group	14483	55028
+HIFDA	2	excluded	index reference without matching body		55072
+HIFDA	3	not-in-catalog	no verified catalog codec: group	17285	54960
+HIFDAS	2	excluded	index reference without matching body		55059
+HIFDAS	3	not-in-catalog	no verified catalog codec: group	17320	54959
+HIFDB	2	excluded	index reference without matching body		54872,54875
+HIFDB	3	not-in-catalog	no verified catalog codec: group	16995	
+HIFDBS	2	excluded	index reference without matching body		54871,54874
+HIFDBS	3	implemented	parameters	17029	
+HIFDL	2	excluded	index reference without matching body		55077
+HIFDL	3	not-in-catalog	no verified catalog codec: group, conditional	17137	
+HIFDLS	2	excluded	index reference without matching body		55076
+HIFDLS	3	implemented	retention	17176	
+HIFDS	3	not-in-catalog	no verified catalog codec	16847	
+HIFDSS	2	excluded	index reference without matching body		55074
+HIFDSS	3	not-in-catalog	no verified catalog codec: group	16900	54962
+HIFGA	4	not-in-catalog	no verified catalog codec: group, conditional	6740	55034
+HIFGAS	4	implemented	parameters	6785	55033
+HIFGB	4	not-in-catalog	no verified catalog codec: group, conditional	7020	55039
+HIFGBS	4	implemented	parameters	7084	55038
+HIFGK	3	not-in-catalog	no verified catalog codec: group, repetition	6407	55042
+HIFGKS	3	not-in-catalog	no verified catalog codec: group	6446	55041
+HIFGN	4	not-in-catalog	no verified catalog codec: group	6581	55044
+HIFGNS	4	not-in-catalog	no verified catalog codec: group	6614	55045
+HIFGP	4	not-in-catalog	no verified catalog codec: group, conditional	6892	55048
+HIFGPS	4	implemented	parameters	6943	55049
+HIFGWS	4	implemented	parameters	7202	55047
+HIFPB	1	not-in-catalog	no verified catalog codec: group	33114	55258
+HIFPB	2	not-in-catalog	no verified catalog codec: group, repetition	33269	55258
+HIFPBS	1	not-in-catalog	no verified catalog codec: group	33174	55257
+HIFPBS	2	implemented	parameters	33326	55257
+HIFPO	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	12442	55057
+HIFPO	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	12666	55057
+HIFPOS	2	not-in-catalog	no verified catalog codec: group	12503	55056
+HIFPOS	3	not-in-catalog	no verified catalog codec: group	12730	55056
+HIFPTS	1	excluded	index reference without matching body		55444
+HIFPWS	4	implemented	parameters	7317	55051
+HIFRA	1	not-in-catalog	no verified catalog codec: group, repetition	16448	54966
+HIFRAS	1	implemented	parameters	16494	55082
+HIFRD	2	not-in-catalog	no verified catalog codec: group, repetition	15940	55089
+HIFRD	3	not-in-catalog	no verified catalog codec: group, repetition	16097	55089
+HIFRD	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	16263	55089
+HIFRDS	2	implemented	parameters	16003	55088
+HIFRDS	3	not-in-catalog	no verified catalog codec: group	16163	55088
+HIFRDS	4	not-in-catalog	no verified catalog codec: group	16347	55088
+HIFRLS	1	implemented	parameters	16755	55087
+HIFRNS	1	implemented	parameters	16635	55085
+HIGAMS	4	not-in-catalog	no verified catalog codec: group	15490	55091
+HIINF	4	not-in-catalog	no verified catalog codec: group, repetition	15690	55097
+HIINFS	4	implemented	parameters	15733	55098
+HIIPE	1	not-in-catalog	no verified catalog codec	30260	55405
+HIIPE	2	not-in-catalog	no verified catalog codec	30422	55405
+HIIPES	1	not-in-catalog	no verified catalog codec: group	30320	55377
+HIIPES	2	not-in-catalog	no verified catalog codec: group	30482	55377
+HIIPM	1	not-in-catalog	no verified catalog codec	29939	55328
+HIIPM	2	not-in-catalog	no verified catalog codec	30108	55328
+HIIPMS	1	not-in-catalog	no verified catalog codec: group	29999	55327
+HIIPMS	2	not-in-catalog	no verified catalog codec: group	30168	55327
+HIIPS	1	not-in-catalog	no verified catalog codec: group	27649	55335
+HIIPSS	1	not-in-catalog	no verified catalog codec: group	27706	55334
+HIIPZ	1	not-in-catalog	no verified catalog codec	27350	55338
+HIIPZ	2	not-in-catalog	no verified catalog codec	27517	55338
+HIIPZS	1	not-in-catalog	no verified catalog codec: group	27413	55337
+HIIPZS	2	not-in-catalog	no verified catalog codec: group	27580	55337
+HIISS	1	not-in-catalog	no verified catalog codec: group	30556	55331
+HIISSS	1	not-in-catalog	no verified catalog codec: group	30623	55330
+HIKAA	1	not-in-catalog	no verified catalog codec: group	19395	55222
+HIKAA	2	not-in-catalog	no verified catalog codec: group, conditional	19534	55222
+HIKAAS	1	not-in-catalog	no verified catalog codec: group	19430	55219
+HIKAAS	2	not-in-catalog	no verified catalog codec: group	19597	55219
+HIKAN	6	not-in-catalog	no verified catalog codec	2129	55141
+HIKAN	7	not-in-catalog	no verified catalog codec	2281	55141
+HIKAN	8	excluded	index reference without matching body		55141
+HIKANS	6	not-in-catalog	no verified catalog codec: group	2181	55146
+HIKANS	7	not-in-catalog	no verified catalog codec: group	2325	55146
+HIKANS	8	excluded	index reference without matching body		55146
+HIKASS	2	not-in-catalog	no verified catalog codec: group	14844	55103
+HIKAU	1	not-in-catalog	no verified catalog codec	3170	55450
+HIKAU	2	not-in-catalog	no verified catalog codec	3305	55450
+HIKAU	3	not-in-catalog	no verified catalog codec	3433	55450
+HIKAUS	1	implemented	parameters	3227	55451
+HIKAUS	2	implemented	parameters	3363	55451
+HIKAUS	3	implemented	parameters	3509	55451
+HIKAZ	6	not-in-catalog	no verified catalog codec	1817	55143
+HIKAZ	7	not-in-catalog	no verified catalog codec	1982	55143
+HIKAZ	8	excluded	index reference without matching body		55143
+HIKAZS	6	not-in-catalog	no verified catalog codec: group	1870	55148
+HIKAZS	7	not-in-catalog	no verified catalog codec: group	2038	55148
+HIKAZS	8	excluded	index reference without matching body		55148
+HIKDD	1	not-in-catalog	no verified catalog codec: group, repetition	17758	55154
+HIKDDS	1	implemented	parameters	17804	55153
+HIKDMS	5	not-in-catalog	no verified catalog codec: group	15394	55156
+HIKIA	4	not-in-catalog	no verified catalog codec: group, repetition	15579	55151
+HIKIAS	4	implemented	parameters	15621	55150
+HIKIF	2	not-in-catalog	no verified catalog codec: group, repetition	4261	55135
+HIKIF	3	not-in-catalog	no verified catalog codec: group, repetition	4403	55135
+HIKIF	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	4559	55135
+HIKIF	5	not-in-catalog	no verified catalog codec: group, conditional, repetition	4724	55135
+HIKIF	6	not-in-catalog	no verified catalog codec: group, conditional, repetition	4888	55135
+HIKIF	7	not-in-catalog	no verified catalog codec: group, conditional, repetition	5052	55135
+HIKIFS	2	implemented	parameters	4324	55133
+HIKIFS	3	implemented	parameters	4468	55133
+HIKIFS	4	implemented	parameters	4643	55133
+HIKIFS	5	implemented	parameters	4807	55133
+HIKIFS	6	implemented	parameters	4971	55133
+HIKIFS	7	implemented	parameters	5138	55133
+HIKOM	4	excluded	index reference without matching body		55106
+HIKOMS	4	excluded	index reference without matching body		55105
+HILGAS	2	excluded	index reference without matching body		55158
+HILGB	2	excluded	index reference without matching body		55160
+HILGBS	2	excluded	index reference without matching body		55161
+HILGD	2	excluded	index reference without matching body		55163
+HILGDS	2	excluded	index reference without matching body		55164
+HILGE	2	excluded	index reference without matching body		55166
+HILGES	2	excluded	index reference without matching body		55167
+HILGO	2	excluded	index reference without matching body		55192
+HILGOS	2	excluded	index reference without matching body		55193
+HILGRS	2	excluded	index reference without matching body		55169
+HILGS	2	excluded	index reference without matching body		55170
+HILGSS	2	excluded	index reference without matching body		55172
+HILGT	2	excluded	index reference without matching body		55177
+HILGTS	2	excluded	index reference without matching body		55190
+HILGV	2	excluded	index reference without matching body		55195
+HILGVS	2	excluded	index reference without matching body		55196
+HILGX	2	excluded	index reference without matching body		55175
+HILGXS	2	excluded	index reference without matching body		55174
+HINEA	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	12824	55198
+HINEAS	2	not-in-catalog	no verified catalog codec: group	12928	55200
+HINEZ	2	not-in-catalog	no verified catalog codec: group, repetition	13069	54981
+HINEZ	3	not-in-catalog	no verified catalog codec: group, repetition	13298	54981
+HINEZS	2	not-in-catalog	no verified catalog codec: group	13121	55204
+HINEZS	3	not-in-catalog	no verified catalog codec: group	13353	55204
+HIOAN	2	not-in-catalog	no verified catalog codec: group, conditional	9795	55205
+HIOAN	3	not-in-catalog	no verified catalog codec: group, conditional	9942	55205
+HIOAN	4	not-in-catalog	no verified catalog codec: group, conditional	10095	55205
+HIOANS	2	implemented	retention	9850	55207
+HIOANS	3	implemented	retention	9997	55207
+HIOANS	4	implemented	retention	10151	55207
+HIPBA	1	not-in-catalog	no verified catalog codec	20026	55213
+HIPBAS	1	implemented	parameters	20060	55212
+HIPCRS	1	implemented	parameters	32896	55252
+HIPCRS	2	implemented	parameters	32995	55252
+HIPKAS	1	implemented	parameters	32022	55235
+HIPKAS	2	implemented	parameters	32176	55235
+HIPKB	1	not-in-catalog	no verified catalog codec	31661	55250
+HIPKB	2	not-in-catalog	no verified catalog codec	31804	55250
+HIPKBS	1	implemented	parameters	31722	55249
+HIPKBS	2	implemented	parameters	31862	55249
+HIPKS	1	not-in-catalog	no verified catalog codec	19897	55217
+HIPKSS	1	not-in-catalog	no verified catalog codec: group	19953	55223
+HIPNA	1	not-in-catalog	no verified catalog codec: group, repetition	18830	55231
+HIPNAS	1	implemented	parameters	18868	55228
+HIPNLS	1	implemented	parameters	19788	55221
+HIPOF	1	not-in-catalog	no verified catalog codec: group, repetition	19066	55226
+HIPOF	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	19230	55226
+HIPOFS	1	not-in-catalog	no verified catalog codec: group	19116	55225
+HIPOFS	2	not-in-catalog	no verified catalog codec: group	19290	55225
+HIPPB	1	not-in-catalog	no verified catalog codec: group, repetition	18371	54878
+HIPPBS	1	not-in-catalog	no verified catalog codec: group	18408	54877
+HIPPDS	1	not-in-catalog	no verified catalog codec: group	17998	55233
+HIPPDS	2	not-in-catalog	no verified catalog codec: group	18110	55233
+HIPPE	1	not-in-catalog	no verified catalog codec	18228	54934
+HIPPES	1	not-in-catalog	no verified catalog codec: group	18267	54936
+HIPPLS	1	implemented	retention	18520	55202
+HIPRO	4	excluded	index reference without matching body		55376
+HIPROS	4	excluded	index reference without matching body		55375
+HIPVB	1	not-in-catalog	no verified catalog codec: group, conditional	32292	55255
+HIPVB	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	32462	55255
+HIPVBS	1	not-in-catalog	no verified catalog codec: group	32351	55254
+HIPVBS	2	not-in-catalog	no verified catalog codec: group	32512	55254
+HIPVLS	1	not-in-catalog	no verified catalog codec: group	32632	54985
+HIPVLS	2	implemented	parameters	32780	54985
+HIPVTS	1	excluded	index reference without matching body		55440
+HIPWAS	1	not-in-catalog	no verified catalog codec: group	33730	54988
+HIPWAS	2	implemented	parameters	33880	54988
+HIPWB	1	not-in-catalog	no verified catalog codec: group	33958	54993
+HIPWB	2	not-in-catalog	no verified catalog codec: group	34084	54993
+HIPWBS	1	not-in-catalog	no verified catalog codec: group	34008	54990
+HIPWBS	2	not-in-catalog	no verified catalog codec: group	34130	54990
+HIPWE	1	not-in-catalog	no verified catalog codec	33443	54856
+HIPWE	2	not-in-catalog	no verified catalog codec	33574	54856
+HIPWES	1	not-in-catalog	no verified catalog codec: group	33473	54991
+HIPWES	2	implemented	parameters	33604	54991
+HIPWLS	1	not-in-catalog	no verified catalog codec: group	34247	54983
+HIQTGS	1	implemented	parameters	17586	54999
+HISAL	6	excluded	balance inquiry	3742	55264
+HISAL	7	excluded	balance inquiry	3916	55264
+HISAL	8	excluded	balance inquiry	4091	55264
+HISALS	6	excluded	balance inquiry	3821	55263
+HISALS	7	excluded	balance inquiry	3996	55263
+HISALS	8	excluded	balance inquiry	4169	55263
+HISCCS	1	not-in-catalog	no verified catalog codec: group	31087	55268
+HISPA	1	unresolved	multiple definitions for key	21021,21153,21284	55341
+HISPA	2	excluded	index reference without matching body		55341
+HISPA	3	excluded	index reference without matching body		55341
+HISPAS	1	not-in-catalog	no verified catalog codec: group	21052	55340
+HISPAS	2	not-in-catalog	no verified catalog codec: group	21183	55340
+HISPAS	3	not-in-catalog	no verified catalog codec: group	21314	55340
+HISRBS	2	not-in-catalog	no verified catalog codec: group	15271	55369
+HISRK	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	15063	55372
+HISRKS	2	not-in-catalog	no verified catalog codec: group	15140	55371
+HISSR	1	not-in-catalog	no verified catalog codec: group	30931	55350
+HISSRS	1	not-in-catalog	no verified catalog codec: group	30981	55349
+HISTPS	1	excluded	index reference without matching body		55030
+HISTPS	2	excluded	index reference without matching body		55030
+HISTPS	3	excluded	index reference without matching body		55030
+HISZT	1	not-in-catalog	no verified catalog codec: group	17645	55353
+HISZTS	1	implemented	parameters	17691	55366
+HITMVS	3	implemented	parameters	15836	55437
+HIUTA	1	not-in-catalog	no verified catalog codec: group, conditional, repetition	5751	55448
+HIUTA	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	5898	55448
+HIUTAS	1	implemented	parameters	5813	55447
+HIUTAS	2	not-in-catalog	no verified catalog codec: group	5963	55447
+HIVDBS	3	not-in-catalog	no verified catalog codec: group	14614	55459
+HIVMK	1	not-in-catalog	no verified catalog codec	3596	55461
+HIVMKS	1	implemented	parameters	3635	55462
+HIWDU	5	not-in-catalog	no verified catalog codec	11090	54942
+HIWDUS	5	implemented	retention	11133	54941
+HIWEKS	1	implemented	parameters	18632	55503
+HIWFO	2	not-in-catalog	no verified catalog codec: group, repetition	9390	55080
+HIWFO	3	not-in-catalog	no verified catalog codec: group, repetition	9623	55080
+HIWFOS	2	not-in-catalog	no verified catalog codec: group	9457	55079
+HIWFOS	3	not-in-catalog	no verified catalog codec: group	9693	55079
+HIWFP	3	not-in-catalog	no verified catalog codec: group	12268	55054
+HIWFPS	3	not-in-catalog	no verified catalog codec: group	12314	55053
+HIWOA	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	8742	55484
+HIWOA	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	9000	55484
+HIWOAS	3	not-in-catalog	no verified catalog codec: group	8849	55485
+HIWOAS	4	not-in-catalog	no verified catalog codec: group	9099	55485
+HIWOH	3	not-in-catalog	no verified catalog codec: group, conditional	10831	55489
+HIWOHS	3	implemented	retention	10870	55488
+HIWPD	6	not-in-catalog	no verified catalog codec	10960	54939
+HIWPDS	6	not-in-catalog	no verified catalog codec: group	11007	54938
+HIWPH	3	not-in-catalog	no verified catalog codec: group, repetition	7564	55501
+HIWPHS	3	not-in-catalog	no verified catalog codec: group	7607	55500
+HIWPI	3	not-in-catalog	no verified catalog codec: group	12133	55465
+HIWPIS	3	implemented	parameters	12177	55464
+HIWPK	3	not-in-catalog	no verified catalog codec: group, conditional	11983	55468
+HIWPKS	3	not-in-catalog	no verified catalog codec: group	12055	55467
+HIWPO	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	7818	55486
+HIWPO	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	8132	55486
+HIWPO	5	not-in-catalog	no verified catalog codec: group, conditional, repetition	8494	55486
+HIWPOS	3	not-in-catalog	no verified catalog codec: group	7904	55470
+HIWPOS	4	not-in-catalog	no verified catalog codec: group	8218	55470
+HIWPOS	5	not-in-catalog	no verified catalog codec: group	8596	55470
+HIWPR	3	not-in-catalog	no verified catalog codec: group, repetition	11251	55495
+HIWPRS	3	not-in-catalog	no verified catalog codec: group	11287	55494
+HIWPS	3	not-in-catalog	no verified catalog codec: group, repetition	9203	55491
+HIWPSS	3	implemented	parameters	9268	55492
+HIWSD	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	11378	55498
+HIWSD	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	11528	55498
+HIWSD	5	not-in-catalog	no verified catalog codec: group, conditional, repetition	11742	55498
+HIWSDS	3	not-in-catalog	no verified catalog codec: group	11449	55497
+HIWSDS	4	not-in-catalog	no verified catalog codec: group	11621	55497
+HIWSDS	5	not-in-catalog	no verified catalog codec: group	11862	55497
+HIWSO	3	not-in-catalog	no verified catalog codec: group, conditional	10258	55208
+HIWSO	4	not-in-catalog	no verified catalog codec: group, conditional	10443	55208
+HIWSO	5	not-in-catalog	no verified catalog codec: group, conditional	10637	55208
+HIWSOS	3	implemented	retention	10333	55210
+HIWSOS	4	implemented	retention	10538	55210
+HIWSOS	5	implemented	retention	10735	55210
+HIZDAS	1	not-in-catalog	no verified catalog codec: group	31548	54848
+HIZDFS	1	not-in-catalog	no verified catalog codec: group	31363	55505
+HIZDLS	1	implemented	parameters	31459	55507
+HKADR	1	not-in-catalog	no verified catalog codec: group	17836	54845
+HKAOM	2	not-in-catalog	no verified catalog codec: group, conditional	14261	54864
+HKAPE	1	not-in-catalog	no verified catalog codec: group	19638	55214
+HKAPN	1	not-in-catalog	no verified catalog codec: repetition	18912	55229
+HKAUB	6	not-in-catalog	no verified catalog codec: group	13486	54861
+HKAUB	7	not-in-catalog	no verified catalog codec: group	13659	54861
+HKAUB	8	not-in-catalog	no verified catalog codec: group	13805	54861
+HKAUB	9	not-in-catalog	no verified catalog codec: group	13971	54861
+HKAUP	1	not-in-catalog	no verified catalog codec: group, conditional	14093	54862
+HKAZK	2	not-in-catalog	no verified catalog codec: group	14654	55100
+HKBAZ	1	not-in-catalog	no verified catalog codec: group, conditional	31134	54931
+HKBBS	1	not-in-catalog	no verified catalog codec: group, conditional	25530	54901
+HKBBS	2	not-in-catalog	no verified catalog codec: group, conditional	25676	54901
+HKBDD	1	excluded	index reference without matching body		55324
+HKBDS	1	excluded	index reference without matching body		55322
+HKBMB	1	not-in-catalog	no verified catalog codec: group, conditional	29462	54907
+HKBME	1	not-in-catalog	no verified catalog codec: group, conditional	29166	55399
+HKBME	2	not-in-catalog	no verified catalog codec: group, conditional	29311	55399
+HKBML	1	not-in-catalog	no verified catalog codec: group	29634	55389
+HKBSA	1	not-in-catalog	no verified catalog codec: group	25393	55390
+HKBSE	1	implemented	sepa	25102	55393
+HKBSE	2	implemented	sepa	25241	55393
+HKBSL	1	not-in-catalog	no verified catalog codec: group, conditional	25821	55396
+HKBVA	1	not-in-catalog	no verified catalog codec: group, conditional	20431	55016
+HKBVB	1	not-in-catalog	no verified catalog codec	20530	55018
+HKBVD	1	not-in-catalog	no verified catalog codec: conditional	20758	55019
+HKBVE	1	not-in-catalog	no verified catalog codec	20849	55021
+HKBVP	1	not-in-catalog	no verified catalog codec	20643	55023
+HKBVR	1	not-in-catalog	no verified catalog codec: group, conditional	20285	55259
+HKBVS	1	not-in-catalog	no verified catalog codec	20105	55024
+HKCAN	1	not-in-catalog	no verified catalog codec: group, conditional	5375	55138
+HKCAZ	1	not-in-catalog	no verified catalog codec: group, conditional	5197	55140
+HKCCM	1	not-in-catalog	no verified catalog codec: group, conditional	27793	55346
+HKCCS	1	implemented	sepa	21372	55269
+HKCDA	1	not-in-catalog	no verified catalog codec: group, conditional	22930	55280
+HKCDB	1	not-in-catalog	no verified catalog codec: group, conditional	22766	55285
+HKCDD	1	excluded	index reference without matching body		55344
+HKCDE	1	not-in-catalog	no verified catalog codec: group	22303	55275
+HKCDL	1	not-in-catalog	no verified catalog codec: group, conditional	23095	55277
+HKCDN	1	not-in-catalog	no verified catalog codec: group, conditional	22442	55271
+HKCDS	1	excluded	index reference without matching body		55321
+HKCDU	1	not-in-catalog	no verified catalog codec: group, conditional	22622	55273
+HKCIM	1	excluded	index reference without matching body		55094
+HKCIS	1	excluded	index reference without matching body		55093
+HKCMB	1	not-in-catalog	no verified catalog codec: group, conditional	28077	54918
+HKCME	1	not-in-catalog	no verified catalog codec: group, conditional	27936	55412
+HKCML	1	not-in-catalog	no verified catalog codec: group	28258	55427
+HKCMU	1	not-in-catalog	no verified catalog codec: group, conditional	29751	55265
+HKCSA	1	not-in-catalog	no verified catalog codec: group	21677	55430
+HKCSB	1	not-in-catalog	no verified catalog codec: group, conditional	21824	54924
+HKCSB	2	not-in-catalog	no verified catalog codec: group, conditional	21964	54924
+HKCSE	1	implemented	sepa	21532	55432
+HKCSL	1	not-in-catalog	no verified catalog codec: group, conditional	22131	55434
+HKCSU	1	not-in-catalog	no verified catalog codec: group	26926	54964
+HKCTA	1	not-in-catalog	no verified catalog codec: group, repetition	30805	54867
+HKCTD	1	not-in-catalog	no verified catalog codec: group, conditional	30670	54858
+HKCUB	1	not-in-catalog	no verified catalog codec: group, conditional	27049	54879
+HKCUM	1	not-in-catalog	no verified catalog codec: group	27165	55351
+HKCVA	1	not-in-catalog	no verified catalog codec: group	23388	55452
+HKCVB	1	not-in-catalog	no verified catalog codec: group, conditional	23489	54928
+HKCVE	1	not-in-catalog	no verified catalog codec: group	23257	55454
+HKCVL	1	not-in-catalog	no verified catalog codec: group, conditional	23627	55456
+HKDBS	1	not-in-catalog	no verified catalog codec: group, conditional	24669	54898
+HKDBS	2	not-in-catalog	no verified catalog codec: group, conditional	24806	54898
+HKDDA	1	not-in-catalog	no verified catalog codec: group, conditional	26630	55312
+HKDDB	1	not-in-catalog	no verified catalog codec: group, conditional	26468	55317
+HKDDE	1	not-in-catalog	no verified catalog codec: group	25993	55307
+HKDDL	1	not-in-catalog	no verified catalog codec: group, conditional	26796	55309
+HKDDN	1	not-in-catalog	no verified catalog codec: group, conditional	26149	55291
+HKDDU	1	not-in-catalog	no verified catalog codec: group, conditional	26330	55293
+HKDMB	1	not-in-catalog	no verified catalog codec: group, conditional	28844	54913
+HKDMC	1	not-in-catalog	no verified catalog codec: group, conditional	28691	55381
+HKDME	1	not-in-catalog	no verified catalog codec: group, conditional	28407	55407
+HKDME	2	not-in-catalog	no verified catalog codec: group, conditional	28542	55407
+HKDML	1	not-in-catalog	no verified catalog codec: group	29019	55410
+HKDSA	1	not-in-catalog	no verified catalog codec: group	24529	55383
+HKDSB	1	not-in-catalog	no verified catalog codec: group, conditional	23919	54881
+HKDSC	1	implemented	sepa	24374	55379
+HKDSE	1	implemented	sepa	24112	55385
+HKDSE	2	implemented	sepa	24240	55385
+HKDSL	1	not-in-catalog	no verified catalog codec: group, conditional	24957	
+HKDSW	1	not-in-catalog	no verified catalog codec: group, conditional	23772	55342
+HKDVK	2	not-in-catalog	no verified catalog codec: conditional	14897	54955
+HKECA	1	not-in-catalog	no verified catalog codec: group, conditional	5523	55112
+HKEKA	1	excluded	index reference without matching body		55109
+HKEKA	2	excluded	index reference without matching body		55109
+HKEKA	3	not-in-catalog	no verified catalog codec: group, conditional	2381	55109
+HKEKA	4	not-in-catalog	no verified catalog codec: group, conditional	2551	55109
+HKEKA	5	not-in-catalog	no verified catalog codec: group, conditional	2721	55109
+HKEKA	6	not-in-catalog	no verified catalog codec: group, conditional	2909	55109
+HKEKB	1	not-in-catalog	no verified catalog codec: group	18688	54994
+HKEKP	1	not-in-catalog	no verified catalog codec: group, conditional	6022	55117
+HKEKP	2	not-in-catalog	no verified catalog codec: group, conditional	6162	55117
+HKESU	1	excluded	index reference without matching body		55031
+HKEUE	2	not-in-catalog	no verified catalog codec: group	14398	55027
+HKFDA	2	excluded	index reference without matching body		55058
+HKFDA	3	not-in-catalog	no verified catalog codec: group, conditional	17235	54958
+HKFDB	2	excluded	index reference without matching body		54870,54873
+HKFDB	3	not-in-catalog	no verified catalog codec: group, conditional	16949	
+HKFDL	2	excluded	index reference without matching body		55075
+HKFDL	3	not-in-catalog	no verified catalog codec: group, conditional	17077	54963
+HKFDS	2	excluded	index reference without matching body		55073
+HKFDS	3	not-in-catalog	no verified catalog codec: group	16825	54961
+HKFGA	4	not-in-catalog	no verified catalog codec: group, conditional	6673	55035
+HKFGB	4	not-in-catalog	no verified catalog codec: group, conditional	6982	55037
+HKFGK	3	not-in-catalog	no verified catalog codec: conditional	6382	55040
+HKFGN	4	not-in-catalog	no verified catalog codec: group, conditional	6493	55043
+HKFGP	4	not-in-catalog	no verified catalog codec: group, conditional	6840	55036
+HKFGW	4	not-in-catalog	no verified catalog codec: group, conditional	7140	55046
+HKFPB	1	not-in-catalog	no verified catalog codec: group, conditional	33060	55256
+HKFPB	2	not-in-catalog	no verified catalog codec: group, conditional	33218	55256
+HKFPO	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	12368	55055
+HKFPO	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	12563	55055
+HKFPT	1	excluded	index reference without matching body		55442
+HKFPW	4	not-in-catalog	no verified catalog codec: group, conditional	7247	55050
+HKFRA	1	not-in-catalog	no verified catalog codec: group, conditional	16383	55081
+HKFRD	2	not-in-catalog	no verified catalog codec: group, repetition	15889	55083
+HKFRD	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	16046	55083
+HKFRD	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	16199	55083
+HKFRL	1	not-in-catalog	no verified catalog codec: group, conditional	16682	55086
+HKFRN	1	not-in-catalog	no verified catalog codec: group, conditional	16553	55084
+HKGAM	4	not-in-catalog	no verified catalog codec: group, repetition	15443	55090
+HKINF	4	not-in-catalog	no verified catalog codec: group	15670	55096
+HKIPE	1	not-in-catalog	no verified catalog codec: group, conditional	30212	55404
+HKIPE	2	not-in-catalog	no verified catalog codec: group, conditional	30354	55404
+HKIPM	1	not-in-catalog	no verified catalog codec: group, conditional	29885	55326
+HKIPM	2	not-in-catalog	no verified catalog codec: group, conditional	30032	55326
+HKIPS	1	not-in-catalog	no verified catalog codec: group	27623	55333
+HKIPZ	1	implemented	sepa	27300	55336
+HKIPZ	2	not-in-catalog	no verified catalog codec: group, conditional	27446	55336
+HKISS	1	not-in-catalog	no verified catalog codec: group	30519	55329
+HKKAA	1	not-in-catalog	no verified catalog codec: conditional	19334	55218
+HKKAA	2	not-in-catalog	no verified catalog codec: conditional	19473	55218
+HKKAN	6	not-in-catalog	no verified catalog codec: group, conditional	2089	55137
+HKKAN	7	not-in-catalog	no verified catalog codec: group, conditional	2232	55137
+HKKAN	8	excluded	index reference without matching body		55137
+HKKAS	2	not-in-catalog	no verified catalog codec: group	14780	55102
+HKKAU	1	not-in-catalog	no verified catalog codec: group, conditional	3133	55449
+HKKAU	2	not-in-catalog	no verified catalog codec: group, conditional	3262	55449
+HKKAU	3	not-in-catalog	no verified catalog codec: group, conditional	3399	55449
+HKKAZ	6	not-in-catalog	no verified catalog codec: group, conditional	1762	
+HKKAZ	7	not-in-catalog	no verified catalog codec: group, conditional	1925	
+HKKDD	1	not-in-catalog	no verified catalog codec: group	17734	55152
+HKKDM	5	not-in-catalog	no verified catalog codec: group	15340	55155
+HKKIA	4	not-in-catalog	no verified catalog codec: conditional	15556	55149
+HKKIF	2	not-in-catalog	no verified catalog codec: group, conditional	4216	55131
+HKKIF	3	not-in-catalog	no verified catalog codec: group, conditional	4358	55131
+HKKIF	4	not-in-catalog	no verified catalog codec: group, conditional	4514	55131
+HKKIF	5	not-in-catalog	no verified catalog codec: group, conditional	4679	55131
+HKKIF	6	not-in-catalog	no verified catalog codec: group, conditional	4843	55131
+HKKIF	7	not-in-catalog	no verified catalog codec: group, conditional	5007	55131
+HKKOM	4	excluded	index reference without matching body		55104
+HKLGA	2	excluded	index reference without matching body		55157
+HKLGB	2	excluded	index reference without matching body		55159
+HKLGD	2	excluded	index reference without matching body		55162
+HKLGE	2	excluded	index reference without matching body		55165
+HKLGO	2	excluded	index reference without matching body		55191
+HKLGR	2	excluded	index reference without matching body		55168
+HKLGS	2	excluded	index reference without matching body		55171
+HKLGT	2	excluded	index reference without matching body		55176
+HKLGV	2	excluded	index reference without matching body		55194
+HKLGX	2	excluded	index reference without matching body		55173
+HKNEA	2	not-in-catalog	no verified catalog codec: group, conditional	12775	55199
+HKNEZ	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	12984	55203
+HKNEZ	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	13182	55203
+HKOAN	2	not-in-catalog	no verified catalog codec: group, conditional	9742	55206
+HKOAN	3	not-in-catalog	no verified catalog codec: group, conditional	9886	55206
+HKOAN	4	not-in-catalog	no verified catalog codec: group, conditional	10040	55206
+HKPBA	1	not-in-catalog	no verified catalog codec: conditional	19987	55211
+HKPCR	1	not-in-catalog	no verified catalog codec: group	32832	55251
+HKPCR	2	not-in-catalog	no verified catalog codec: group	32928	55251
+HKPKA	1	not-in-catalog	no verified catalog codec: group, conditional	31911	55234
+HKPKA	2	not-in-catalog	no verified catalog codec: group, conditional	32059	55234
+HKPKB	1	not-in-catalog	no verified catalog codec: group, conditional	31629	55248
+HKPKB	2	not-in-catalog	no verified catalog codec: group, conditional	31766	55248
+HKPKS	1	not-in-catalog	no verified catalog codec: group, conditional, repetition	19831	55216
+HKPNA	1	not-in-catalog	no verified catalog codec: conditional	18803	55227
+HKPNL	1	not-in-catalog	no verified catalog codec: repetition	19745	55220
+HKPOF	1	not-in-catalog	no verified catalog codec: conditional	19016	55224
+HKPOF	2	not-in-catalog	no verified catalog codec: conditional, repetition	19164	55224
+HKPPB	1	not-in-catalog	no verified catalog codec: group, conditional	18323	54876
+HKPPD	1	not-in-catalog	no verified catalog codec: group	17929	55232
+HKPPD	2	not-in-catalog	no verified catalog codec: group	18039	55232
+HKPPE	1	not-in-catalog	no verified catalog codec: group	18177	54935
+HKPPL	1	not-in-catalog	no verified catalog codec: group, conditional	18458	55201
+HKPRO	4	excluded	index reference without matching body		55374
+HKPVB	1	not-in-catalog	no verified catalog codec: group, conditional	32242	55253
+HKPVB	2	not-in-catalog	no verified catalog codec: group, conditional	32407	55253
+HKPVL	1	not-in-catalog	no verified catalog codec: group, conditional	32565	54984
+HKPVL	2	not-in-catalog	no verified catalog codec: group, conditional	32686	54984
+HKPVT	1	excluded	index reference without matching body		55438
+HKPWA	1	not-in-catalog	no verified catalog codec: group, conditional	33659	54987
+HKPWA	2	not-in-catalog	no verified catalog codec: group, conditional	33783	54987
+HKPWB	1	not-in-catalog	no verified catalog codec: group, conditional	33915	54992
+HKPWB	2	not-in-catalog	no verified catalog codec: group, conditional	34041	54992
+HKPWE	1	not-in-catalog	no verified catalog codec: group, conditional	33391	54989
+HKPWE	2	not-in-catalog	no verified catalog codec: group, conditional	33516	54989
+HKPWL	1	not-in-catalog	no verified catalog codec: group, conditional	34167	54982
+HKQTG	1	not-in-catalog	no verified catalog codec: conditional	17538	54998
+HKSAL	6	excluded	balance inquiry	3683	55262
+HKSAL	7	excluded	balance inquiry	3855	55262
+HKSAL	8	excluded	balance inquiry	4030	55262
+HKSCC	1	not-in-catalog	no verified catalog codec: group, conditional	31024	55267
+HKSPA	1	not-in-catalog	no verified catalog codec: group, repetition	20991	55339
+HKSPA	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	21117	55339
+HKSPA	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	21248	55339
+HKSRB	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	15188	55368
+HKSRK	2	not-in-catalog	no verified catalog codec: conditional	15033	55370
+HKSSR	1	not-in-catalog	no verified catalog codec: group, conditional	30884	
+HKSTP	1	excluded	index reference without matching body		55029
+HKSTP	2	excluded	index reference without matching body		55029
+HKSTP	3	excluded	index reference without matching body		55029
+HKSZT	1	not-in-catalog	no verified catalog codec	17627	55367
+HKTMV	3	not-in-catalog	no verified catalog codec: group	15780	55436
+HKUTA	1	not-in-catalog	no verified catalog codec: group, conditional	5702	55446
+HKUTA	2	not-in-catalog	no verified catalog codec: group, conditional	5858	55446
+HKVDB	3	not-in-catalog	no verified catalog codec: group, conditional	14550	55458
+HKVMK	1	not-in-catalog	no verified catalog codec: group, conditional	3543	55460
+HKWDU	5	not-in-catalog	no verified catalog codec: group, conditional	11056	54940
+HKWEK	1	not-in-catalog	no verified catalog codec: conditional	18572	55502
+HKWFO	2	not-in-catalog	no verified catalog codec: group, conditional, repetition	9315	55078
+HKWFO	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	9518	55078
+HKWFP	3	not-in-catalog	no verified catalog codec: conditional	12228	55052
+HKWOA	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	8666	55471
+HKWOA	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	8902	55471
+HKWOH	3	not-in-catalog	no verified catalog codec: group, conditional	10778	55487
+HKWPD	6	not-in-catalog	no verified catalog codec: group, conditional	10926	54937
+HKWPH	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	7510	55499
+HKWPI	3	not-in-catalog	no verified catalog codec: group, conditional	12111	55463
+HKWPK	3	not-in-catalog	no verified catalog codec: group, conditional	11916	55466
+HKWPO	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	7723	55469
+HKWPO	4	not-in-catalog	no verified catalog codec: group, conditional, repetition	8033	55469
+HKWPO	5	not-in-catalog	no verified catalog codec: group, conditional, repetition	8374	55469
+HKWPR	3	not-in-catalog	no verified catalog codec: group, conditional	11200	55493
+HKWPS	3	not-in-catalog	no verified catalog codec: group, conditional, repetition	9153	55490
+HKWSD	3	not-in-catalog	no verified catalog codec: group, conditional	11337	55496
+HKWSD	4	not-in-catalog	no verified catalog codec: group, conditional	11496	55496
+HKWSD	5	not-in-catalog	no verified catalog codec: group, conditional	11693	55496
+HKWSO	3	not-in-catalog	no verified catalog codec: group, conditional	10202	55209
+HKWSO	4	not-in-catalog	no verified catalog codec: group, conditional	10384	55209
+HKWSO	5	not-in-catalog	no verified catalog codec: group, conditional	10578	55209
+HKZDA	1	not-in-catalog	no verified catalog codec: group	31502	54847
+HKZDF	1	not-in-catalog	no verified catalog codec: group	31315	55504
+HKZDL	1	not-in-catalog	no verified catalog codec: group	31400	55506

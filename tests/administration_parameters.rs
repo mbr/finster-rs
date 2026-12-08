@@ -1,0 +1,143 @@
+//! Wire-level examples and schema boundaries for Formals D.2 and E.2-3.
+
+use finster::{
+    administration::parameters::{ParameterData, ParameterError, UnlistedTransactions},
+    parse_message,
+    wire::writer::MessageWriter,
+};
+
+/// Parses one complete segment using the binary-aware lexer.
+fn decode(wire: &[u8]) -> Result<ParameterData, ParameterError> {
+    let segments = parse_message(wire).expect("valid wire syntax");
+    assert_eq!(segments.len(), 1);
+    ParameterData::decode(&segments[0])
+}
+
+/// Checks that decoding recovers a body which writes the original bytes.
+fn roundtrip(wire: &[u8]) -> ParameterData {
+    let body = decode(wire).expect("valid parameter body");
+    let mut bytes = Vec::new();
+    body.encode(&mut MessageWriter::new(&mut bytes), 4, Some(3))
+        .expect("encodable parameters");
+    assert_eq!(bytes, wire);
+    body
+}
+
+/// Exercises HIBPA's repeated elements, optional holes and Latin-1 text.
+#[test]
+fn bank_capabilities_and_timeout_positions() {
+    let ParameterData::Bank(bank) =
+        roundtrip(b"HIBPA:4:3:3+3+280:10020030+Bank ?+ S\xf6hne+1+1:2:3+201:210:220:300++60+180'")
+    else {
+        panic!("bank parameters")
+    };
+    assert_eq!(bank.name, "Bank + S\u{f6}hne");
+    assert_eq!(bank.versions, [201, 210, 220, 300]);
+    assert_eq!(bank.max_message_size, None);
+    assert_eq!(bank.min_timeout, Some(60));
+}
+
+/// Distinguishes the usage code and preserves bilateral text as one DE.
+#[test]
+fn user_extension_without_display_name() {
+    let ParameterData::User(user) = roundtrip(b"HIUPA:4:4:3+0001+0+1++x?:y??z'") else {
+        panic!("user parameters")
+    };
+    assert_eq!(user.user_id, "0001");
+    assert_eq!(user.unlisted, UnlistedTransactions::CheckOnline);
+    assert_eq!(user.name, None);
+    assert_eq!(user.extension.as_deref(), Some("x:y?z"));
+}
+
+/// Checks flattened account identification, limits and repeated permissions.
+#[test]
+fn account_fields_and_nested_amounts() {
+    let ParameterData::Account(a)=roundtrip(b"HIUPD:4:6:3+000123::280:10020030+DE123+abc+1+EUR+M\xfcller++Giro++HKSAL:0+HKKAZ:1:Z:::14+HKCCS:2:T:1200,5:EUR'") else {panic!("account parameters")};
+    assert_eq!(a.account.expect("account").number, "000123");
+    assert_eq!(a.permissions.len(), 3);
+    assert_eq!(
+        a.permissions[1].limit.as_ref().expect("rolling limit").days,
+        Some(14)
+    );
+    assert_eq!(
+        a.permissions[2]
+            .limit
+            .as_ref()
+            .expect("amount limit")
+            .amount,
+        Some(("1200,5".into(), "EUR".into()))
+    );
+    roundtrip(b"HIUPD:4:6:3+++abc+++Meier+++T:0,:EUR'");
+}
+
+/// E.3 permits a legacy 35-character IBAN on input, not on output.
+#[test]
+fn legacy_iban_is_shortened_on_decode() {
+    let iban = "1".repeat(35);
+    let wire = format!("HIUPD:1:6:1++{iban}+abc+++Meier'");
+    let ParameterData::Account(mut account) = decode(wire.as_bytes()).expect("legacy IBAN") else {
+        panic!("account parameters");
+    };
+    assert_eq!(account.iban.as_deref(), Some(&iban[..34]));
+    account.iban = Some(iban);
+    let mut bytes = Vec::new();
+    assert!(
+        ParameterData::Account(account)
+            .encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
+            .is_err()
+    );
+    assert!(bytes.is_empty());
+}
+
+/// H.1.2 reserves all optional repeated slots before a later populated field.
+#[test]
+fn account_extension_after_transaction_slots() {
+    let mut wire = b"HIUPD:4:6:3+++customer+++Holder++++HKSAL:1".to_vec();
+    wire.extend(std::iter::repeat_n(b'+', 999));
+    wire.extend_from_slice(b"{\"Ver\"?:\"01.00\"}'");
+    let ParameterData::Account(a) = roundtrip(&wire) else {
+        panic!("account parameters")
+    };
+    assert_eq!(a.permissions.len(), 1);
+    assert_eq!(a.extension.as_deref(), Some(r#"{"Ver":"01.00"}"#));
+}
+
+/// Rejects legacy or malformed bodies rather than silently dropping fields.
+#[test]
+fn rejects_unsupported_layouts_and_invalid_fields() {
+    for wire in [
+        "HIBPA:1:2:1+3+280:10020030+Bank+1+1+300'",
+        "HIUPA:1:3:1+abc+2+0'",
+        "HIUPD:1:5:1+++abc+++Meier'",
+        "HIBPA:1:3:1+3+280:10020030+Bank+1+4+300'",
+        "HIBPA:1:3:1+3+280:10020030+Bank+1+1+300:030'",
+        "HIUPA:1:4+abc+2+0'",
+        "HIUPA:1:4:1+abc+2+3'",
+        "HIUPA:1:4:1+abc+2+0+@0@'",
+        "HIUPA:1:4:1+abc:xyz+2+0'",
+        "HIUPA:1:4:1+abc+2+0++extension+extra'",
+        "HIUPD:1:6:1+++id+++Holder++++HKSAL:4'",
+        "HIUPD:1:6:1+++id+++Holder+++Z:2,:EUR'",
+        "HIUPD:1:6:1+++id+++Holder+++T:1200,00:EUR'",
+        "HIUPD:1:6:1+++id+++Holder+++T:2,:EUR+HKSAL:1:E'",
+        "HIUPD:1:6:1+++id+++Holder++++HKSAL:1+short extension'",
+    ] {
+        assert!(decode(wire.as_bytes()).is_err(), "accepted {wire}");
+    }
+}
+
+/// No bytes are appended when a constructed body violates the schema.
+#[test]
+fn outbound_errors_preserve_prior_segments() {
+    let ParameterData::User(mut user) = decode(b"HIUPA:1:4:1+abc+1+0'").expect("valid UPD") else {
+        panic!("user parameters")
+    };
+    user.name = Some("a".repeat(36));
+    let mut bytes = b"prefix".to_vec();
+    assert!(
+        ParameterData::User(user)
+            .encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
+            .is_err()
+    );
+    assert_eq!(bytes, b"prefix");
+}

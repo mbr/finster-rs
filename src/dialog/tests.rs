@@ -75,9 +75,46 @@ fn decodes_latin1_bank_error() {
     let umlaut = data.iter_mut().find(|b| **b == b'!').expect("placeholder");
     *umlaut = 0xfc;
     let responses = d.handle(&data).expect("parsed rejection");
+    let error = responses.get(&handle).expect_err("rejection");
+    assert_eq!(error.to_string(), "bank error 9800: Ung\u{fc}ltig");
     assert!(
-        matches!(responses.get(&handle), Err(DialogError::BankError { message, .. }) if message == "Ung\u{fc}ltig")
+        matches!(error, DialogError::BankError { message } if message.text() == Some("Ung\u{fc}ltig"))
     );
+}
+
+/// The push-service return text stays secret through response grouping and init.
+#[test]
+fn push_token_is_not_diagnostic_prose() {
+    let mut d = dialog(Some("existing"));
+    let handle = init(&mut d);
+    let responses = d
+        .handle(&wrapped(
+            "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3090::private-password?+1'",
+        ))
+        .expect("init with push token");
+    let segments = responses.by_reference.get(&3).expect("bound response");
+    let init = responses.get(&handle).expect("typed init");
+    let code = &init.codes[0];
+    assert_eq!(code.message.code(), "3090");
+    assert!(code.message.text().is_none());
+    assert_eq!(
+        code.message.push_token().expect("push password").reveal(),
+        "private-password+1"
+    );
+    let error = DialogError::BankError {
+        message: code.message.clone(),
+    };
+    for rendered in [
+        format!("{code:?}"),
+        format!("{segments:?}"),
+        format!("{init:#?}"),
+        format!("{}", code.message),
+        format!("{error:?}"),
+        error.to_string(),
+    ] {
+        assert!(!rendered.contains("private-password"));
+        assert!(rendered.contains("3090"));
+    }
 }
 
 #[test]
@@ -85,6 +122,23 @@ fn malformed_inner_payload_leaves_state_unchanged() {
     let mut d = dialog(None);
     assert!(d.handle(&wrapped("broken'")).is_err());
     assert_initial(&d);
+}
+
+/// Binary-framed status text and unbound per-segment status are not successes.
+#[test]
+fn malformed_feedback_does_not_advance_the_dialog() {
+    for feedback in [
+        "HIRMG:2:2+0010::@2@OK'",
+        "HIRMG:2:2+0010::OK'HIRMS:3:2+9010::Rejected'",
+    ] {
+        let mut d = dialog(None);
+        init(&mut d);
+        assert!(matches!(
+            d.handle(&wrapped(feedback)),
+            Err(DialogError::InvalidFeedback(_))
+        ));
+        assert_initial(&d);
+    }
 }
 
 #[test]
@@ -113,7 +167,7 @@ fn global_rejection_is_a_typed_error_even_without_segment_codes() {
         let handle = init(&mut d);
         let responses = d.handle(&data).expect("parsed rejection");
         assert!(
-            matches!(responses.get(&handle), Err(DialogError::BankError { code, message }) if code == "9800" && message == "Aborted")
+            matches!(responses.get(&handle), Err(DialogError::BankError { message }) if message.code() == "9800" && message.text() == Some("Aborted"))
         );
         assert_initial(&d);
     }
@@ -130,6 +184,28 @@ fn malformed_response_requires_header_and_global_status() {
         assert!(d.handle(&data).is_err());
         assert_eq!(d.dialog_id, "0");
         assert_eq!(d.sequencer.message_number, 1);
+    }
+}
+
+/// The individual header and trailer may parse yet disagree about the message.
+#[test]
+fn inconsistent_envelope_does_not_advance_the_dialog() {
+    let mut wrong_size = wrapped("HIRMG:2:2+0010::OK'");
+    wrong_size[10] = b'9';
+    let mut wrong_trailer = wrapped("HIRMG:2:2+0010::OK'");
+    let last_digit = wrong_trailer.len() - 2;
+    wrong_trailer[last_digit] = b'2';
+    for input in [
+        wrong_size,
+        wrong_trailer,
+        frame("HNVSD:999:1+HIRMG?:2?:2?+0010?:?:OK?''", 3),
+    ] {
+        let mut d = dialog(None);
+        assert!(matches!(
+            d.handle(&input),
+            Err(DialogError::InvalidEnvelope(_))
+        ));
+        assert_initial(&d);
     }
 }
 
