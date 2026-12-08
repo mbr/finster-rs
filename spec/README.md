@@ -1,21 +1,23 @@
 # FinTS 3.0 Specification
 
-These specification documents are published by Deutsche Kreditwirtschaft and are **not** covered by the license of this repository. They are redistributed here under the terms stated in the documents themselves (translated summary below).
+These specification documents are published by Deutsche Kreditwirtschaft and are **not** covered by the license of this repository. They are redistributed here under the terms stated in the documents themselves (see the German notice below).
 
 ## Documents
 
-| File | Description |
-|------|-------------|
-| `FinTS_3.0_Master.pdf` | Overview and introduction ([source][master]) |
-| `FinTS_3.0_Formals.pdf` | Wire format and basic protocol ([source][formals]) |
-| `FinTS_Rueckmeldungscodes.pdf` | Response code directory ([source][rueck]) |
-| `FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf` | Business transaction messages ([source][msg-gv]) |
-| `FinTS_3.0_Messages_VOP.pdf` | Verification of Payee messages ([source][msg-vop]) |
-| `FinTS_4.1_Messages_Finanzdatenformate.pdf` | Financial data formats ([source][msg-fin]) |
-| `FinTS_3.0_Echtzeitbenachrichtigungen.pdf` | Real-time notifications ([source][echtzeit]) |
-| `FinTS_3.0_Security_HBCI.pdf` | HBCI cryptographic signatures ([source][sec-hbci]) |
-| `FinTS_3.0_Security_PINTAN.pdf` | PIN/TAN authentication ([source][sec-pintan]) |
-| `FinTS_3.0_Security_Secoder.pdf` | Alternative security procedures ([source][sec-secoder]) |
+The Markdown companions reproduce the German text, page by page. Each `Seite` heading links to the corresponding physical page of the local PDF (which may differ from the printed page number). Use those links for the original figures, table rules, typography and change markings. The PDFs remain authoritative; text inside artwork is not necessarily searchable.
+
+| Document                                                | PDF                                               | Markdown                                              | Pages |
+| ------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------- | ----: |
+| Overview and introduction ([source][master])            | [PDF](FinTS_3.0_Master.pdf)                       | [Markdown](FinTS_3.0_Master.md)                       |    20 |
+| Wire format and basic protocol ([source][formals])      | [PDF](FinTS_3.0_Formals.pdf)                      | [Markdown](FinTS_3.0_Formals.md)                      |   196 |
+| Response code directory ([source][rueck])               | [PDF](FinTS_Rueckmeldungscodes.pdf)               | [Markdown](FinTS_Rueckmeldungscodes.md)               |    34 |
+| Business transaction messages ([source][msg-gv])        | [PDF](FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf) | [Markdown](FinTS_3.0_Messages_Geschaeftsvorfaelle.md) | 1,004 |
+| Verification of Payee messages ([source][msg-vop])      | [PDF](FinTS_3.0_Messages_VOP.pdf)                 | [Markdown](FinTS_3.0_Messages_VOP.md)                 |    48 |
+| Financial data formats ([source][msg-fin])              | [PDF](FinTS_4.1_Messages_Finanzdatenformate.pdf)  | [Markdown](FinTS_4.1_Messages_Finanzdatenformate.md)  |   261 |
+| Real-time notifications ([source][echtzeit])            | [PDF](FinTS_3.0_Echtzeitbenachrichtigungen.pdf)   | [Markdown](FinTS_3.0_Echtzeitbenachrichtigungen.md)   |    37 |
+| HBCI cryptographic signatures ([source][sec-hbci])      | [PDF](FinTS_3.0_Security_HBCI.pdf)                | [Markdown](FinTS_3.0_Security_HBCI.md)                |   119 |
+| PIN/TAN authentication ([source][sec-pintan])           | [PDF](FinTS_3.0_Security_PINTAN.pdf)              | [Markdown](FinTS_3.0_Security_PINTAN.md)              |   239 |
+| Alternative security procedures ([source][sec-secoder]) | [PDF](FinTS_3.0_Security_Secoder.pdf)             | [Markdown](FinTS_3.0_Security_Secoder.md)             |    87 |
 
 [master]: https://www.fints.org/securedl/sdl-eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpYXQiOjE3NzI5NjAxNTcsImV4cCI6MTc3MzA1MDE1NywidXNlciI6MCwiZ3JvdXBzIjpbMCwtMV0sImZpbGUiOiJmaWxlYWRtaW4vc2VjdXJlZC9kb2t1bWVudGUvc3BlemlmaWthdGlvbl9kZXV0c2NoL2ZpbnRzdjMvRmluVFNfMy4wX01hc3Rlcl8yMDE4LTExLTI5LnBkZiIsInBhZ2UiOjEyN30.jIPC4y3qciPUEChfHfDD7xpD913MxGLQ2eJexp-ePAA/FinTS_3.0_Master_2018-11-29.pdf
 [formals]: https://www.fints.org/securedl/sdl-eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpYXQiOjE3NzI5NjAxNTcsImV4cCI6MTc3MzA1MDE1NywidXNlciI6MCwiZ3JvdXBzIjpbMCwtMV0sImZpbGUiOiJmaWxlYWRtaW4vc2VjdXJlZC9kb2t1bWVudGUvc3BlemlmaWthdGlvbl9kZXV0c2NoL2ZpbnRzdjMvRmluVFNfMy4wX0Zvcm1hbHNfMjAxNy0xMC0wNl9maW5hbF92ZXJzaW9uLnBkZiIsInBhZ2UiOjEyN30.MANXN-eeq29ce6Hc3d7owo72qf9ONKxkucjnaR1ESDM/FinTS_3.0_Formals_2017-10-06_final_version.pdf
@@ -29,6 +31,16 @@ These specification documents are published by Deutsche Kreditwirtschaft and are
 [sec-secoder]: https://www.fints.org/securedl/sdl-eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpYXQiOjE3NzI5NjAxNTcsImV4cCI6MTc3MzA1MDE1NywidXNlciI6MCwiZ3JvdXBzIjpbMCwtMV0sImZpbGUiOiJmaWxlYWRtaW4vc2VjdXJlZC9kb2t1bWVudGUvc3BlemlmaWthdGlvbl9kZXV0c2NoL2ZpbnRzdjMvRmluVFNfMy4wX1NlY3VyaXR5X0FsdGVybmF0aXZlX1NpY2hlcmhlaXRzdmVyZmFocmVuX1JlbC5fMjAyNS0wNi0wNl9GVi5wZGYiLCJwYWdlIjoxMjd9.dsf02hnVOZ2_bVDgkssS86SmW3oOxr_4vFY4AW2fKOo/FinTS_3.0_Security_Alternative_Sicherheitsverfahren_Rel._2025-06-06_FV.pdf
 
 Official source: <https://www.fints.org/>
+
+## Checking the companions
+
+All 2,045 physical pages, including blank pages, have a corresponding heading. The conversion was checked page by page against Poppler text extraction, allowing for Markdown markup, line-end hyphenation, symbol fonts and table reading order. Rendered-page checks were sampled rather than exhaustive. For example:
+
+- The [response-code table](FinTS_Rueckmeldungscodes.pdf#page=10) distinguishes several meanings of `0020`. Across the six-column tables on physical pages 10-27, 29 and 33, 1,686 cells were compared individually with the PDF words at their coordinates.
+- The [account-data table](FinTS_3.0_Formals.pdf#page=98) and [Secoder XML example](FinTS_3.0_Security_Secoder.pdf#page=51) contain text embedded in graphics that plain PDF text extraction misses.
+- In the [SEPA sequence diagram](FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=501), the positions and directions of arrows carry meaning beyond the searchable request and response labels.
+
+Use a local PDF viewer if a repository preview ignores `#page=`. The page number in the Markdown heading is the one to open.
 
 ## License Terms
 
