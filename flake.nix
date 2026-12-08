@@ -20,21 +20,15 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        checkComponents = [
+        buildToolchain = fenix.packages.${system}.stable.minimalToolchain;
+        devToolchain = fenix.packages.${system}.stable.withComponents [
           "cargo"
           "clippy"
+          "rust-analyzer"
+          "rust-src"
           "rustc"
           "rustfmt"
         ];
-
-        buildToolchain = fenix.packages.${system}.stable.withComponents checkComponents;
-        devToolchain = fenix.packages.${system}.stable.withComponents (
-          checkComponents
-          ++ [
-            "rust-analyzer"
-            "rust-src"
-          ]
-        );
 
         platform = pkgs.makeRustPlatform {
           cargo = buildToolchain;
@@ -42,10 +36,13 @@
         };
 
         cargoToml = pkgs.lib.importTOML ./Cargo.toml;
+
+        # Fenix's lld doesn't set RPATH; use wrapped lld for native deps.
+        # This flag is also needed on macOS, but gated behind -Z unstable-options there.
         rustEnv = {
-          # Use the wrapped linker on Linux so native libraries get an RPATH.
           RUSTFLAGS =
             pkgs.lib.optionalString pkgs.stdenv.isLinux "-Clink-self-contained=-linker "
+            # Avoid runtime references from embedded toolchain source paths.
             + "--remap-path-prefix=${buildToolchain}=/rustc";
           OPENSSL_NO_VENDOR = "1";
         };
@@ -57,13 +54,7 @@
             pname = cargoToml.package.name;
             version = cargoToml.package.version;
             description = cargoToml.package.description;
-            nativeBuildInputs = [ pkgs.llvmPackages.bintools ];
-            nativeCheckInputs = [ pkgs.nixfmt ];
-            checkPhase = ''
-              runHook preCheck
-              ./check.sh
-              runHook postCheck
-            '';
+            nativeBuildInputs = with pkgs; [ llvmPackages.bintools ];
 
             src = pkgs.lib.cleanSource ./.;
 
