@@ -43,8 +43,11 @@
 
         cargoToml = pkgs.lib.importTOML ./Cargo.toml;
         rustEnv = {
-          # Avoid runtime references from embedded toolchain source paths.
-          RUSTFLAGS = "--remap-path-prefix=${buildToolchain}=/rustc";
+          # Use the wrapped linker on Linux so native libraries get an RPATH.
+          RUSTFLAGS =
+            pkgs.lib.optionalString pkgs.stdenv.isLinux "-Clink-self-contained=-linker "
+            + "--remap-path-prefix=${buildToolchain}=/rustc";
+          OPENSSL_NO_VENDOR = "1";
         };
       in
       {
@@ -54,6 +57,7 @@
             pname = cargoToml.package.name;
             version = cargoToml.package.version;
             description = cargoToml.package.description;
+            nativeBuildInputs = [ pkgs.llvmPackages.bintools ];
             nativeCheckInputs = [ pkgs.nixfmt ];
             checkPhase = ''
               runHook preCheck
@@ -73,8 +77,11 @@
           rustEnv
           // {
             inputsFrom = [ self.packages.${system}.default ];
-            nativeBuildInputs = [ devToolchain ];
-            buildInputs = [ pkgs.nixfmt ];
+            nativeBuildInputs = [
+              devToolchain
+              pkgs.nixfmt
+            ];
+            RUST_LOG = "debug";
           }
         );
       }
