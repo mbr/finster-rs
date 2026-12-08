@@ -1,7 +1,7 @@
 //! Dialog initialization request and response.
 
 use super::{
-    DialogError,
+    DialogError, decode_text,
     request::{Request, Response, ResponseCode, ResponseSegments},
 };
 use crate::PRODUCT_ID;
@@ -70,13 +70,13 @@ impl Response for InitResponse {
             .find_segment("HISYN")
             .and_then(|s| s.de(0, 0))
             .filter(|id| !id.is_empty())
-            .map(|b| String::from_utf8_lossy(b).into_owned());
+            .map(decode_text);
 
         // Bank name from HIBPA
         let bank_name = segments
             .find_segment("HIBPA")
             .and_then(|s| s.de(2, 0))
-            .map(|b| String::from_utf8_lossy(b).into_owned());
+            .map(decode_text);
 
         Ok(Self {
             system_id,

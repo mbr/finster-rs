@@ -44,6 +44,11 @@ use crate::{
     wire::{ParseError, ParsedSegment, writer::MessageWriter},
 };
 
+/// Decodes the ISO 8859-1 base character set (FinTS 3.0 Formals, I.3).
+fn decode_text(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
 /// Parsed responses from the bank.
 pub struct Responses {
     /// Global response codes from HIRMG.
@@ -464,10 +469,10 @@ impl Dialog {
                     .and_then(|segment| segment.de(0, 0))
                     .filter(|id| !id.is_empty())
                     .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
-                self.system_id = Some(String::from_utf8_lossy(system_id).into_owned());
+                self.system_id = Some(decode_text(system_id));
                 self.sync_reference = None;
             }
-            self.dialog_id = String::from_utf8_lossy(dialog_id).into_owned();
+            self.dialog_id = decode_text(dialog_id);
             self.sequencer.advance();
         }
 
@@ -482,11 +487,8 @@ impl Dialog {
     fn extract_codes(seg: &ParsedSegment, codes: &mut Vec<ResponseCode>) {
         let mut deg_idx = 0;
         while let Some(code_bytes) = seg.de(deg_idx, 0) {
-            let code = String::from_utf8_lossy(code_bytes).into_owned();
-            let text = seg
-                .de(deg_idx, 2)
-                .map(|b| String::from_utf8_lossy(b).into_owned())
-                .unwrap_or_default();
+            let code = decode_text(code_bytes);
+            let text = seg.de(deg_idx, 2).map(decode_text).unwrap_or_default();
             codes.push(ResponseCode::new(code, text));
             deg_idx += 1;
         }

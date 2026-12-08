@@ -59,6 +59,20 @@ fn sync_commits_ids_and_advances_once() {
     assert_eq!(d.sequencer.security_ref_number, 2);
 }
 
+/// Bank rejection messages use Latin-1, not UTF-8.
+#[test]
+fn decodes_latin1_bank_error() {
+    let mut d = dialog(None);
+    let handle = d.init_request(&InitRequest::new()).0;
+    let mut data = frame("HIRMG:2:2+9800::Ung!ltig'", 3);
+    let umlaut = data.iter_mut().find(|b| **b == b'!').expect("placeholder");
+    *umlaut = 0xfc;
+    let responses = d.handle(&data).expect("parsed rejection");
+    assert!(
+        matches!(responses.get(&handle), Err(DialogError::BankError { message, .. }) if message == "Ung\u{fc}ltig")
+    );
+}
+
 #[test]
 fn malformed_inner_payload_leaves_state_unchanged() {
     let mut d = dialog(None);
