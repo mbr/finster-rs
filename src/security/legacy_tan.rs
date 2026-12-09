@@ -3,17 +3,23 @@
 
 use jiff::civil::DateTime;
 use sec::Secret;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use self::fields::Slot;
+use self::{
+    body::{BodySlot, Populated},
+    fields::Slot,
+};
 use super::{SecurityError, groups, number, shape, tan::Account};
 use crate::{
     segments::SegmentPayload,
+    serde::value::Body,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
+mod body;
 mod fields;
 
 /// Defines a concrete archived layout in wire order, after the process code.
@@ -34,6 +40,36 @@ macro_rules! layout {
                 let $s = self;
                 if (1..=4).contains(&self.process) && ($valid) { Ok(()) }
                 else { Err(SecurityError::Field("TAN process fields")) }
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.validate().map_err(serde::ser::Error::custom)?;
+                let mut groups = vec![
+                    self.process.encode(1).map_err(serde::ser::Error::custom)?,
+                    $(self.$field.to_group($max).map_err(serde::ser::Error::custom)?,)+
+                ];
+                groups.truncate(groups.iter().rposition(|g| !g.0.is_empty()).map_or(0, |i| i + 1));
+                Body(groups).serialize(serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let Body(groups) = Body::deserialize(deserializer)?;
+                if !(1..=$width).contains(&groups.len()) {
+                    return Err(serde::de::Error::custom("TAN group count"));
+                }
+                let mut groups = groups.into_iter();
+                let payload = Self {
+                    process: u16::decode(groups.next().expect("checked group count"), 1)
+                        .map_err(serde::de::Error::custom)?,
+                    $($field: BodySlot::from_group(groups.next(), $max)
+                        .map_err(serde::de::Error::custom)?,)+
+                };
+                payload.validate().map_err(serde::de::Error::custom)?;
+                Ok(payload)
             }
         }
 

@@ -8,6 +8,7 @@ use std::fmt;
 
 pub mod de;
 pub mod ser;
+pub mod value;
 
 /// Describes a failure to represent or read a payload without exposing its data.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

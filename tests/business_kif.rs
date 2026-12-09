@@ -10,7 +10,8 @@ use finster::{
     },
     parse_message,
     segments::SegmentPayload,
-    wire::ParsedSegment,
+    serde::ser::to_body,
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 
 /// Builds literal fields by one-based wire position, counting the header as one.
@@ -48,13 +49,35 @@ macro_rules! check {
         assert_eq!(body.contract.account_type, $kind);
         assert_eq!(body.contract.holder, "A+B:C?D'E@F");
         assert_eq!(body.contract.purpose.as_deref(), $purpose);
-        assert_eq!(encode(&body, 8, Some(3)).expect("encode response"), wire);
+        let legacy = encode(&body, 8, Some(3)).expect("encode response");
+        assert_eq!(legacy, wire);
+        assert_eq!(
+            segment(&wire)
+                .decode_serde_as::<$ty>()
+                .expect("Serde response"),
+            body
+        );
+        let header = format!("HIKIF:8:{}:3", <$ty>::VERSION);
+        assert_eq!(
+            to_body(&body).expect("Serde body"),
+            legacy[header.len()..legacy.len() - 1]
+        );
+        let mut serialized = Vec::new();
+        MessageWriter::new(&mut serialized)
+            .write_payload(8, Some(3), &body)
+            .expect("Serde response framing");
+        assert_eq!(serialized, legacy);
         body
     }};
 }
 
 /// Rejects a well-framed segment at the typed boundary.
-fn reject<T: SegmentPayload>(wire: &[u8]) {
+fn reject<T: SegmentPayload + serde::de::DeserializeOwned>(wire: &[u8]) {
+    assert!(
+        segment(wire).decode_serde_as::<T>().is_err(),
+        "Serde accepted {}",
+        String::from_utf8_lossy(wire)
+    );
     assert!(
         segment(wire).decode_as::<T>().is_err(),
         "accepted {}",
@@ -134,7 +157,16 @@ fn rate_layout_changes() {
     let report = check!(
         Hikif5,
         20,
-        &[(10, "1,75"), (29, "100,:EUR:20240101:20241231:1,75:A:2")],
+        &[
+            (5, "Holder 2"),
+            (6, "Product"),
+            (7, "EUR"),
+            (8, "20240229"),
+            (9, "3::EUR::4,5:::250,::::1,"),
+            (10, "1,75"),
+            (11, "1:500,:EUR:4,"),
+            (29, "100,:EUR:20240101:20241231:1,75:A:2"),
+        ],
         None,
     );
     let deposit = report.contract.term_deposit.expect("term deposit");
@@ -204,6 +236,7 @@ fn account_type_conditions() {
         let mut body = check!(Hikif7, valid, &[(field, group)], None);
         body.contract.account_type = invalid;
         assert!(encode(&body, 8, Some(3)).is_err());
+        assert!(to_body(&body).is_err());
         reject::<Hikif7>(&fixture(7, invalid, &[(field, group)]));
     }
 }
@@ -228,6 +261,11 @@ fn invalid_fields_and_headers() {
     let mut body = check!(Hikif5, 1, &[], None);
     for (number, reference) in [(0, Some(3)), (8, None), (8, Some(1000))] {
         assert!(encode(&body, number, reference).is_err());
+        assert!(
+            MessageWriter::new(&mut Vec::new())
+                .write_payload(number, reference, &body)
+                .is_err()
+        );
     }
     let seg = segment(&fixture(5, 1, &[]));
     assert!(seg.decode_as::<Hikif5>().is_ok());

@@ -51,7 +51,7 @@ pub struct Hitsys1 {
 }
 
 /// Requests all usage information with the original header-only order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hktaz1;
 
 /// Requests usage information within optional date bounds.
@@ -78,23 +78,59 @@ pub struct Hitaz2 {
 }
 
 /// Advertises limits for TAN usage orders in the original layout.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[serde(transparent)]
 pub struct Hitazs1 {
     /// Common parameter fields.
     pub header: JobParameters,
 }
 
 /// Advertises limits for TAN usage orders with optional date bounds.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[serde(transparent)]
 pub struct Hitazs2 {
     /// Common parameter fields.
     pub header: JobParameters,
 }
 
 /// Carries a replacement PIN for a PIN change order.
+#[derive(::serde::Deserialize, ::serde::Serialize)]
 pub struct Hkpae1 {
     /// New PIN, if supplied in the order.
+    #[serde(with = "replacement_pin")]
     pub pin: Option<Secret<String>>,
+}
+
+/// Maps the optional replacement PIN to a bounded, unpadded scalar.
+mod replacement_pin {
+    use ::serde::{Deserialize, Deserializer, Serializer, de, ser};
+    use sec::Secret;
+
+    use super::wire_secret;
+
+    /// Writes a validated PIN without including its contents in errors.
+    pub(super) fn serialize<S: Serializer>(
+        pin: &Option<Secret<String>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        if let Some(pin) = pin {
+            wire_secret(pin, 99, "PIN").map_err(ser::Error::custom)?;
+            s.serialize_some(pin.reveal())
+        } else {
+            s.serialize_none()
+        }
+    }
+
+    /// Decodes and validates a PIN before returning the secret.
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Secret<String>>, D::Error> {
+        let pin = Option::<String>::deserialize(d)?.map(Secret::new);
+        if let Some(pin) = &pin {
+            wire_secret(pin, 99, "PIN").map_err(de::Error::custom)?;
+        }
+        Ok(pin)
+    }
 }
 
 impl SegmentPayload for Hkpae1 {
@@ -125,7 +161,7 @@ impl SegmentPayload for Hkpae1 {
 macro_rules! pin_order {
     ($name:ident, $kind:literal, $description:literal) => {
         #[doc = $description]
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[derive(Clone, Copy, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
         pub struct $name;
 
         impl SegmentPayload for $name {
@@ -153,7 +189,8 @@ pin_order!(Hkpsa1, "HKPSA", "Requests removal of a PIN block.");
 macro_rules! pin_parameters {
     ($name:ident, $kind:literal, $description:literal) => {
         #[doc = $description]
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[derive(Clone, Copy, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+        #[serde(transparent)]
         pub struct $name {
             /// Common business parameter fields.
             pub header: JobParameters,

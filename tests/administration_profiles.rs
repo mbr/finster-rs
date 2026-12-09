@@ -3,7 +3,12 @@
 use finster::{
     administration::profiles::{CompressionMethod, Hikpv1, Hishv3, SecurityMethod, Supported},
     parse_message,
-    wire::{ParsedSegment, writer::MessageWriter},
+    segments::SegmentPayload,
+    serde::ser::to_body,
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, WriteError},
+    },
 };
 
 /// Parses one original wire segment with framing information intact.
@@ -12,6 +17,31 @@ fn segment(wire: &[u8]) -> ParsedSegment {
         .expect("wire syntax")
         .pop()
         .expect("segment")
+}
+
+/// Extracts the unmodified body bytes from a complete legacy encoding.
+fn legacy_body(bytes: &[u8]) -> &[u8] {
+    let body_start = bytes.iter().position(|&b| b == b'+').expect("body");
+    bytes[body_start..].strip_suffix(b"'").expect("terminator")
+}
+
+/// Checks that only the profile's own reference can be written.
+fn check_writer<T: SegmentPayload + serde::Serialize>(
+    number: u16,
+    reference: u16,
+    payload: &T,
+    wire: &[u8],
+) {
+    let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
+    writer
+        .write_payload(number, Some(reference), payload)
+        .expect("matching reference");
+    assert!(matches!(
+        writer.write_payload(number, Some(reference + 1), payload),
+        Err(WriteError::InvalidHeader)
+    ));
+    assert_eq!(bytes, wire);
 }
 
 /// Constructs an expected group independently of the wire codec.
@@ -58,6 +88,17 @@ fn security_offers_match_wire_and_model() {
             .encode(&mut MessageWriter::new(&mut bytes), 5)
             .expect("valid security response");
         assert_eq!(bytes, wire);
+        check_writer(5, expected.reference, &expected, wire);
+        assert_eq!(
+            to_body(&expected).expect("serde security"),
+            legacy_body(&bytes)
+        );
+        assert_eq!(
+            segment(&bytes)
+                .decode_serde_as::<Hishv3>()
+                .expect("serde decode"),
+            expected
+        );
     }
 }
 
@@ -68,6 +109,20 @@ fn compression_offers_match_wire_and_model() {
         (
             b"HIKPV:6:1:7+0:0'".as_slice(),
             vec![group(CompressionMethod::None, &[0])],
+        ),
+        (
+            b"HIKPV:6:1:7+0:0+1:1+2:1+3:1+4:1+5:1+6:1+7:1+999:999'",
+            vec![
+                group(CompressionMethod::None, &[0]),
+                group(CompressionMethod::Lzw, &[1]),
+                group(CompressionMethod::Com, &[1]),
+                group(CompressionMethod::Lzss, &[1]),
+                group(CompressionMethod::LzHuf, &[1]),
+                group(CompressionMethod::Zip, &[1]),
+                group(CompressionMethod::Deflate, &[1]),
+                group(CompressionMethod::Bzip2, &[1]),
+                group(CompressionMethod::Agreed, &[999]),
+            ],
         ),
         (
             b"HIKPV:6:1:7+6:1+999:1:42'",
@@ -92,6 +147,17 @@ fn compression_offers_match_wire_and_model() {
             .encode(&mut MessageWriter::new(&mut bytes), 6)
             .expect("valid compression response");
         assert_eq!(bytes, wire);
+        check_writer(6, expected.reference, &expected, wire);
+        assert_eq!(
+            to_body(&expected).expect("serde compression"),
+            legacy_body(&bytes)
+        );
+        assert_eq!(
+            segment(&bytes)
+                .decode_serde_as::<Hikpv1>()
+                .expect("serde decode"),
+            expected
+        );
     }
 }
 
@@ -116,12 +182,18 @@ fn rejects_invalid_wire_offers() {
         "HISHV:5:3:7+N+RDH:@1@3'",
     ] {
         assert!(
-            segment(wire.as_bytes()).decode_as::<Hishv3>().is_err(),
+            segment(wire.as_bytes()).decode_as::<Hishv3>().is_err()
+                && segment(wire.as_bytes())
+                    .decode_serde_as::<Hishv3>()
+                    .is_err(),
             "{wire}"
         );
     }
     for wire in [
         "HIKPV:6:2:7+0:0'",
+        "HIKPV:6:1+0:0'",
+        "HIKPV:6:1:7+@1@0:0'",
+        "HIKPV:6:1:7+6:1:'",
         "HIKPV:6:1:7'",
         "HIKPV:6:1:7+0:1'",
         "HIKPV:6:1:7+1:1'",
@@ -132,7 +204,10 @@ fn rejects_invalid_wire_offers() {
         "HIKPV:6:1:7+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0'",
     ] {
         assert!(
-            segment(wire.as_bytes()).decode_as::<Hikpv1>().is_err(),
+            segment(wire.as_bytes()).decode_as::<Hikpv1>().is_err()
+                && segment(wire.as_bytes())
+                    .decode_serde_as::<Hikpv1>()
+                    .is_err(),
             "{wire}"
         );
     }
@@ -149,10 +224,12 @@ fn invalid_models_leave_writer_unchanged() {
         methods: vec![group(SecurityMethod::Rdh, &[])],
     };
     assert!(security.encode(&mut out, 1).is_err());
+    assert!(to_body(&security).is_err());
     let compression = Hikpv1 {
         reference: 4,
         methods: vec![group(CompressionMethod::Deflate, &[1000])],
     };
     assert!(compression.encode(&mut out, 1).is_err());
+    assert!(to_body(&compression).is_err());
     assert_eq!(bytes, b"prefix");
 }

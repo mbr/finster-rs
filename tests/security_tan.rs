@@ -7,34 +7,48 @@ use finster::{
         tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
     },
     segments::{DecodeError, Segment, SegmentPayload},
+    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
 use sec::Secret;
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Checks whether the concrete TAN codec accepts the original fixture.
-fn accepted<T: SegmentPayload>(wire: &[u8]) -> bool {
-    parse_message(wire).expect("lexically valid fixture")[0]
-        .decode_as::<T>()
-        .is_ok()
+fn accepted<T: SegmentPayload + DeserializeOwned>(wire: &[u8]) -> bool {
+    let segments = parse_message(wire).expect("lexically valid fixture");
+    let s = &segments[0];
+    let valid = s.decode_as::<T>().is_ok();
+    assert_eq!(s.decode_serde_as::<T>().is_ok(), valid);
+    valid
 }
 
 /// Reproduces original bytes with a specific payload and its parsed reference.
-fn roundtrip<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) -> T {
+fn roundtrip<T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned + Serialize>(
+    wire: &[u8],
+) -> T {
     let segments = parse_message(wire).expect("valid wire");
     let s = &segments[0];
     let payload = s.decode_as::<T>().expect("valid body");
-    let mut out = vec![];
-    {
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = match s.reference() {
-            None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
-            Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
+    let legacy_bytes = |value: &T| {
+        let mut out = vec![];
+        {
+            let mut writer = MessageWriter::new(&mut out);
+            let mut seg = match s.reference() {
+                None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
+                Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
+            }
+            .expect("valid header");
+            value.write(&mut seg).expect("valid body");
         }
-        .expect("valid header");
-        payload.write(&mut seg).expect("valid body");
-    }
-    assert_eq!(out, wire);
-    payload
+        out
+    };
+    assert_eq!(legacy_bytes(&payload), wire);
+    let derived = s.decode_serde_as::<T>().expect("valid serde body");
+    let start = wire.iter().position(|&b| b == b'+').expect("body");
+    let expected = &wire[start..wire.len() - 1];
+    assert_eq!(to_body(&payload).expect("encode legacy value"), expected);
+    assert_eq!(legacy_bytes(&derived), wire);
+    derived
 }
 
 /// Checks all process codes, interior omissions and binary reader components.
@@ -115,6 +129,12 @@ fn rejects_other_segment_types_and_versions() {
     ] {
         let segments = parse_message(wire).expect("valid wire");
         let s = &segments[0];
+        let serde_match = [
+            s.decode_serde_as::<Hktan6>().is_ok(),
+            s.decode_serde_as::<Hktan7>().is_ok(),
+            s.decode_serde_as::<Hitan6>().is_ok(),
+            s.decode_serde_as::<Hitan7>().is_ok(),
+        ];
         for (i, result) in [
             s.decode_as::<Hktan6>().map(|_| ()),
             s.decode_as::<Hktan7>().map(|_| ()),
@@ -124,6 +144,7 @@ fn rejects_other_segment_types_and_versions() {
         .into_iter()
         .enumerate()
         {
+            assert_eq!(serde_match[i], i == expected);
             if i == expected {
                 result.expect("matching layout");
             } else {
@@ -154,6 +175,11 @@ fn rejects_malformed_payloads() {
         b"HKTAN:1:7+4++++++J'",
         b"HKTAN:1:7+1+HKCCS+IBAN+++N'",
         b"HKTAN:1:7+1+HKCCS+++r+N++++p'",
+        b"HKTAN:1:7+1+HKCCS++++N+++2+a:'",
+        b"HKTAN:1:7+1+HKCCS++++N+++2+a:b:c:d:e:f:g:h:i:j'",
+        b"HKTAN:1:7+1+HKCCS++++N+++2+@0@'",
+        b"HKTAN:1:7+2++++ ref+N'",
+        b"HKTAN:1:7+4++++++++++++extra'",
         b"HKTAN:1:7+1+HKCCS++++N+++01'",
         b"HKTAN:1:7+1+HKCCS++hash++N'",
         b"HKTAN:1:7+1+@5@HKCCS++++N'",
@@ -208,6 +234,8 @@ fn writer_failure_preserves_prefix_and_redacts_values() {
         },
     };
     let mut out = b"prefix".to_vec();
+    let error = to_body(&r).expect_err("oversize serde medium");
+    assert!(!format!("{error:?} {error}").contains("private"));
     let segment = Segment::new(3, r);
     let e = segment
         .write_to(&mut MessageWriter::new(&mut out))

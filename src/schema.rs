@@ -10,6 +10,8 @@ mod cursor;
 mod encode;
 pub mod layouts;
 mod scalar;
+mod value_cursor;
+mod value_scalar;
 
 /// Identifies a malformed element without disclosing its contents.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

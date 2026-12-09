@@ -1,5 +1,7 @@
 //! Dialog administration and communication access (Formals C.3, C.4, C.8, I.5).
 
+mod codec;
+
 use thiserror::Error;
 
 use super::NumberedPayload;
@@ -81,10 +83,39 @@ pub struct Hkvvb3 {
 }
 
 /// Synchronization request (`HKSYN:3`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hksyn3 {
     /// Requested synchronization mode (0 through 2).
+    #[serde(with = "sync_mode")]
     pub mode: u16,
+}
+
+/// Validates the synchronization mode without changing its numeric wire type.
+mod sync_mode {
+    use ::serde::{Deserialize, Deserializer, Serializer, de, ser};
+
+    use crate::wire::writer::WriteError;
+
+    /// Checks the domain shared by the wire codecs.
+    pub(super) fn validate(mode: u16) -> Result<(), WriteError> {
+        if mode > 2 {
+            return Err(WriteError::InvalidField("synchronization mode"));
+        }
+        Ok(())
+    }
+
+    /// Writes a checked mode as an unsigned number.
+    pub(super) fn serialize<S: Serializer>(mode: &u16, serializer: S) -> Result<S::Ok, S::Error> {
+        validate(*mode).map_err(ser::Error::custom)?;
+        serializer.serialize_u16(*mode)
+    }
+
+    /// Reads an unsigned number and checks its synchronization domain.
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+        let mode = u16::deserialize(deserializer)?;
+        validate(mode).map_err(de::Error::custom)?;
+        Ok(mode)
+    }
 }
 
 /// End the named dialog (`HKEND:1`).
@@ -128,7 +159,8 @@ pub struct Hikom4 {
 }
 
 /// Communication request parameters (`HIKOMS:4`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[serde(transparent)]
 pub struct Hikoms4 {
     /// Common job parameters.
     pub job: JobParameters,
@@ -382,6 +414,10 @@ impl SegmentPayload for Hikim2 {
     const TYPE: &'static str = "HIKIM";
     const VERSION: u16 = 2;
 
+    fn accepts_reference(reference: Option<u16>) -> bool {
+        reference.is_none()
+    }
+
     fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         self.validate()?;
         s.deg().de(WireText::an(&self.subject)?);
@@ -572,10 +608,7 @@ impl Hkvvb3 {
 impl Hksyn3 {
     /// Checks the synchronization mode in either codec direction.
     fn validate(&self) -> Result<(), WriteError> {
-        if self.mode > 2 {
-            return Err(WriteError::InvalidField("synchronization mode"));
-        }
-        Ok(())
+        sync_mode::validate(self.mode)
     }
 }
 

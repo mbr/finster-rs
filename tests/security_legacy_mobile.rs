@@ -9,12 +9,19 @@ use finster::{
             Hkmtb2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1, Hkmts2, Hktml1,
         },
     },
-    segments::{Segment, SegmentPayload},
+    segments::{Segment, SegmentPayload, SerdeSegmentPayload},
+    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
 
 /// Decodes a single hand-built segment and checks its exact serialization.
-fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
+fn fixture<T>(bytes: &[u8]) -> T
+where
+    T: SegmentPayload<DecodeError = SecurityError>
+        + SerdeSegmentPayload
+        + serde::Serialize
+        + PartialEq,
+{
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("single segment expected")
@@ -30,8 +37,26 @@ fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
         .expect("valid header");
         value.write(&mut seg).expect("valid schema");
     }
-    assert_eq!(out, bytes);
-    let body = &bytes[bytes.iter().position(|&b| b == b'+').expect("body fields")..];
+    assert!(out == bytes, "legacy body mismatch");
+    let start = bytes.iter().position(|&b| b == b'+').expect("body fields");
+    let body = &bytes[start..];
+    let encoded = to_body(&value).expect("Serde encode");
+    assert!(encoded == out[start..out.len() - 1], "Serde body mismatch");
+    let wire = [&out[..start], &encoded, b"'"].concat();
+    let parsed = parse_message(&wire).expect("Serde output syntax");
+    assert!(
+        parsed[0]
+            .decode_as::<T>()
+            .expect("legacy decodes Serde output")
+            == value
+    );
+    let legacy = parse_message(&out).expect("legacy output syntax");
+    assert!(
+        legacy[0]
+            .decode_serde_as::<T>()
+            .expect("Serde decodes legacy output")
+            == value
+    );
     let reference = if s.reference().is_some() { ":2" } else { "" };
     let wrong_ref = if reference.is_empty() { ":2" } else { "" };
     for header in [
@@ -45,9 +70,16 @@ fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
 }
 
 /// Checks that a syntactically valid segment is rejected by its typed decoder.
-fn reject<T: SegmentPayload>(wire: &[u8]) {
+fn reject<T: SerdeSegmentPayload>(wire: &[u8]) {
     let segments = parse_message(wire).expect("valid wire syntax");
-    assert!(segments[0].decode_as::<T>().is_err(), "accepted {wire:?}");
+    assert!(
+        segments[0].decode_as::<T>().is_err(),
+        "legacy accepted invalid segment"
+    );
+    assert!(
+        segments[0].decode_serde_as::<T>().is_err(),
+        "Serde accepted invalid segment"
+    );
 }
 
 /// Covers each archived identifier/version pair and alternative order spelling.
@@ -126,7 +158,12 @@ fn rejects_malformed_segments() {
 }
 
 /// Checks inclusive limits on unescaped wire octets for secret fields.
-fn limit<T: SegmentPayload<DecodeError = SecurityError>>(
+fn limit<
+    T: SegmentPayload<DecodeError = SecurityError>
+        + SerdeSegmentPayload
+        + serde::Serialize
+        + PartialEq,
+>(
     prefix: &[u8],
     octet: u8,
     count: usize,
@@ -159,6 +196,7 @@ fn writer_rejects_long_activation_code_atomically() {
         name: order.name,
         code: order.code,
     };
+    assert!(to_body(&short).is_err());
     let mut output = b"prefix".to_vec();
     assert!(
         Segment::new(1, short)

@@ -4,6 +4,9 @@
 //! previous continuation token, card account status and negotiated options
 //! require dialog context and are not inferred from product names.
 
+mod payload;
+
+use ::serde::{Deserialize, Serialize};
 use jiff::civil::{Date, Time};
 
 use crate::{
@@ -461,15 +464,18 @@ fn write_error(e: Error) -> WriteError {
 macro_rules! enquiry {
     ($name:ident,$v:literal,$account:ty) => {
         /// Requests balance information for the given account or all accounts.
-        #[derive(Clone, Debug, Eq, PartialEq)]
+        #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
         pub struct $name {
             /// Identifiers of the customer account.
+            #[serde(with = "payload::account")]
             pub account: $account,
             /// Requests balances for all accounts.
             pub all_accounts: bool,
             /// Maximum entries per reply.
+            #[serde(with = "payload::limit")]
             pub max_entries: Option<u16>,
             /// Bank's continuation token.
+            #[serde(with = "payload::token")]
             pub continuation: Option<String>,
         }
         impl SegmentPayload for $name {
@@ -550,24 +556,7 @@ impl Report {
     }
     /// Validates and stages report fields without a segment header.
     fn groups(&self, account: RawDeg, attachable: Option<&Amount>) -> Result<Vec<RawDeg>, Error> {
-        validate_text(&self.product, 30)?;
-        self.check_overdraft()?;
-        for a in [
-            Some(&self.booked.amount),
-            self.pending.as_ref().map(|b| &b.amount),
-            self.credit_line.as_ref(),
-            self.available.as_ref(),
-            self.used.as_ref(),
-            self.overdraft.as_ref(),
-            attachable,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if a.currency != self.currency {
-                return Err(Error::Invalid("SAL currency mismatch"));
-            }
-        }
+        self.validate(attachable)?;
         Ok(vec![
             account,
             raw([self.product.clone()])?,
@@ -590,6 +579,29 @@ impl Report {
             raw(self.due.map(date_field).transpose()?)?,
             amount_group(attachable)?,
         ])
+    }
+
+    /// Checks the product name and cross-group amount constraints.
+    fn validate(&self, attachable: Option<&Amount>) -> Result<(), Error> {
+        validate_text(&self.product, 30)?;
+        self.check_overdraft()?;
+        for a in [
+            Some(&self.booked.amount),
+            self.pending.as_ref().map(|b| &b.amount),
+            self.credit_line.as_ref(),
+            self.available.as_ref(),
+            self.used.as_ref(),
+            self.overdraft.as_ref(),
+            attachable,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if a.currency != self.currency {
+                return Err(Error::Invalid("SAL currency mismatch"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -643,9 +655,10 @@ report!(Hisal8, 8, Account, 12, attachable);
 
 /// Defines bank parameters with their layout-specific permission fields.
 macro_rules! parameters {
-    ($name:ident, $v:literal, $width:literal $(, $allowed:ident)?) => {
+    ($name:ident, $v:literal, $width:literal, $serde:meta $(, $allowed:ident)?) => {
         /// Describes the bank's balance enquiry parameters.
-        #[derive(Clone, Debug, Eq, PartialEq)]
+        #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+        #[$serde]
         pub struct $name {
             /// Per-job bank parameters.
             pub job: JobParameters,
@@ -677,6 +690,15 @@ macro_rules! parameters {
         }
     };
 }
-parameters!(Hisals6, 6, 3);
-parameters!(Hisals7, 7, 3);
-parameters!(Hisals8, 8, 4, entry_count_allowed);
+parameters!(Hisals6, 6, 3, serde(transparent));
+parameters!(Hisals7, 7, 3, serde(transparent));
+parameters!(
+    Hisals8,
+    8,
+    4,
+    serde(
+        into = "payload::Parameters",
+        try_from = "payload::Parameters"
+    ),
+    entry_count_allowed
+);

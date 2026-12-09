@@ -13,9 +13,11 @@ use finster::{
         result::Hivpp1,
     },
     segments::{Segment, SegmentPayload},
+    serde::ser::to_body,
     wire::writer::{MessageWriter, WriteError},
 };
 use fixture::parsed;
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Encodes one typed segment with a stable fixture number.
 fn encode<T: SegmentPayload>(body: T, reference: Option<u16>) -> Result<Vec<u8>, WriteError> {
@@ -89,6 +91,74 @@ fn verification_and_opt_out_orders_match_original_wire() {
     );
 }
 
+/// Checks the independently framed legacy segment and both typed interpretations.
+fn parity<T>(value: T, prefix: &[u8], body: &[u8], reference: Option<u16>)
+where
+    T: Clone + std::fmt::Debug + DeserializeOwned + Eq + SegmentPayload + Serialize,
+    T::DecodeError: std::fmt::Debug,
+{
+    let literal = [prefix, body, b"'"].concat();
+    assert_eq!(
+        encode(value.clone(), reference).expect("legacy encode"),
+        literal
+    );
+    assert_eq!(to_body(&value).expect("serde encode"), body);
+    let mut wire = Vec::new();
+    MessageWriter::new(&mut wire)
+        .write_payload(4, reference, &value)
+        .expect("serde segment");
+    assert_eq!(wire, literal);
+    let segment = parsed(&literal);
+    assert_eq!(segment.decode_as::<T>().expect("legacy decode"), value);
+    assert_eq!(segment.decode_serde_as::<T>().expect("serde decode"), value);
+}
+
+/// Exercises variable report width, interior omissions, binary framing and Latin-1.
+#[test]
+fn order_serde_bodies_match_legacy_and_literal() {
+    let mut request = Hkvpp1 {
+        report_descriptors: vec!["r:a".into(), "r+b".into()],
+        polling_id: None,
+        max_entries: None,
+        continuation: None,
+    };
+    parity(request.clone(), b"HKVPP:4:1", b"+r?:a:r?+b", None);
+    request.max_entries = Some(9999);
+    parity(request.clone(), b"HKVPP:4:1", b"+r?:a:r?+b++9999", None);
+    request.max_entries = None;
+    request.polling_id = Some(vec![0xff, b'+', b'\'']);
+    request.continuation = Some("c?2".into());
+    parity(request, b"HKVPP:4:1", b"+r?:a:r?+b+@3@\xff+'++c??2", None);
+    parity(
+        Hkvpa1 {
+            vop_id: vec![0, b':', b'@'],
+        },
+        b"HKVPA:4:1",
+        b"+@3@\0:@",
+        None,
+    );
+    parity(Hkvoo1, b"HKVOO:4:1", b"", None);
+    parity(Hkvoo1, b"HKVOO:4:1:3", b"", Some(3));
+    parity(
+        Hivoo1 {
+            vop_id: vec![0],
+            disclosure: None,
+        },
+        b"HIVOO:4:1",
+        b"+@1@\0",
+        None,
+    );
+    parity(
+        Hivoo1 {
+            vop_id: vec![0],
+            disclosure: Some("Pr\u{fc}fen:A+B".into()),
+        },
+        b"HIVOO:4:1:3",
+        b"+@1@\0+Pr\xfcfen?:A?+B",
+        Some(3),
+    );
+}
+
 /// Exercises public decoding and encoding of bank result and parameter groups.
 #[test]
 fn bank_payloads_preserve_parameter_lists_and_polling_positions() {
@@ -153,6 +223,10 @@ fn rejects_invalid_orders_in_both_codecs() {
         b"HKVPP:4:2+r'",
     ] {
         assert!(parsed(wire).decode_as::<Hkvpp1>().is_err(), "{wire:?}");
+        assert!(
+            parsed(wire).decode_serde_as::<Hkvpp1>().is_err(),
+            "{wire:?}"
+        );
     }
     let mut request = Hkvpp1 {
         report_descriptors: vec!["R".into(); 100],
@@ -160,8 +234,10 @@ fn rejects_invalid_orders_in_both_codecs() {
         max_entries: None,
         continuation: None,
     };
+    assert!(to_body(&request).is_err());
     assert!(encode(request.clone(), None).is_err());
     request.report_descriptors = vec!["a".repeat(257)];
+    assert!(to_body(&request).is_err());
     assert!(encode(request, None).is_err());
     for wire in [
         b"HKVPA:4:1+id'".as_slice(),
@@ -171,8 +247,23 @@ fn rejects_invalid_orders_in_both_codecs() {
         b"HKVPA:4:1+@1@a+extra'",
     ] {
         assert!(parsed(wire).decode_as::<Hkvpa1>().is_err());
+        assert!(parsed(wire).decode_serde_as::<Hkvpa1>().is_err());
     }
+    assert!(to_body(&Hkvpa1 { vop_id: vec![] }).is_err());
     assert!(encode(Hkvpa1 { vop_id: vec![] }, None).is_err());
+    assert!(parsed(b"HKVOO:4:1+'").decode_serde_as::<Hkvoo1>().is_err());
+    assert!(
+        parsed(b"HIVOO:4:1:3+@1@a+@3@abc'")
+            .decode_serde_as::<Hivoo1>()
+            .is_err()
+    );
+    assert!(
+        to_body(&Hivoo1 {
+            vop_id: vec![0],
+            disclosure: Some("x".repeat(65536))
+        })
+        .is_err()
+    );
     assert!(parsed(b"HKVOO:4:1+'").decode_as::<Hkvoo1>().is_err());
     assert!(
         parsed(b"HIVOO:4:1:3+@1@a+@3@abc'")

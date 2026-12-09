@@ -14,9 +14,13 @@ use crate::{
 };
 
 mod encode;
+mod representation;
+use ::serde::Deserialize;
+
+use crate::serde::value::Body;
 
 /// Medium selected for deactivation or deletion.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Target {
     /// List identified by its number.
     List(Secret<String>),
@@ -36,14 +40,14 @@ pub enum Action {
 }
 
 /// Original mobile connection options.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct Options1 {
     /// Account to charge for messages.
     pub debit_account: Option<Account>,
 }
 
 /// Mobile connection options with a contact decision.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct Options2 {
     /// Account to charge for messages.
     pub debit_account: Option<Account>,
@@ -190,7 +194,8 @@ macro_rules! codec {
 macro_rules! register {
     ($name:ident, $id:literal, $v:literal, $options:ident) => {
         #[doc = concat!("Registers a mobile connection (", $id, ").")]
-        #[derive(Debug)]
+        #[derive(Debug, Deserialize, Eq, PartialEq)]
+        #[serde(try_from = "Body")]
         pub struct $name {
             /// National phone number.
             pub phone: Secret<String>,
@@ -199,6 +204,7 @@ macro_rules! register {
             /// Optional connection settings.
             pub options: $options,
         }
+        representation::connection!($name, $options, phone: Phone, name: Name);
         codec!(
             $name,
             $id,
@@ -228,7 +234,8 @@ register!(Hkmts2, "HKMTS", 2, Options2);
 macro_rules! change {
     ($name:ident, $id:literal, $v:literal, $options:ident) => {
         #[doc = concat!("Changes a registered mobile connection (", $id, ").")]
-        #[derive(Debug)]
+        #[derive(Debug, Deserialize, Eq, PartialEq)]
+        #[serde(try_from = "Body")]
         pub struct $name {
             /// Replacement national phone number.
             pub phone: Option<Secret<String>>,
@@ -239,6 +246,7 @@ macro_rules! change {
             /// Optional connection settings.
             pub options: $options,
         }
+        representation::connection!($name, $options, phone: OptionalPhone, old_name: Name, new_name: Name);
         codec!(
             $name,
             $id,
@@ -272,13 +280,15 @@ change!(Hkmtb2, "HKMTB", 2, Options2);
 
 /// Defines an activation order with its code length limit.
 macro_rules! activate {
-    ($name:ident, $v:literal, $limit:literal) => {
+    ($name:ident, $v:literal, $limit:literal, $adapter:literal) => {
         /// Activates a registered mobile connection.
-        #[derive(Debug)]
+        #[derive(Debug, Deserialize, Eq, PartialEq, ::serde::Serialize)]
         pub struct $name {
             /// Medium to activate.
+            #[serde(with = "representation::Field::<32>")]
             pub name: Secret<String>,
             /// Bank-issued activation code.
+            #[serde(with = $adapter)]
             pub code: Secret<String>,
         }
         codec!(
@@ -300,11 +310,12 @@ macro_rules! activate {
         );
     };
 }
-activate!(Hkmtf1, 1, 8);
-activate!(Hkmtf2, 2, 64);
+activate!(Hkmtf1, 1, 8, "representation::Field::<8>");
+activate!(Hkmtf2, 2, 64, "representation::Field::<64>");
 
 /// Removes an active or available medium.
-#[derive(Debug)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Body")]
 pub struct Hktml1 {
     /// Selected medium.
     pub target: Target,
@@ -340,12 +351,14 @@ codec!(
 macro_rules! parameters {
     ($name:ident, $id:literal, $v:literal $(, $index:literal => $field:ident: $doc:literal)*) => {
         #[doc = concat!("Bank parameters for `", $id, "`.")]
-        #[derive(Debug)]
+        #[derive(Debug, Deserialize, Eq, PartialEq)]
+        #[serde(try_from = "Body")]
         pub struct $name {
             /// Common order limits.
             pub header: JobParameters,
             $(#[doc = $doc] pub $field: bool,)*
         }
+        representation::parameter_body!($name $(, $index => $field)*);
         codec!($name, $id, $v, true, |s| {
             let indices: &[usize] = &[$($index),*];
             let count = indices.len();

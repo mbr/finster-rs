@@ -2,6 +2,8 @@
 //!
 //! These codecs check the FinTS layout, not the embedded SWIFT documents.
 
+use ::serde::{Deserialize, Deserializer, Serialize, Serializer, ser::Error as _};
+
 use crate::{
     business::Error,
     segments::SegmentPayload,
@@ -35,15 +37,54 @@ fn write_document(seg: &mut SegmentWriter, bytes: &[u8]) -> Result<(), WriteErro
     Ok(())
 }
 
+/// Encodes one bounded, length-framed statement field.
+fn serialize_document<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    if bytes.len() > MAX_BINARY_LENGTH {
+        return Err(S::Error::custom("statement length"));
+    }
+    serializer.serialize_bytes(bytes)
+}
+
+/// Copies a statement field after checking its binary framing.
+fn deserialize_document<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    <&[u8]>::deserialize(deserializer).map(<[u8]>::to_vec)
+}
+
+/// Omits absent pending statements without conflating them with empty documents.
+fn serialize_pending<S: Serializer>(
+    pending: &Option<Vec<u8>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match pending {
+        Some(bytes) => serialize_document(bytes, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// Reads an optional statement field with its original framing.
+fn deserialize_pending<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<u8>>, D::Error> {
+    Option::<&[u8]>::deserialize(deserializer).map(|pending| pending.map(<[u8]>::to_vec))
+}
+
 /// Defines a response carrying booked and optional pending transactions.
 macro_rules! statements {
     ($name:ident, $id:literal, $version:literal) => {
         #[doc = concat!("Statement documents for `", $id, ":", stringify!($version), "`.")]
-        #[derive(Clone, Debug, Eq, PartialEq)]
+        #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
         pub struct $name {
             /// Booked transactions in MT 940 format.
+            #[serde(
+                serialize_with = "serialize_document",
+                deserialize_with = "deserialize_document"
+            )]
             pub booked: Vec<u8>,
             /// Pending transactions in MT 942 format, if supplied.
+            #[serde(
+                serialize_with = "serialize_pending",
+                deserialize_with = "deserialize_pending"
+            )]
             pub pending: Option<Vec<u8>>,
         }
 
@@ -81,9 +122,13 @@ statements!(Hikan6, "HIKAN", 6);
 statements!(Hikan7, "HIKAN", 7);
 
 /// Pending transactions only, in MT 942 format.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Hivmk1 {
     /// Bank-supplied statement bytes.
+    #[serde(
+        serialize_with = "serialize_document",
+        deserialize_with = "deserialize_document"
+    )]
     pub pending: Vec<u8>,
 }
 

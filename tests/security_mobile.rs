@@ -1,5 +1,7 @@
 //! Independent wire fixtures for Security PIN/TAN C.3.4.
 
+use std::fmt::Debug;
+
 use finster::{
     parse_message,
     security::{
@@ -10,16 +12,29 @@ use finster::{
         },
     },
     segments::{Segment, SegmentPayload},
+    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
+use serde::{Serialize, de::DeserializeOwned};
 
-/// Decodes one fixture and writes its body under the original header.
-fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
+/// Crosses the codecs in both directions under the original fixture header.
+fn fixture<T>(bytes: &[u8]) -> T
+where
+    T: Debug + DeserializeOwned + Eq + SegmentPayload<DecodeError = SecurityError> + Serialize,
+{
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("expected one segment")
     };
     let payload = s.decode_as::<T>().expect("valid mobile schema");
+    let body = to_body(&payload).expect("Serde encode of legacy payload");
+    let header_end = bytes.iter().position(|&b| b == b'+').expect("body");
+    let derived = [&bytes[..header_end], &body, b"'"].concat();
+    assert!(derived == bytes, "Serde body mismatch");
+    let decoded = parse_message(&derived).expect("valid Serde wire")[0]
+        .decode_as::<T>()
+        .expect("legacy decode of Serde wire");
+    assert_eq!(decoded, payload);
     let mut out = Vec::new();
     {
         let mut writer = MessageWriter::new(&mut out);
@@ -29,16 +44,21 @@ fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
             writer.segment(T::TYPE, s.seg_num(), T::VERSION)
         }
         .expect("valid header");
-        payload.write(&mut segment).expect("encodable");
+        payload.write(&mut segment).expect("legacy encode");
     }
-    assert_eq!(out, bytes);
+    assert!(out == bytes, "legacy body mismatch");
+    let decoded = parse_message(&out).expect("valid legacy wire")[0]
+        .decode_serde_as::<T>()
+        .expect("Serde decode of legacy wire");
+    assert_eq!(decoded, payload);
     payload
 }
 
 /// Verifies rejection above the wire grammar level.
-fn rejected<T: SegmentPayload>(bytes: &[u8]) {
+fn rejected<T: DeserializeOwned + SegmentPayload>(bytes: &[u8]) {
     let s = parse_message(bytes).expect("valid wire");
     assert!(s[0].decode_as::<T>().is_err());
+    assert!(s[0].decode_serde_as::<T>().is_err());
 }
 
 /// Verifies handling of phone notation, consent position, aliases and Latin-1.
@@ -46,6 +66,7 @@ fn rejected<T: SegmentPayload>(bytes: &[u8]) {
 fn connection_orders() {
     fixture::<Hkmtr3>(b"HKMTR:1:3+M+0170/1234567+phone'");
     fixture::<Hkmts3>(b"HKMTS:1:3+B++wallet++N'");
+    fixture::<Hkmts3>(b"HKMTS:1:3+B++wallet+::123::280:12345678'");
     fixture::<Hkmtb3>(b"HKMTB:1:3+B++old+new'");
     let activation = fixture::<Hkmtf3>(b"HKMTF:1:3+B+t\xe9l?+1+placeholder?:123'");
     assert!(!format!("{activation:?}").contains("placeholder"));
@@ -118,6 +139,9 @@ fn malformed_orders() {
         b"HKMTR:1:3+M+0+name++X'",
         b"HKMTR:1:3+M+0+name++N+extra'",
         b"HKMTR:1:3+B++name+@0@'",
+        b"HKMTR:1:3+B++name+::123::@3@280'",
+        b"HKMTR:1:3+B++ name'",
+        b"HKMTR:1:3+B++name++@1@J'",
         b"HKMTS:1:3+B++name'",
     ] {
         rejected::<Hkmtr3>(bytes);
@@ -129,6 +153,8 @@ fn malformed_orders() {
     ] {
         rejected::<Hkmta3>(bytes);
     }
+    rejected::<Hkmts3>(b"HKMTS:1:3+B++wallet++'");
+    rejected::<Hkmtb3>(b"HKMTB:1:3+B++@1@1+new'");
     rejected::<Hkmtr3>(format!("HKMTR:1:3+M+{}+name'", "0".repeat(36)).as_bytes());
     rejected::<Hkmtf3>(format!("HKMTF:1:3+B+{}+code'", "n".repeat(33)).as_bytes());
     rejected::<Hkmtf3>(format!("HKMTF:1:3+B+n+{}'", "c".repeat(65)).as_bytes());
@@ -145,6 +171,7 @@ fn invalid_activation_does_not_append_or_disclose() {
             code: sec::Secret::new("sensitive".repeat(8)),
         },
     );
+    assert!(to_body(&order.inner).is_err());
     let mut out = b"prefix".to_vec();
     let err = order
         .write_to(&mut MessageWriter::new(&mut out))
@@ -178,6 +205,7 @@ fn parameter_layouts() {
     fixture::<Hitmls2>(b"HITMLS:2:2:999+5+0+4'");
     rejected::<Himtrs3>(b"HIMTRS:2:3:1+1+1+1+J'");
     rejected::<Himtas3>(b"HIMTAS:2:3:1+1+1+1+J:X'");
+    rejected::<Himtas3>(b"HIMTAS:2:3:1+1+1+1+J:@1@N'");
     rejected::<Himtfs3>(b"HIMTFS:2:3:1+1+1+1+N:J'");
     rejected::<Hitmls2>(b"HITMLS:2:2:1+01+0+0'");
     rejected::<Himtfs3>(b"HIMTFS:2:3:1+1+4+0'");

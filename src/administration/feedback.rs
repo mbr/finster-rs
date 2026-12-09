@@ -1,5 +1,7 @@
 //! Message and segment feedback (Formals B.7.2, B.7.3 and dictionary R).
 
+mod body;
+
 use std::fmt;
 
 use sec::Secret;
@@ -270,6 +272,10 @@ impl SegmentPayload for Hirmg2 {
     const TYPE: &'static str = "HIRMG";
     const VERSION: u16 = 2;
 
+    fn accepts_reference(reference: Option<u16>) -> bool {
+        reference.is_none()
+    }
+
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_entries(&self.entries, Scope::Message, seg)
     }
@@ -289,6 +295,10 @@ impl SegmentPayload for Hirms2 {
 
     const TYPE: &'static str = "HIRMS";
     const VERSION: u16 = 2;
+
+    fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
+        reference == Some(self.reference)
+    }
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_entries(&self.entries, Scope::Segment(self.reference), seg)

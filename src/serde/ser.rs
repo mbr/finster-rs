@@ -1,7 +1,8 @@
 //! Serializes positional Serde values into FinTS segment bodies.
 
 use ::serde::ser::{
-    Impossible, Serialize, SerializeStruct, SerializeTuple, SerializeTupleStruct, Serializer,
+    Impossible, Serialize, SerializeSeq, SerializeStruct, SerializeTuple, SerializeTupleStruct,
+    Serializer,
 };
 
 use super::Error;
@@ -193,9 +194,33 @@ impl Serializer for Encoder<'_> {
 
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
+        name: &'static str,
         value: &T,
     ) -> Result<(), Error> {
+        if name == super::value::GROUP {
+            if !matches!(self.level, Level::Group) {
+                return Err(Error::Invalid("expected physical group position"));
+            }
+            self.body
+                .out
+                .extend(std::iter::repeat_n(b'+', self.body.groups));
+            self.body.groups = 0;
+            return value.serialize(Physical {
+                out: &mut self.body.out,
+                level: Level::Group,
+                first: true,
+            });
+        }
+        if name == super::value::BODY {
+            if !matches!(self.level, Level::Root) {
+                return Err(Error::Invalid("physical body must be at the root"));
+            }
+            return value.serialize(Physical {
+                out: &mut self.body.out,
+                level: Level::Root,
+                first: true,
+            });
+        }
         value.serialize(self)
     }
 
@@ -217,6 +242,133 @@ impl Serializer for Encoder<'_> {
     }
     fn serialize_struct(self, _: &'static str, _: usize) -> Result<Self, Error> {
         self.compound()
+    }
+}
+
+/// Writes explicit separators only under the physical body marker.
+struct Physical<'a> {
+    /// Target body buffer.
+    out: &'a mut Vec<u8>,
+    /// Expected sequence or leaf.
+    level: Level,
+    /// Whether a group has emitted no elements yet.
+    first: bool,
+}
+
+impl Physical<'_> {
+    /// Requires exactly two sequence boundaries before a scalar.
+    fn leaf(&self) -> Result<(), Error> {
+        if matches!(self.level, Level::Element) {
+            Ok(())
+        } else {
+            Err(Error::Invalid("expected physical sequence"))
+        }
+    }
+}
+
+impl Serializer for Physical<'_> {
+    type Ok = ();
+    type Error = Error;
+    type SerializeSeq = Self;
+    type SerializeTuple = Impossible<(), Error>;
+    type SerializeTupleStruct = Impossible<(), Error>;
+    type SerializeTupleVariant = Impossible<(), Error>;
+    type SerializeMap = Impossible<(), Error>;
+    type SerializeStruct = Impossible<(), Error>;
+    type SerializeStructVariant = Impossible<(), Error>;
+
+    unsupported! {
+        serialize_i8(i8) => (); serialize_i16(i16) => (); serialize_i32(i32) => ();
+        serialize_i64(i64) => (); serialize_i128(i128) => ();
+        serialize_u8(u8) => (); serialize_u16(u16) => (); serialize_u32(u32) => ();
+        serialize_u64(u64) => (); serialize_u128(u128) => ();
+        serialize_f32(f32) => (); serialize_f64(f64) => (); serialize_char(char) => ();
+        serialize_bool(bool) => (); serialize_none() => (); serialize_unit_struct(&'static str) => ();
+        serialize_map(Option<usize>) => Self::SerializeMap;
+        serialize_tuple(usize) => Self::SerializeTuple;
+        serialize_struct(&'static str, usize) => Self::SerializeStruct;
+        serialize_tuple_struct(&'static str, usize) => Self::SerializeTupleStruct;
+        serialize_unit_variant(&'static str, u32, &'static str) => ();
+        serialize_tuple_variant(&'static str, u32, &'static str, usize) => Self::SerializeTupleVariant;
+        serialize_struct_variant(&'static str, u32, &'static str, usize) => Self::SerializeStructVariant;
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, _: &T) -> Result<(), Error> {
+        Err(Error::Invalid("unexpected physical option"))
+    }
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        if name == super::value::GROUP && matches!(self.level, Level::Group) {
+            value.serialize(self)
+        } else {
+            Err(Error::Invalid("unexpected physical newtype"))
+        }
+    }
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), Error> {
+        Err(Error::Invalid("unexpected physical variant"))
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self, Error> {
+        if matches!(self.level, Level::Element) {
+            Err(Error::Invalid("expected physical element"))
+        } else {
+            Ok(self)
+        }
+    }
+    fn serialize_str(self, s: &str) -> Result<(), Error> {
+        self.leaf()?;
+        if s.is_empty() {
+            return Err(Error::Invalid("empty FinTS text"));
+        }
+        WireText::txt_untrimmed(s)
+            .map_err(|_| Error::Invalid("invalid FinTS text"))?
+            .write_de(self.out);
+        Ok(())
+    }
+    fn serialize_unit(self) -> Result<(), Error> {
+        self.leaf()
+    }
+    fn serialize_bytes(self, bytes: &[u8]) -> Result<(), Error> {
+        self.leaf()?;
+        write_binary(bytes, self.out);
+        Ok(())
+    }
+}
+
+impl SerializeSeq for Physical<'_> {
+    type Ok = ();
+    type Error = Error;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        let level = match self.level {
+            Level::Root => {
+                self.out.push(b'+');
+                Level::Group
+            }
+            Level::Group => {
+                if !self.first {
+                    self.out.push(b':');
+                }
+                Level::Element
+            }
+            Level::Element => return Err(Error::Invalid("unexpected nested sequence")),
+        };
+        self.first = false;
+        value.serialize(Physical {
+            out: self.out,
+            level,
+            first: true,
+        })
+    }
+    fn end(self) -> Result<(), Error> {
+        Ok(())
     }
 }
 

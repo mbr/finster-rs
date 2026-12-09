@@ -8,6 +8,8 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+import value_fixed
+import value_records
 from catalog_overrides import restrictions
 from encode import encode_record
 from model import Field, Group, Repeat, Scalar, usize
@@ -248,9 +250,10 @@ class Compiler:
         return out, width
 
 
-def record(name, fields):
+def record(name, fields, adapters=None):
     """Emit one compact declaration, consumed by a private Rust macro."""
-    lines = [f"{'reader' if name in SHARED_TYPES else 'record'}!({name},"]
+    derive = "#[derive(::serde::Deserialize, ::serde::Serialize)] " if adapters else ""
+    lines = [f"{'reader' if name in SHARED_TYPES else 'record'}!({derive}{name},"]
     for field in fields:
         args = usize(field.width)
         if repeat := field.repeat:
@@ -270,7 +273,8 @@ def record(name, fields):
             if reader in {"iban", "bic"}:
                 reader = "parsed_an"
             expr = f"|c| scalar::{reader}({arg})"
-        lines.append(f"    {field.name}: {field.ty} = {field.method}({args}, {expr});")
+        attr = adapters.attribute(name, field) if adapters else ""
+        lines.append(f"    {attr}{field.name}: {field.ty} = {field.method}({args}, {expr});")
     return [*lines, ");"]
 
 
@@ -288,6 +292,7 @@ def main():
     seen = {}
     source = (ROOT / inv["source"]).read_text().splitlines()
     references = {}
+    adapters = value_fixed.Adapters()
     layouts, smoke_types, report = (
         [],
         [],
@@ -324,7 +329,10 @@ def main():
                     assert fields == seen[name], f"conflicting declarations of {name}"
                 else:
                     seen[name] = fields
-                    layouts.extend(record(name, fields))
+                    fixed = all(not f.repeat for f in fields)
+                    layouts.extend(record(name, fields, adapters if fixed else None))
+                    if not fixed:
+                        layouts.extend(value_records.record(name, fields, segment=True))
                     layouts.extend(encode_record(name, fields, code, ver, required))
                     smoke_types.append(name)
                 status = "generated"
@@ -359,6 +367,10 @@ macro_rules! payload {
             const TYPE: &'static str = $code;
             const VERSION: u16 = $ver;
 
+            fn accepts_reference(reference: Option<u16>) -> bool {
+                reference.is_some() == $reference
+            }
+
             fn write(&$this, out: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 let $s = &mut super::encode::Segment::new(out);
                 $body
@@ -388,10 +400,12 @@ macro_rules! payload {
 
 /// Declares the field types and their wire order together.
 macro_rules! record {
-    ($name:ident, $($field:ident: $ty:ty = $method:ident($($arg:expr),+);)*) => {
+    ($(#[$record_attr:meta])* $name:ident, $($(#[$attr:meta])* $field:ident: $ty:ty = $method:ident($($arg:expr),+);)*) => {
+        $(#[$record_attr])*
         #[doc = concat!("Decoded `", stringify!($name), "` table.")]
         pub struct $name {
             $(#[doc = concat!("Table field `", stringify!($field), "`.")]
+            $(#[$attr])*
             pub $field: $ty,)*
         }
         reader!($name, $($field: $ty = $method($($arg),+);)*);
@@ -410,10 +424,11 @@ macro_rules! reader {
     };
 }
 """
-    output = [prelude]
+    output = [prelude, value_records.PRELUDE, value_fixed.PRELUDE, *adapters.declarations]
     for name in sorted(groups):
         output.extend(record(name, groups[name]))
         output.extend(encode_record(name, groups[name]))
+        output.extend(value_records.record(name, groups[name], segment=False))
     output.extend(layouts)
     (HERE / "smoke_layouts.rs").write_text(
         "smoke_layouts!(\n" + "".join(f"    {name},\n" for name in smoke_types) + ")\n"

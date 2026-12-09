@@ -10,6 +10,9 @@
 //! Formals H.1.2 fixes signature positions; a shorter missing-signature group
 //! must never be recognized by shape in a present-signature slot.
 
+mod payload;
+
+use ::serde::Deserialize;
 use jiff::civil::{Date, Time};
 
 use crate::{
@@ -19,6 +22,7 @@ use crate::{
     },
     field::{Amount, BankId},
     segments::SegmentPayload,
+    serde::value::Body,
     wire::{
         ParsedSegment, RawDe,
         writer::{SegmentWriter, WireText, WriteError},
@@ -146,7 +150,8 @@ pub struct Missing {
 }
 
 /// One file reported in response to an `HKBAZ` request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Body")]
 pub struct Hibaz1 {
     /// Account containing the file.
     pub account: Account,

@@ -9,15 +9,20 @@ use finster::{
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::SegmentPayload,
+    serde::{de::from_body, ser::to_body},
     wire::writer::MessageWriter,
 };
 use jiff::civil::{date, time};
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Checks decoding and encoding independently against the given fixture.
 fn fixture<T>(body: T, reference: Option<u16>, wire: &[u8])
 where
-    T: NumberedPayload<DecodeError = DecodeError> + std::fmt::Debug + PartialEq,
+    T: NumberedPayload<DecodeError = DecodeError>
+        + std::fmt::Debug
+        + PartialEq
+        + Serialize
+        + DeserializeOwned,
 {
     let segments = parse_message(wire).expect("valid wire");
     let [segment] = segments.as_slice() else {
@@ -28,18 +33,40 @@ where
     body.encode(&mut MessageWriter::new(&mut output), 3, reference)
         .expect("valid outbound body");
     assert_eq!(output, wire);
+    let body_start = output
+        .iter()
+        .position(|&b| b == b'+' || b == b'\'')
+        .expect("framed segment");
+    assert_eq!(
+        to_body(&body).expect("serde encode"),
+        &output[body_start..output.len() - 1]
+    );
+    assert_eq!(segment.decode_serde_as::<T>().expect("serde decode"), body);
 }
 
 /// Checks errors at the schema layer rather than in the wire lexer.
-fn rejects<T: SegmentPayload>(wires: &[&[u8]]) {
+fn rejects<T: NumberedPayload + DeserializeOwned>(wires: &[&[u8]]) {
     for &wire in wires {
         let seg = parse_message(wire).expect("lexically valid fixture");
         assert!(seg[0].decode_as::<T>().is_err(), "accepted {wire:?}");
+        assert!(
+            seg[0].decode_serde_as::<T>().is_err(),
+            "serde accepted {wire:?}"
+        );
+        if seg[0].version() == T::VERSION && seg[0].reference().is_some() == T::REQUIRES_REFERENCE {
+            assert!(
+                from_body::<T>(&seg[0]).is_err(),
+                "serde body accepted {wire:?}"
+            );
+        }
     }
 }
 
 /// Confirms a failed writer did not append even the header.
-fn rejects_write(value: impl NumberedPayload, reference: Option<u16>) {
+fn rejects_write<T: NumberedPayload + Serialize>(value: T, reference: Option<u16>) {
+    if reference.is_some() == T::REQUIRES_REFERENCE {
+        assert!(to_body(&value).is_err());
+    }
     let mut out = b"prefix".to_vec();
     assert!(
         value
@@ -53,6 +80,14 @@ fn rejects_write(value: impl NumberedPayload, reference: Option<u16>) {
 #[test]
 fn status_request() {
     fixture(Hkpro4::default(), None, b"HKPRO:3:4'");
+    fixture(
+        Hkpro4 {
+            from: Some(date(2024, 1, 1)),
+            ..Default::default()
+        },
+        None,
+        b"HKPRO:3:4+20240101'",
+    );
     fixture(
         Hkpro4 {
             until: Some(date(2024, 2, 29)),
@@ -72,6 +107,8 @@ fn status_request() {
         b"HKPRO:3:4+++@1@1'",
         b"HKPRO:3:4+:20240101'",
         b"HKPRO:3:4++++a+b'",
+        b"HKPRO:3:4++++ cursor'",
+        b"HKPRO:3:4++++123456789012345678901234567890123456'",
     ]);
     rejects_write(
         Hkpro4 {
@@ -121,12 +158,22 @@ fn historical_status() {
     rejects::<Hipro4>(&[
         b"HIPRO:3:4+4711:3+4+20020210+113025+0020::OK'",
         b"HIPRO:3:4:2+4711:3+0+20020210+113025+0020::OK'",
+        b"HIPRO:3:4:2+4711:03++20020210+113025+0020::OK'",
+        b"HIPRO:3:4:2+4711:3+1000+20020210+113025+0020::OK'",
+        b"HIPRO:3:4:2+4711:3++20020210+113025+1020::OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113060+0020::OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020:1:OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020::@2@OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020::OK+0020::OK'",
     ]);
     rejects_write(whole.clone(), None);
+    rejects_write(
+        Hipro4 {
+            order: Some(1000),
+            ..whole.clone()
+        },
+        Some(2),
+    );
     rejects_write(
         Hipro4 {
             time: time(11, 30, 25, 1),
@@ -151,6 +198,9 @@ fn status_parameters() {
         b"HIPROS:3:4+12+3+4'",
         b"HIPROS:3:4:1+12:3:4'",
         b"HIPROS:3:4:1+12+3+5'",
+        b"HIPROS:3:4:1+012+3+4'",
+        b"HIPROS:3:4:1+12+4+4'",
+        b"HIPROS:3:4:1+1000+3+4'",
         b"HIPROS:3:4:1+12+@1@3+4'",
         b"HIPROS:3:4:1+12+3+4+0'",
     ]);

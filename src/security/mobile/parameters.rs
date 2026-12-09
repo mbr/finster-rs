@@ -1,5 +1,7 @@
 //! Bank requirements for mobile medium management.
 
+use serde::{Deserialize, Serialize};
+
 use super::{flag, yes_no};
 use crate::{
     security::{SecurityError, shape},
@@ -7,7 +9,7 @@ use crate::{
 };
 
 /// Requirements specific to registering or changing a connection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Requirements {
     /// Whether an SMS debit account must be supplied.
     pub debit_account_required: bool,

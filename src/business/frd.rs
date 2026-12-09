@@ -2,6 +2,8 @@
 //! Bank permission flags, institution membership and continuation state are
 //! dialog constraints, not properties of an isolated request.
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
+
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::BankId,
@@ -150,9 +152,8 @@ impl SegmentPayload for Hkfrd4 {
 }
 
 impl Hkfrd4 {
-    /// Encodes the shortest positional form, padding all nine year slots before
-    /// a continuation as required by Formals H.1.2.
-    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
+    /// Checks bounds that are narrower than the Rust numeric types.
+    fn check_numbers(&self) -> Result<(), Error> {
         if self.institution.is_some_and(|n| n > 99)
             || self.max_entries.is_some_and(|n| !(1..=9999).contains(&n))
             || self
@@ -163,6 +164,13 @@ impl Hkfrd4 {
         {
             return Err(Error::Invalid("invalid HKFRD numeric selection"));
         }
+        Ok(())
+    }
+
+    /// Encodes the shortest positional form, padding all nine year slots before
+    /// a continuation as required by Formals H.1.2.
+    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
+        self.check_numbers()?;
         let mut groups = Vec::new();
         let mut put = |index: usize, g| {
             groups.resize_with(index, RawDeg::default);
@@ -202,5 +210,78 @@ impl Hkfrd4 {
             put(14, group(&[s]));
         }
         Ok(groups)
+    }
+
+    /// Checks business constraints beyond the positional Serde layout.
+    fn validate(&self) -> Result<(), Error> {
+        self.check_numbers()?;
+        if let Some(bank) = &self.bank {
+            check_bank(bank)?;
+        }
+        if let Some(account) = &self.account {
+            check_text(account, 30)?;
+        }
+        if let Some(token) = &self.continuation {
+            check_text(token, 35)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for Hkfrd4 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate().map_err(ser::Error::custom)?;
+        let [a, b, c, d, e, f, g, h, i] = self.years;
+        (
+            &self.bank,
+            self.institution,
+            self.all_institutions,
+            &self.account,
+            self.max_entries,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            i,
+            &self.continuation,
+        )
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Hkfrd4 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (
+            bank,
+            institution,
+            all_institutions,
+            account,
+            max_entries,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            i,
+            continuation,
+        ) = Deserialize::deserialize(deserializer)?;
+        let request = Self {
+            bank,
+            institution,
+            all_institutions,
+            account,
+            max_entries,
+            years: [a, b, c, d, e, f, g, h, i],
+            continuation,
+        };
+        request.validate().map_err(de::Error::custom)?;
+        Ok(request)
     }
 }

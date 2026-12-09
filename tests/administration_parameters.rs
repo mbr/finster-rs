@@ -8,8 +8,10 @@ use finster::{
     field::Amount,
     parse_message,
     segments::{DecodeError, SegmentPayload},
+    serde::{de::from_body, ser::to_body},
     wire::writer::MessageWriter,
 };
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses one complete segment using the binary-aware lexer.
 fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError<T::DecodeError>> {
@@ -19,8 +21,23 @@ fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError<T::DecodeErro
 }
 
 /// Checks that decoding recovers a body which writes the original bytes.
-fn roundtrip<T: NumberedPayload<DecodeError = ParameterError>>(wire: &[u8]) -> T {
-    let body = decode::<T>(wire).expect("valid parameter body");
+fn roundtrip<T>(wire: &[u8]) -> T
+where
+    T: NumberedPayload<DecodeError = ParameterError>
+        + Serialize
+        + DeserializeOwned
+        + std::fmt::Debug
+        + Eq,
+{
+    let [segment] = parse_message(wire)
+        .expect("valid wire")
+        .try_into()
+        .expect("one segment");
+    let body = segment.decode_as::<T>().expect("valid parameter body");
+    assert_eq!(
+        segment.decode_serde_as::<T>().expect("valid serde segment"),
+        body
+    );
     let mut bytes = Vec::new();
     assert!(
         body.encode(&mut MessageWriter::new(&mut bytes), 4, None)
@@ -29,6 +46,11 @@ fn roundtrip<T: NumberedPayload<DecodeError = ParameterError>>(wire: &[u8]) -> T
     body.encode(&mut MessageWriter::new(&mut bytes), 4, Some(3))
         .expect("encodable parameters");
     assert_eq!(bytes, wire);
+    let mut serde_bytes = Vec::new();
+    MessageWriter::new(&mut serde_bytes)
+        .write_payload(4, Some(3), &body)
+        .expect("serde encode");
+    assert_eq!(serde_bytes, bytes);
     body
 }
 
@@ -88,6 +110,15 @@ fn legacy_iban_is_shortened_on_decode() {
     let iban = "1".repeat(35);
     let wire = format!("HIUPD:1:6:1++{iban}+abc+++Meier'");
     let account = decode::<Hiupd6>(wire.as_bytes()).expect("legacy IBAN");
+    let parsed = parse_message(wire.as_bytes()).expect("valid wire");
+    assert_eq!(
+        from_body::<Hiupd6>(&parsed[0]).expect("legacy IBAN"),
+        account
+    );
+    assert_eq!(
+        to_body(&account).expect("serde encode"),
+        format!("++{}+abc+++Meier", &iban[..34]).as_bytes()
+    );
     assert_eq!(account.iban.as_ref().expect("IBAN").as_str(), &iban[..34]);
     let mut bytes = Vec::new();
     account
@@ -114,15 +145,20 @@ fn account_extension_after_transaction_slots() {
 #[test]
 fn rejects_unsupported_layouts_and_invalid_fields() {
     /// Checks each malformed fixture against its concrete layout.
-    fn reject<T: SegmentPayload>(fixtures: &[&str]) {
+    fn reject<T: SegmentPayload + DeserializeOwned>(fixtures: &[&str]) {
         for wire in fixtures {
             assert!(decode::<T>(wire.as_bytes()).is_err(), "accepted {wire}");
+            let parsed = parse_message(wire.as_bytes()).expect("valid wire syntax");
+            let segment = &parsed[0];
+            assert!(segment.decode_serde_as::<T>().is_err(), "accepted {wire}");
         }
     }
     reject::<Hibpa3>(&[
         "HIBPA:1:2:1+3+280:10020030+Bank+1+1+300'",
         "HIBPA:1:3:1+3+280:10020030+Bank+1+4+300'",
         "HIBPA:1:3:1+3+280:10020030+Bank+1+1+300:030'",
+        "HIBPA:1:3:1+3+280:10020030+Bank+1+@1@1+300'",
+        "HIBPA:1:3:1+3+280:10020030+Bank+1+1+300+0+0+0+1'",
     ]);
     reject::<Hiupa4>(&[
         "HIUPA:1:3:1+abc+2+0'",
@@ -142,6 +178,8 @@ fn rejects_unsupported_layouts_and_invalid_fields() {
         "HIUPD:1:6:1+++id+++Holder+++T:1200,00:EUR'",
         "HIUPD:1:6:1+++id+++Holder+++T:2,:EUR+HKSAL:1:E'",
         "HIUPD:1:6:1+++id+++Holder++++HKSAL:1+short extension'",
+        "HIUPD:1:6:1+++id+++Holder++++HKSAL:1++HKCCS:0'",
+        "HIUPD:1:6:1+++id+++Holder++++HKSAL:@1@1'",
     ]);
 }
 
@@ -150,6 +188,7 @@ fn rejects_unsupported_layouts_and_invalid_fields() {
 fn concrete_user_decoder_checks_schema() {
     for wire in ["HIUPA:1:3:1+abc+2+0'", "HIBPA:1:4:1+abc+2+0'"] {
         let parsed = parse_message(wire.as_bytes()).expect("valid wire syntax");
+        assert!(parsed[0].decode_serde_as::<Hiupa4>().is_err());
         assert!(matches!(
             parsed[0].decode_as::<Hiupa4>(),
             Err(DecodeError::WrongLayout { .. })
@@ -162,9 +201,28 @@ fn concrete_user_decoder_checks_schema() {
 fn outbound_errors_preserve_prior_segments() {
     let mut user = decode::<Hiupa4>(b"HIUPA:1:4:1+abc+1+0'").expect("valid UPD");
     user.name = Some("a".repeat(36));
+    assert!(to_body(&user).is_err());
     let mut bytes = b"prefix".to_vec();
     assert!(
         user.encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
+            .is_err()
+    );
+    assert_eq!(bytes, b"prefix");
+
+    let mut bank = decode::<Hibpa3>(b"HIBPA:1:3:1+3+280:10020030+Bank+1+1+300'").expect("bank");
+    bank.languages.clear();
+    assert!(to_body(&bank).is_err());
+    assert!(
+        bank.encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
+            .is_err()
+    );
+
+    let mut account = decode::<Hiupd6>(b"HIUPD:1:6:1+++id+++Holder'").expect("account");
+    account.account_type = Some(0);
+    assert!(to_body(&account).is_err());
+    assert!(
+        account
+            .encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
             .is_err()
     );
     assert_eq!(bytes, b"prefix");

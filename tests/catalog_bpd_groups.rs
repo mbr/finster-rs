@@ -8,7 +8,7 @@ use finster::{
     catalog::{CatalogError, parameters},
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    wire::ParsedSegment,
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 
 /// Checks that this layout, not merely its header, rejected the fixture.
@@ -31,6 +31,8 @@ struct Group {
     check: fn(&ParsedSegment, &[bool], &str),
     /// Checks malformed fields and missing references.
     rejects: fn(&ParsedSegment) -> bool,
+    /// Checks the independent Serde decoder on malformed segments.
+    serde_rejects: fn(&ParsedSegment) -> bool,
 }
 
 /// Binds a PDF row list to its typed fields without using codec metadata.
@@ -40,10 +42,18 @@ macro_rules! group {
             check: |parsed, flags, packet| {
                 let body = parsed.decode_as::<parameters::$variant>().expect("valid parameters");
                 assert_eq!(&[$(body.$field),+], flags, "{packet} {:?}", &[$(stringify!($field)),+]);
-                assert_eq!(body.encode(7, Some(5)).expect("encode parameters"), packet.as_bytes());
+                let legacy = body.encode(7, Some(5)).expect("encode parameters");
+                let mut framed = Vec::new();
+                let mut writer = MessageWriter::new(&mut framed);
+                assert!(writer.write_payload(7, None, &body).is_err());
+                writer.write_payload(7, Some(5), &body).expect("encode Serde parameters");
+                assert_eq!(framed, legacy, "{packet}");
+                assert_eq!(framed, packet.as_bytes());
+                assert_eq!(parsed.decode_serde_as::<parameters::$variant>().expect("decode Serde parameters"), body);
                 assert_eq!(body.encode(7, None), Err(CatalogError), "{packet}");
             },
             rejects: rejects::<parameters::$variant>,
+            serde_rejects: |s| s.decode_serde_as::<parameters::$variant>().is_err(),
         }
     };
 }
@@ -301,7 +311,9 @@ fn decoding_groups_requires_a_reference() {
     for g in GROUPS {
         let flags = vec!["J"; g.names.len()].join(":");
         let packet = format!("{}:7:{}+2+1+3+{flags}'", g.id, g.version);
-        assert!((g.rejects)(&parse(&packet)), "{packet}");
+        let parsed = parse(&packet);
+        assert!((g.rejects)(&parsed), "{packet}");
+        assert!((g.serde_rejects)(&parsed), "{packet}");
     }
 }
 
@@ -326,7 +338,9 @@ fn malformed_groups_are_rejected() {
         }
         for tail in tails {
             let packet = format!("{prefix}{tail}'");
-            assert!((g.rejects)(&parse(&packet)), "accepted {packet}");
+            let parsed = parse(&packet);
+            assert!((g.rejects)(&parsed), "accepted {packet}");
+            assert!((g.serde_rejects)(&parsed), "Serde accepted {packet}");
         }
     }
 }

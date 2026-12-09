@@ -165,13 +165,24 @@ mod tests {
     /// Reads a fixture through the wire lexer to retain binary framing.
     fn decode(bytes: &[u8]) -> Result<Hnshk4, DecodeError<SecurityError>> {
         let segments = parse_message(bytes).expect("lexically valid fixture");
-        segments[0].decode_as()
+        let legacy = segments[0].decode_as();
+        let derived = crate::serde::de::from_body::<Hnshk4>(&segments[0]);
+        assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
+        legacy
     }
 
     /// Writes the payload with a fresh segment header.
     fn encode(header: &Hnshk4) -> Result<Vec<u8>, WriteError> {
         let mut bytes = Vec::new();
-        MessageWriter::new(&mut bytes).append_segment("HNSHK", 2, 4, |seg| header.write(seg))?;
+        let derived = crate::serde::ser::to_body(header);
+        let legacy =
+            MessageWriter::new(&mut bytes).append_segment("HNSHK", 2, 4, |seg| header.write(seg));
+        assert_eq!(legacy.is_ok(), derived.is_ok());
+        legacy?;
+        assert_eq!(
+            derived.expect("valid body"),
+            &bytes[b"HNSHK:2:4".len()..bytes.len() - 1]
+        );
         Ok(bytes)
     }
 

@@ -3,6 +3,9 @@
 //! For `HITAUS` v3 the PIN/TAN C.3.2 header table repeats v2. The
 //! segment index F and the referenced parameter group both identify v3.
 
+mod order;
+pub(super) mod parameters;
+
 use std::borrow::Cow;
 
 use jiff::civil::Date;
@@ -123,6 +126,27 @@ macro_rules! payloads {
             pub registration: generator::Registration,
         }
 
+        impl ::serde::Serialize for $order {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.registration
+                    .to_body(generator::Version::$v)
+                    .map_err(::serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $order {
+            fn deserialize<D: ::serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<Self, D::Error> {
+                let body = $crate::serde::value::Body::deserialize(deserializer)?;
+                Ok(Self {
+                    registration: generator::Registration::from_body(body, generator::Version::$v)
+                        .map_err(::serde::de::Error::custom)?,
+                })
+            }
+        }
+
         impl $crate::segments::SegmentPayload for $order {
             type DecodeError = SecurityError;
             const TYPE: &'static str = "HKTAU";
@@ -149,6 +173,27 @@ macro_rules! payloads {
             pub job: $crate::field::job::JobParameters,
             /// Registration-specific settings.
             pub requirements: generator::Requirements,
+        }
+
+        impl ::serde::Serialize for $params {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                generator::parameters::serialize(
+                    &self.job,
+                    &self.requirements,
+                    generator::Version::$v,
+                    serializer,
+                )
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $params {
+            fn deserialize<D: ::serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<Self, D::Error> {
+                let (job, requirements) =
+                    generator::parameters::deserialize(generator::Version::$v, deserializer)?;
+                Ok(Self { job, requirements })
+            }
         }
 
         impl $crate::segments::SegmentPayload for $params {

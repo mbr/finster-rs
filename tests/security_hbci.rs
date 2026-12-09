@@ -7,6 +7,7 @@ use finster::{
         hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, KeyName},
     },
     segments::{DecodeError, Segment, SegmentPayload},
+    serde::{de::from_body, ser::to_body},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -20,19 +21,30 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Writes the decoded payload under its transmitted number and reference.
-fn roundtrip<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) -> T {
+fn roundtrip<T>(wire: &[u8]) -> T
+where
+    T: SegmentPayload<DecodeError = SecurityError> + serde::Serialize + serde::de::DeserializeOwned,
+{
     let s = parsed(wire);
     let value = s.decode_as::<T>().expect("decode fixture");
-    let mut out = Vec::new();
-    let mut writer = MessageWriter::new(&mut out);
-    let mut seg = match s.reference() {
-        Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
-        None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
+    let start = wire.iter().position(|&b| b == b'+').expect("body");
+    assert_eq!(
+        to_body(&value).expect("Serde encode"),
+        &wire[start..wire.len() - 1]
+    );
+    let independent: T = from_body(&s).expect("Serde decode");
+    for payload in [&value, &independent] {
+        let mut out = Vec::new();
+        let mut writer = MessageWriter::new(&mut out);
+        let mut seg = match s.reference() {
+            Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
+            None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
+        }
+        .expect("write header");
+        payload.write(&mut seg).expect("write body");
+        drop(seg);
+        assert_eq!(out, wire);
     }
-    .expect("write header");
-    value.write(&mut seg).expect("write body");
-    drop(seg);
-    assert_eq!(out, wire);
     value
 }
 
@@ -56,6 +68,21 @@ fn independent_segment_fixtures() {
     roundtrip::<Hiisa3>(b"HIISA:6:3:4+1+D?+1+12+224+280:12345678:bank:V:2:1+5:18:10:@2@\xfe\xff:12:@3@\x01\x00\x01:13'");
     roundtrip::<Hkssp3>(b"HKSSP:5:3+2+130+RAH:9+280:12345678:customer:S:4:2+501'");
     roundtrip::<Hkssp3>(b"HKSSP:5:3+2+130+RAH:7+280:12345678:customer:S:4:2+999++1:@1@x'");
+    let without_timestamp = parsed(b"HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+501+'");
+    assert!(
+        without_timestamp
+            .decode_as::<Hkssp3>()
+            .expect("legacy")
+            .effective
+            .is_none()
+    );
+    assert!(
+        without_timestamp
+            .decode_serde_as::<Hkssp3>()
+            .expect("Serde")
+            .effective
+            .is_none()
+    );
     roundtrip::<Hissp3>(
         b"HISSP:6:3:5+1+dialog+9999+231+280:12345678:personal:S:4:2+1+6:20240229:235959'",
     );
@@ -79,6 +106,12 @@ fn constructs_key_request() {
         profile: 9,
         certificate: None,
     };
+    let mut padded = body.clone();
+    padded.name.owner = sec::Secret::new(" b:ank ".into());
+    assert_eq!(
+        to_body(&padded).expect("encode padded owner"),
+        b"+2+124+RAH:9+280:12345678:b?:ank:S:999:999"
+    );
     let mut out = Vec::new();
     Segment::new(7, body)
         .write_to(&mut MessageWriter::new(&mut out))
@@ -96,6 +129,10 @@ fn bounds_policy_repetitions() {
         ] {
             let wire = format!("HICERS:6:1:4+1+0+0+0:N:J:J:J{suffix}'");
             assert_eq!(
+                parsed(wire.as_bytes()).decode_serde_as::<Hicers1>().is_ok(),
+                count == 9
+            );
+            assert_eq!(
                 parsed(wire.as_bytes()).decode_as::<Hicers1>().is_ok(),
                 count == 9
             );
@@ -104,8 +141,12 @@ fn bounds_policy_repetitions() {
 }
 
 /// Requires a concrete decoder to reject each malformed fixture.
-fn reject<T: SegmentPayload>(fixtures: &[&str]) {
+fn reject<T: SegmentPayload + serde::de::DeserializeOwned>(fixtures: &[&str]) {
     for wire in fixtures {
+        assert!(
+            parsed(wire.as_bytes()).decode_serde_as::<T>().is_err(),
+            "Serde accepted {wire}"
+        );
         assert!(
             parsed(wire.as_bytes()).decode_as::<T>().is_err(),
             "accepted {wire}"
@@ -117,6 +158,7 @@ fn reject<T: SegmentPayload>(fixtures: &[&str]) {
 #[test]
 fn rejects_malformed_segments() {
     reject::<Hkisa3>(&[
+        "HKISA:4:3+2+124+RAH:10+280:12345678:bank:V:999:99+'",
         "HKISA:4:2+2+124+RAH:9+280:12345678:u:V:1:1'",
         "HKISA:4:3:1+2+124+RAH:9+280:12345678:u:V:1:1'",
         "HKISA:4:3+1+124+RAH:9+280:12345678:u:V:1:1'",
@@ -135,7 +177,11 @@ fn rejects_malformed_segments() {
         "HKSAK:5:3+2+112+RAH:7+280:12345678:u:V:1:1+5:18:10:y:12:@3@\x01\x00\x01:13'",
         "HKSAK:5:3+2+112+RAH:7+280:12345678:u:V:1:1+5:18:10:@1@x:12:@1@z:13'",
     ]);
+    reject::<Hiisa3>(&[
+        "HIISA:6:3:4+1+D+12+224+280:12345678:b:V:2:1+5:18:10:@1@x:12:@3@\x01\x00\x01:12'",
+    ]);
     reject::<Hkssp3>(&[
+        "HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+501++'",
         "HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+502'",
         "HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+501+6:20230229'",
         "HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+501+6::130000'",
@@ -165,6 +211,10 @@ fn enforces_binary_limits_and_redacts_values() {
             "X".repeat(size)
         );
         assert_eq!(
+            parsed(wire.as_bytes()).decode_serde_as::<Hkisa3>().is_ok(),
+            size == 4096
+        );
+        assert_eq!(
             parsed(wire.as_bytes()).decode_as::<Hkisa3>().is_ok(),
             size == 4096
         );
@@ -173,6 +223,10 @@ fn enforces_binary_limits_and_redacts_values() {
         let wire = format!(
             "HKSAK:5:3+2+112+RAH:9+280:12345678:u:V:1:1+5:2:10:@{size}@{}:12:@3@\x01\x00\x01:13'",
             "X".repeat(size)
+        );
+        assert_eq!(
+            parsed(wire.as_bytes()).decode_serde_as::<Hksak3>().is_ok(),
+            size == 512
         );
         assert_eq!(
             parsed(wire.as_bytes()).decode_as::<Hksak3>().is_ok(),
@@ -187,6 +241,7 @@ fn enforces_binary_limits_and_redacts_values() {
     assert!(!debug.contains("private"));
     assert!(!debug.contains("112, 114, 105"));
     value.name.version = 1000;
+    assert!(to_body(&value).is_err());
     let mut out = b"prefix".to_vec();
     assert!(
         Segment::new(4, value)

@@ -2,6 +2,8 @@
 //! (C.9). Response header references bind to the current request; a report's
 //! body refers to the earlier message whose status was requested.
 
+mod body;
+
 use jiff::civil::{Date, Time};
 
 use super::{
@@ -107,7 +109,8 @@ fn date_bytes(value: Date) -> Result<String, WriteError> {
 }
 
 /// Requests status entries within optional date and pagination limits.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "body::Request")]
 pub struct Hkpro4 {
     /// Inclusive first date.
     pub from: Option<Date>,
@@ -120,7 +123,8 @@ pub struct Hkpro4 {
 }
 
 /// Reports a single status of a message or order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "body::Report")]
 pub struct Hipro4 {
     /// Original customer message, not the current status request.
     pub original: MessageReference,
@@ -141,11 +145,12 @@ impl Hipro4 {
 }
 
 /// Signals that the client is still active.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Hklif1;
 
 /// Describes the bank's status request limits.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
 pub struct Hipros4 {
     /// Job limits advertised for status requests.
     pub parameters: JobParameters,

@@ -15,9 +15,12 @@
 //! # Ok::<(), finster::field::Error>(())
 //! ```
 
+mod account_serde;
 pub mod job;
 
 use std::{fmt, str::FromStr};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::wire::writer::WireText;
 
@@ -127,12 +130,48 @@ impl fmt::Display for Decimal {
     }
 }
 
+/// Deserializes a text element through its domain syntax check.
+macro_rules! deserialize_text {
+    ($name:ident) => {
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer)?
+                    .parse()
+                    .map_err(de::Error::custom)
+            }
+        }
+    };
+}
+
+deserialize_text!(Decimal);
+
+impl Serialize for Decimal {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// Represents a validated code or identifier as a single text element.
+macro_rules! text_field {
+    ($name:ident) => {
+        deserialize_text!($name);
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    };
+}
+
 /// Defines a fixed-width ASCII code with no registry lookup.
 macro_rules! code {
     ($(#[$doc:meta])* $name:ident, $check:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name([u8; 3]);
+
+        text_field!($name);
 
         impl $name {
             /// Borrows the three-character wire representation.
@@ -176,6 +215,9 @@ impl CountryCode {
 }
 
 /// A FinTS institution identifier (`kik` version 1).
+///
+/// Serde represents the country and optional national code as one group when
+/// embedded in a body. Country-specific checks belong to the segment profile.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct BankId {
     /// Country whose national identification scheme applies.
@@ -204,7 +246,9 @@ impl BankId {
 
 /// A domestic account or custody account at a financial institution.
 ///
-/// The enclosing segment version determines how these fields are laid out.
+/// The default Serde group orders the number, subaccount, bank country, and
+/// national bank code as four element positions. Segment versions with a
+/// different layout must supply their own representation.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct NationalAccount {
     /// Bank-assigned account number, retaining leading zeros.
@@ -216,7 +260,7 @@ pub struct NationalAccount {
 }
 
 /// An unsigned magnitude denominated in a currency, without quantization.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Amount {
     /// Magnitude in units of the currency.
     pub value: Decimal,
@@ -230,6 +274,8 @@ macro_rules! identifier {
         $(#[$doc])*
         #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(String);
+
+        text_field!($name);
 
         impl $name {
             /// Borrows the unescaped data element text.

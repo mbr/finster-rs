@@ -1,5 +1,7 @@
 //! Version-one Secoder bank parameter segments (Secoder B.3, B.5 and E).
 
+mod body;
+
 use std::collections::HashMap;
 
 use super::{
@@ -261,9 +263,29 @@ mod tests {
     }
 
     /// Checks the typed fields and exact bank segment encoding.
-    fn fixture<T: SegmentPayload<DecodeError = SecurityError> + PartialEq>(wire: &[u8], value: T) {
+    fn fixture<T>(wire: &[u8], value: T)
+    where
+        T: SegmentPayload<DecodeError = SecurityError>
+            + PartialEq
+            + ::serde::Serialize
+            + ::serde::de::DeserializeOwned,
+    {
+        let prefix = format!("{}:3:1:2", T::TYPE);
+        assert_eq!(
+            crate::serde::ser::to_body(&value).expect("serialize parameters"),
+            wire.strip_prefix(prefix.as_bytes())
+                .expect("header")
+                .strip_suffix(b"'")
+                .expect("terminator")
+        );
         let parsed = parse_message(wire).expect("wire fixture");
         assert!(parsed[0].decode_as::<T>().expect("parameters") == value);
+        assert!(
+            parsed[0]
+                .decode_serde_as::<T>()
+                .expect("derived parameters")
+                == value
+        );
         let mut out = Vec::new();
         value
             .write(
@@ -283,6 +305,7 @@ mod tests {
             display_table: "1;;;Label".into(),
             rules: vec!["HKUEB;1;N;811;1".into(), "HKUEB;1;N;811;2".into()],
         };
+        assert!(crate::serde::ser::to_body(&value).is_err());
         let mut out = b"prefix".to_vec();
         assert!(
             MessageWriter::new(&mut out)
@@ -310,7 +333,9 @@ mod tests {
             let parsed = parse_message(format!("{wire}'").as_bytes()).expect("valid wire");
             assert!(
                 parsed[0].decode_as::<Hiazss1>().is_err()
-                    && parsed[0].decode_as::<Hiviss1>().is_err(),
+                    && parsed[0].decode_as::<Hiviss1>().is_err()
+                    && parsed[0].decode_serde_as::<Hiazss1>().is_err()
+                    && parsed[0].decode_serde_as::<Hiviss1>().is_err(),
                 "{wire}"
             );
         }

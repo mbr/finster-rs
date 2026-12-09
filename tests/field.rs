@@ -1,5 +1,12 @@
 //! Public FinTS field syntax and representation checks.
 
+#[path = "field/account_serde.rs"]
+mod account_serde;
+#[path = "field/job_serde.rs"]
+mod job_serde;
+#[path = "field/scalar_serde.rs"]
+mod scalar_serde;
+
 use finster::field::{Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Error, Iban};
 
 /// Canonical wire decimals retain their value and their exact spelling.

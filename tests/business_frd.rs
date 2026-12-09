@@ -6,6 +6,7 @@ use finster::{
     parse_message,
     schema::layouts::Hkfrd2,
     segments::DecodeError,
+    serde::{de::from_body, ser::to_body},
 };
 
 /// Parses one literal wire fixture before applying the business layout.
@@ -58,6 +59,29 @@ fn independent_typed_and_wire_fixtures_agree() {
     assert_eq!(years.continuation, None);
 }
 
+/// Compares both decoders and the exact canonical body from each encoder.
+#[test]
+fn serde_matches_legacy_layout() {
+    for wire in [
+        &b"HKFRD:3:4+280:10020030+99+N+00?+ab\xe4+9999++2021++2024++++++2025'"[..],
+        b"HKFRD:3:4'",
+        b"HKFRD:3:4+++++++++++++++'",
+        b"HKFRD:3:4+840:+0+J'",
+        b"HKFRD:3:4++++++2001+2002+2003+2004+2005+2006+2007+2008+2009'",
+    ] {
+        let parsed = parse_message(wire).expect("wire");
+        let old = decode(wire).expect("valid legacy body");
+        let new = from_body::<Hkfrd4>(&parsed[0]).expect("valid serde body");
+        assert_eq!(new, old);
+        let encoded = encode(&old, 3, None).expect("legacy encoding");
+        let body = encoded
+            .strip_prefix(b"HKFRD:3:4")
+            .and_then(|b| b.strip_suffix(b"'"))
+            .expect("segment framing");
+        assert_eq!(to_body(&new).expect("serde encoding"), body);
+    }
+}
+
 /// Uses an older generated layout's bank identifier in a handwritten request.
 #[test]
 fn shares_bank_identifier_across_layouts() {
@@ -90,6 +114,10 @@ fn malformed_requests_are_not_reinterpreted() {
         b"HKFRD:1:4+280'",
         b"HKFRD:1:4+056:123'",
         b"HKFRD:1:4+280:12345678:9'",
+        b"HKFRD:1:4+:12345678'",
+        b"HKFRD:1:4+@3@840'",
+        b"HKFRD:1:4++++ padded'",
+        b"HKFRD:1:4++++++@0@'",
         b"HKFRD:1:4++++a:b'",
         b"HKFRD:1:4++++@1@1'",
         b"HKFRD:1:4:2'",
@@ -97,6 +125,8 @@ fn malformed_requests_are_not_reinterpreted() {
         b"HIFRD:1:4'",
     ] {
         assert!(decode(wire).is_err(), "{wire:?}");
+        let parsed = parse_message(wire).expect("wire");
+        assert!(parsed[0].decode_serde_as::<Hkfrd4>().is_err(), "{wire:?}");
     }
 }
 
@@ -126,6 +156,7 @@ fn encoder_refuses_unrepresentable_requests() {
         },
     ] {
         assert!(encode(&body, 1, None).is_err());
+        assert!(to_body(&body).is_err());
     }
     let empty = Hkfrd4::default();
     assert!(encode(&empty, 0, None).is_err());

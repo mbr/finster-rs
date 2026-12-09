@@ -2,6 +2,7 @@
 //! Formals H.1.2 fixes the width of interior optional repetitions: a name
 //! in a signatory slot is never guessed to be the following account purpose.
 
+mod body;
 pub mod codes;
 pub mod contact;
 pub mod details;
@@ -471,6 +472,21 @@ macro_rules! report {
                     return Err(Error::Invalid("KIF excess groups"));
                 }
                 Ok(Self { contract, $($fees,)? })
+            }
+        }
+        impl ::serde::Serialize for $name {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                body::encode(&self.contract, Self::VERSION, report!(@fees self $(, $fees)?))
+                    .map_err(::serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+        impl<'de> ::serde::Deserialize<'de> for $name {
+            fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let groups = crate::serde::value::Body::deserialize(deserializer)?;
+                let (contract, _charges) = body::decode(groups, Self::VERSION)
+                    .map_err(::serde::de::Error::custom)?;
+                Ok(Self { contract, $($fees: _charges,)? })
             }
         }
         impl SegmentPayload for $name {

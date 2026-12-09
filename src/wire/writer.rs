@@ -203,6 +203,29 @@ impl<'a> MessageWriter<'a> {
         Ok(SegmentWriter { out: self.out })
     }
 
+    /// Appends a typed Serde payload under its layout's validated header.
+    ///
+    /// A reference, when required, is supplied by the caller. An encoding
+    /// error leaves previously written segments untouched.
+    pub fn write_payload<T: crate::segments::SegmentPayload + ::serde::Serialize>(
+        &mut self,
+        number: u16,
+        reference: Option<u16>,
+        payload: &T,
+    ) -> Result<(), WriteError> {
+        if !crate::segments::accepts_header::<T>(number, reference)
+            || !payload.matches_header(number, reference)
+        {
+            return Err(WriteError::InvalidHeader);
+        }
+        self.append_with_reference(T::TYPE, number, T::VERSION, reference, |seg| {
+            let body = crate::serde::ser::to_body(payload)
+                .map_err(|_| WriteError::InvalidField("segment body"))?;
+            seg.out.extend_from_slice(&body);
+            Ok(())
+        })
+    }
+
     /// Appends a complete segment, restoring the buffer on encoding errors.
     pub(crate) fn append_segment(
         &mut self,

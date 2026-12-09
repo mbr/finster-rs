@@ -1,13 +1,16 @@
 //! Secoder wire segments. These codecs do not sign, verify or display orders.
 
 mod parameters;
+mod signature;
 
+use ::serde::Deserialize;
 use sec::Secret;
 
 use super::{SecurityError, binary, groups, media::Hihsis1, number, shape, text};
 use crate::{
     field::job::JobParameters,
     segments::SegmentPayload,
+    serde::value::Body,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -69,7 +72,8 @@ pub struct Hkazs1 {
 pub struct Hiazs1;
 
 /// Alternative security procedures offered for particular orders (`HIAZSS:1`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Body")]
 pub struct Hiazss1 {
     /// Bank limits for the parameterized transaction.
     pub header: JobParameters,
@@ -78,7 +82,8 @@ pub struct Hiazss1 {
 }
 
 /// Display metadata and transaction-specific bindings (`HIVISS:1`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Body")]
 pub struct Hiviss1 {
     /// Bank limits for the parameterized transaction.
     pub header: JobParameters,

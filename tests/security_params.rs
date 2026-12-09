@@ -7,8 +7,10 @@ use finster::{
         params::{Hitans6, Hitans7},
     },
     segments::{DecodeError, SegmentPayload},
+    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Two method records; the first has an omitted media count before the repeat.
 const V6: &str = "HITANS:3:6:2+1+1+0+N:J:1:900:1:HHD_1:HHD:1.3.1:Reader:6:1:Code:2048:N:4:N:0:2:J:N:01:0:J::997:2:SMS:mobileTAN::Mobile?+TAN:8:2:SMS?:Code:1:J:3:J:2:0:N:J:00:2:N:9'";
@@ -18,19 +20,37 @@ const V7: &str = "HITANS:3:7:2+999+0+4+J:N:0:901:2:APP_1:Decoupled::Approve:::Ch
 const SINGLE: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
 
 /// Passes each independent fixture through the real wire parser.
-fn unpack<T: SegmentPayload>(wire: &str) -> Result<T, DecodeError<T::DecodeError>> {
+fn unpack<T: DeserializeOwned + SegmentPayload>(
+    wire: &str,
+) -> Result<T, DecodeError<T::DecodeError>> {
     let segments = parse_message(wire.as_bytes()).expect("well-framed fixture");
-    segments[0].decode_as::<T>()
+    let segment = &segments[0];
+    let legacy = segment.decode_as::<T>();
+    assert_eq!(
+        legacy.is_ok(),
+        segment.decode_serde_as::<T>().is_ok(),
+        "acceptance differs: {wire}"
+    );
+    legacy
 }
 
 /// Checks that encoding recreates the fixture, including reference and padding.
-fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(wire: &str) -> T {
+fn fixture<T>(wire: &str) -> T
+where
+    T: DeserializeOwned
+        + Serialize
+        + SegmentPayload<DecodeError = SecurityError>
+        + std::fmt::Debug
+        + Eq,
+{
     let parsed = parse_message(wire.as_bytes()).expect("well-framed fixture");
     let segment = &parsed[0];
     let value = segment.decode_as::<T>().expect("valid HITANS");
+    let derived = segment.decode_serde_as::<T>().expect("valid Serde HITANS");
+    assert_eq!(derived, value);
     let mut bytes = Vec::new();
     let mut writer = MessageWriter::new(&mut bytes);
-    value
+    derived
         .write(
             &mut writer
                 .segment_with_reference(
@@ -43,6 +63,24 @@ fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(wire: &str) -> T {
         )
         .expect("write");
     assert_eq!(bytes, wire.as_bytes());
+    let legacy_wire = parse_message(&bytes).expect("legacy encoding");
+    assert_eq!(
+        legacy_wire[0]
+            .decode_serde_as::<T>()
+            .expect("Serde reads legacy encoding"),
+        value
+    );
+    let (header, _) = wire.split_once('+').expect("fixture body");
+    let body = to_body(&value).expect("Serde writes legacy value");
+    let serde_wire = [header.as_bytes(), &body, b"'"].concat();
+    assert_eq!(serde_wire, bytes);
+    let parsed = parse_message(&serde_wire).expect("Serde encoding");
+    assert_eq!(
+        parsed[0]
+            .decode_as::<T>()
+            .expect("legacy reads Serde encoding"),
+        derived
+    );
     value
 }
 
@@ -65,6 +103,9 @@ fn v6_methods_and_restrictions() {
         ("997:2", "900:2"),
         ("2048:", "2049:"),
         ("2048:", "0:"),
+        ("N:J:1:", "N:J:@1@1:"),
+        ("N:J:1:", "Y:J:1:"),
+        ("+1+1+0+", "+01+1+0+"),
         (":01:", ":1:"),
         ("Code:2048", "@4@Code:2048"),
         ("SMS:mobileTAN::Mobile", "SMS:mobileTAN:@0@:Mobile"),
@@ -162,6 +203,7 @@ fn header_must_match() {
         unpack::<Hitans6>(V7),
         Err(DecodeError::WrongLayout { .. })
     ));
+    assert!(unpack::<Hitans6>(&V6.replacen(":2+", "+", 1)).is_err());
     assert!(matches!(
         unpack::<Hitans7>(&V7.replacen(":2+", "+", 1)),
         Err(DecodeError::Payload(SecurityError::Field(
@@ -173,8 +215,23 @@ fn header_must_match() {
 /// Rejects invalid constructed parameters before writing any body fields.
 #[test]
 fn write_validates_before_emitting_fields() {
+    let mut six = unpack::<Hitans6>(V6).expect("valid fixture");
+    six.methods[0].scheme = Some("App".into());
+    assert!(to_body(&six).is_err());
+    let mut buf = Vec::new();
+    let mut writer = MessageWriter::new(&mut buf);
+    assert!(
+        six.write(
+            &mut writer
+                .segment_with_reference(Hitans6::TYPE, 3, Hitans6::VERSION, 2)
+                .expect("valid header")
+        )
+        .is_err()
+    );
+    assert_eq!(buf, b"HITANS:3:6:2'");
     let mut ad = unpack::<Hitans7>(V7).expect("valid fixture");
     ad.methods[1].name = "invalid\nname".into();
+    assert!(to_body(&ad).is_err());
     let mut bytes = Vec::new();
     {
         let mut writer = MessageWriter::new(&mut bytes);

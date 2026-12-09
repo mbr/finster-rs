@@ -4,8 +4,12 @@
 //! declared size and message numbers, check the reply's request reference,
 //! and match its synchronization data against the request mode and profile.
 
+mod body;
+
+use serde::{Deserialize, Serialize};
+
 use crate::{
-    segments::SegmentPayload,
+    segments::{SegmentPayload, SerdeSegmentPayload},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WireText, WriteError},
@@ -24,16 +28,19 @@ pub enum EnvelopeError {
 }
 
 /// Identifies a message within a dialog.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MessageReference {
     /// Bank-assigned dialog identifier when referring to an init request.
+    #[serde(with = "body::identifier")]
     pub dialog_id: String,
     /// Number of the referenced customer message.
+    #[serde(with = "body::msg_num")]
     pub message_number: u16,
 }
 
 /// Declares the message size and identity (`HNHBK:3`, Formals B.5.2).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "body::Header", into = "body::Header")]
 pub struct Hnhbk3 {
     /// Declared size of the complete message in wire bytes.
     pub message_size: u64,
@@ -179,9 +186,10 @@ fn checked_number(n: u16) -> Result<u16, WriteError> {
 }
 
 /// Repeats the message number at the end of the message (`HNHBS:1`, Formals B.5.3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Hnhbs1 {
     /// Number declared in the corresponding header.
+    #[serde(with = "body::msg_num")]
     pub message_number: u16,
 }
 
@@ -210,7 +218,8 @@ impl SegmentPayload for Hnhbs1 {
 }
 
 /// Contains exactly the data associated with one synchronization mode.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "body::Sync", into = "body::Sync")]
 pub enum SyncData {
     /// Assigned identifier for the customer system (mode 0).
     SystemId(String),
@@ -236,11 +245,27 @@ pub struct Hisyn4 {
     pub data: SyncData,
 }
 
+impl SerdeSegmentPayload for Hisyn4 {
+    fn decode_serde_body(segment: &ParsedSegment) -> Result<Self, crate::serde::Error> {
+        Ok(Self {
+            segment_number: segment.seg_num(),
+            reference: segment
+                .reference()
+                .ok_or(crate::serde::Error::Invalid("missing HISYN reference"))?,
+            data: crate::serde::de::from_body(segment)?,
+        })
+    }
+}
+
 impl SegmentPayload for Hisyn4 {
     type DecodeError = EnvelopeError;
 
     const TYPE: &'static str = "HISYN";
     const VERSION: u16 = 4;
+
+    fn matches_header(&self, number: u16, reference: Option<u16>) -> bool {
+        self.segment_number == number && Some(self.reference) == reference
+    }
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         match &self.data {

@@ -13,6 +13,7 @@ use crate::{
     },
 };
 
+mod orders;
 pub mod parameters;
 pub mod result;
 
@@ -94,6 +95,9 @@ pub struct Hkvpp1 {
 
 impl SegmentPayload for Hkvpp1 {
     const TYPE: &'static str = "HKVPP";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         if !(1..=99).contains(&self.report_descriptors.len()) {
@@ -149,14 +153,18 @@ impl SegmentPayload for Hkvpp1 {
 }
 
 /// Confirms the verification result for the accompanying payment order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
 pub struct Hkvpa1 {
     /// Identifier from the corresponding bank result.
+    #[serde(with = "crate::extensions::binary")]
     pub vop_id: Vec<u8>,
 }
 
 impl SegmentPayload for Hkvpa1 {
     const TYPE: &'static str = "HKVPA";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_binary(seg, &self.vop_id)
@@ -175,11 +183,14 @@ impl SegmentPayload for Hkvpa1 {
 }
 
 /// Opts out of verification for an eligible batch payment.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
 pub struct Hkvoo1;
 
 impl SegmentPayload for Hkvoo1 {
     const TYPE: &'static str = "HKVOO";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
         Ok(())
@@ -196,16 +207,21 @@ impl SegmentPayload for Hkvoo1 {
 }
 
 /// Acknowledges an opt-out request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
 pub struct Hivoo1 {
     /// Identifier bound to the original payment order.
+    #[serde(with = "crate::extensions::binary")]
     pub vop_id: Vec<u8>,
     /// Bank disclosure for the user authorizing the opt-out.
+    #[serde(with = "crate::extensions::OptionalText::<65535>")]
     pub disclosure: Option<String>,
 }
 
 impl SegmentPayload for Hivoo1 {
     const TYPE: &'static str = "HIVOO";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_binary(seg, &self.vop_id)?;

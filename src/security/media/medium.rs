@@ -8,6 +8,7 @@ use sec::Secret;
 use crate::{
     field::CountryCode,
     security::{SecurityError, number, shape, tan::Account, text},
+    serde::value::{Element, Group},
     wire::{
         ParsedSegment,
         writer::{DegWriter, WireText},
@@ -95,13 +96,34 @@ pub(super) fn decode(s: &ParsedSegment, g: usize, version: u16) -> Result<Medium
         position(slot)?
             .map(|i| {
                 let d = text(s, g, i, 8)?;
-                if d.len() != 8 || !d.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err(SecurityError::Field("medium date"));
-                }
-                Date::strptime("%Y%m%d", &d).map_err(|_| SecurityError::Field("medium date"))
+                medium_date(&d)
             })
             .transpose()
     };
+    let class = text(s, g, 0, 1)?
+        .parse()
+        .map_err(|_| SecurityError::Field("medium class"))?;
+    let status = number(s, g, 1, 1)? as u16;
+    medium_from_slots(version, class, status, secret, num, date)
+}
+
+/// Parses a fixed-width calendar date.
+fn medium_date(d: &str) -> Result<Date, SecurityError> {
+    if d.len() != 8 || !d.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(SecurityError::Field("medium date"));
+    }
+    Date::strptime("%Y%m%d", d).map_err(|_| SecurityError::Field("medium date"))
+}
+
+/// Assembles a medium from typed slots in version-five dictionary order.
+fn medium_from_slots(
+    version: u16,
+    class: char,
+    status: u16,
+    secret: impl Fn(usize) -> Result<Option<Secret<String>>, SecurityError>,
+    num: impl Fn(usize) -> Result<Option<u16>, SecurityError>,
+    date: impl Fn(usize) -> Result<Option<Date>, SecurityError>,
+) -> Result<Medium, SecurityError> {
     let sms_account = Account {
         iban: secret(16)?,
         bic: secret(17)?,
@@ -114,11 +136,8 @@ pub(super) fn decode(s: &ParsedSegment, g: usize, version: u16) -> Result<Medium
         .into_iter()
         .any(Option::is_some);
     let entry = Medium {
-        class: text(s, g, 0, 1)?
-            .chars()
-            .next()
-            .ok_or(SecurityError::Field("medium class"))?,
-        status: number(s, g, 1, 1)? as u16,
+        class,
+        status,
         security_function: num(2)?,
         card_number: secret(3)?,
         card_sequence: secret(4)?,
@@ -248,6 +267,69 @@ impl Medium {
         self.fields(version).map(|_| ())
     }
 
+    /// Projects the medium into a version-specific Serde group.
+    pub(super) fn to_group(&self, version: u16) -> Result<Group, SecurityError> {
+        let fields = self.fields(version)?;
+        let end = fields
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(0, |i| i + 1);
+        let elements = fields
+            .into_iter()
+            .zip(SINCE)
+            .take(end)
+            .filter(|(_, since)| *since <= version)
+            .map(|(field, _)| field.map_or(Element::Omitted, |s| Element::Text(s.into_owned())))
+            .collect();
+        Ok(Group(elements))
+    }
+
+    /// Reads a version-specific Serde group with optional trailing slots.
+    pub(super) fn from_group(group: Group, version: u16) -> Result<Self, SecurityError> {
+        if !(1..=5).contains(&version) {
+            return Err(SecurityError::Field("media version"));
+        }
+        let slots = (0..SINCE.len()).filter(|&i| SINCE[i] <= version);
+        if !(2..=slots.clone().count()).contains(&group.0.len()) {
+            return Err(SecurityError::Field("element count"));
+        }
+        let mut fields: [Option<String>; SINCE.len()] = Default::default();
+        for (i, element) in slots.zip(group.0) {
+            fields[i] = match element {
+                Element::Text(s) => Some(s),
+                Element::Omitted => None,
+                Element::Binary(_) => return Err(SecurityError::Field("binary medium field")),
+            };
+        }
+        let class = fields[0]
+            .as_deref()
+            .and_then(|s| s.parse().ok())
+            .ok_or(SecurityError::Field("medium class"))?;
+        let num = |i: usize| {
+            fields[i]
+                .as_deref()
+                .map(|s| {
+                    if s.len() > WIDTH[i]
+                        || (s.len() > 1 && s.starts_with('0'))
+                        || !s.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        return Err(SecurityError::Field("number"));
+                    }
+                    s.parse().map_err(|_| SecurityError::Field("number"))
+                })
+                .transpose()
+        };
+        let status = num(1)?.ok_or(SecurityError::Field("number"))?;
+        medium_from_slots(
+            version,
+            class,
+            status,
+            |i| Ok(fields[i].clone().map(Secret::new)),
+            num,
+            |i| fields[i].as_deref().map(medium_date).transpose(),
+        )
+    }
+
     /// Writes a validated medium, omitting only trailing unoccupied slots.
     pub(super) fn write(
         &self,
@@ -283,4 +365,42 @@ fn account_fields(a: &Account) -> [&Option<Secret<String>>; 6] {
 /// Borrows sensitive text for validation or immediate wire encoding.
 fn borrow_secret(value: &Option<Secret<String>>) -> Option<Cow<'_, str>> {
     value.as_ref().map(|s| Cow::Borrowed(s.reveal().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Element, Group, Medium};
+
+    /// Checks the compact list-medium layout and preservation of identifier zeros.
+    #[test]
+    fn version_one_list_group() {
+        let group = Group(vec![
+            Element::Text("L".into()),
+            Element::Text("1".into()),
+            Element::Omitted,
+            Element::Omitted,
+            Element::Text("007".into()),
+            Element::Omitted,
+        ]);
+        let medium = Medium::from_group(group, 1).expect("valid list medium");
+        let id = medium.list_number.as_ref().expect("list number");
+        assert_eq!(id.reveal().as_str(), "007");
+        let group = medium.to_group(1).expect("valid list medium");
+        assert!(
+            matches!(group.0.as_slice(), [Element::Text(c), Element::Text(s),
+            Element::Omitted, Element::Omitted, Element::Text(n)]
+            if c == "L" && s == "1" && n == "007")
+        );
+    }
+
+    /// Rejects a noncanonical security function before numeric normalization.
+    #[test]
+    fn rejects_padded_number() {
+        let group = Group(vec![
+            Element::Text("B".into()),
+            Element::Text("1".into()),
+            Element::Text("0900".into()),
+        ]);
+        assert!(Medium::from_group(group, 5).is_err());
+    }
 }

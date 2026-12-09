@@ -8,11 +8,24 @@ use finster::{
     field::job::{JobParameters, SecurityClass},
     parse_message,
     segments::DecodeError,
+    serde::ser::to_body,
 };
+use serde::{Deserialize, de::value::StrDeserializer};
 
 /// Parses one syntactically valid segment before applying its layout.
 fn decode(wire: &[u8]) -> Result<Hipkss1, DecodeError<Error>> {
-    parse_message(wire).expect("valid FinTS framing")[0].decode_as()
+    let segment = &parse_message(wire).expect("valid FinTS framing")[0];
+    let legacy = segment.decode_as::<Hipkss1>();
+    let derived = segment.decode_serde_as::<Hipkss1>();
+    assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
+    if let Ok(value) = derived {
+        let start = wire.iter().position(|b| *b == b'+').expect("body");
+        assert_eq!(
+            to_body(&value).expect("encode body"),
+            wire[start..wire.len() - 1]
+        );
+    }
+    legacy
 }
 
 /// Constructs a typed choice independently of the parser.
@@ -40,6 +53,24 @@ fn bare_flag_separates_mandatory_lists() {
     assert_eq!(
         encode(&expected, 9, Some(3)).expect("valid parameters"),
         wire
+    );
+}
+
+/// A standalone choice occupies one scalar, not a nested pair.
+#[test]
+fn standalone_choice_uses_first_semicolon() {
+    let wire = b"HIPKSS:9:1:3+1+0+0+N:N:9;A?+B;C:N:1;Y'";
+    let body = decode(wire).expect("valid choices");
+    let scalar = StrDeserializer::<finster::serde::Error>::new("9;A+B;C");
+    assert_eq!(
+        Choice::deserialize(scalar).expect("choice"),
+        body.contact_methods[0]
+    );
+    assert_eq!(body.contact_methods, [choice(9, "A+B;C")]);
+    assert_eq!(encode(&body, 9, Some(3)).expect("legacy choices"), wire);
+    assert_eq!(
+        to_body(&body.contact_methods[0]).expect("valid choice"),
+        b"+9;A?+B;C"
     );
 }
 
@@ -107,6 +138,8 @@ fn repeated_choice_bounds_apply_independently() {
     assert!(encode(&body, 1, None).is_err());
     body.contact_methods[0].label = "\u{20ac}".into();
     assert!(encode(&body, 1, Some(1)).is_err());
+    assert!(to_body(&body).is_err());
     body.contact_methods.clear();
+    assert!(to_body(&body).is_err());
     assert!(encode(&body, 1, Some(1)).is_err());
 }

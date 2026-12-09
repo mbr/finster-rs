@@ -11,6 +11,7 @@ use finster::{
     },
     parse_message,
     segments::DecodeError,
+    serde::ser::to_body,
     wire::writer::WriteError,
 };
 
@@ -79,9 +80,57 @@ fn encode(payload: &Hieues2) -> Result<Vec<u8>, WriteError> {
 fn repeated_handbooks_have_exact_boundaries() {
     assert!(business::encode(&expected(), 5, None).is_err());
     assert_eq!(decode(&wire()).expect("valid fixture"), expected());
+    let fixture = wire();
+    let segments = parse_message(fixture.as_bytes()).expect("lexical fixture");
+    assert_eq!(
+        segments[0]
+            .decode_serde_as::<Hieues2>()
+            .expect("serde decode"),
+        expected()
+    );
+    assert_eq!(
+        to_body(&expected()).expect("serde encode"),
+        fixture
+            .strip_prefix("HIEUES:5:2:3")
+            .and_then(|s| s.strip_suffix('\''))
+            .expect("fixture body")
+            .as_bytes()
+    );
     assert_eq!(
         encode(&expected()).expect("serialize parameters"),
         wire().as_bytes()
+    );
+}
+
+/// Counts unescaped Latin-1 characters, not UTF-8 bytes or wire escapes.
+#[test]
+fn handbook_list_at_latin1_width_limit() {
+    let mut body = expected();
+    body.handbooks[0].reporting_records = vec!["\u{e4}".repeat(14), "+".into()];
+    let legacy = encode(&body).expect("sixteen Latin-1 characters");
+    let payload = legacy
+        .strip_prefix(b"HIEUES:5:2:3")
+        .and_then(|s| s.strip_suffix(b"'"))
+        .expect("framed body");
+    assert_eq!(to_body(&body).expect("serde encode"), payload);
+    let segment = &parse_message(&legacy).expect("valid segment")[0];
+    assert_eq!(segment.decode_as::<Hieues2>().expect("legacy decode"), body);
+    assert_eq!(
+        segment.decode_serde_as::<Hieues2>().expect("serde decode"),
+        body
+    );
+    body.handbooks[0].reporting_records[1].push('+');
+    assert!(encode(&body).is_err());
+    assert!(to_body(&body).is_err());
+}
+
+/// Requires both decoders to reject a lexically valid segment.
+fn reject(wire: &str) {
+    assert!(decode(wire).is_err(), "legacy accepted {wire}");
+    let segments = parse_message(wire.as_bytes()).expect("lexical fixture");
+    assert!(
+        segments[0].decode_serde_as::<Hieues2>().is_err(),
+        "serde accepted {wire}"
     );
 }
 
@@ -96,6 +145,9 @@ fn never_guesses_a_boundary_or_coerces_invalid_fields() {
         ("999+3+4", "999+4+4"),
         ("999+3+4", "999+3+5"),
         ("+999+", "+99:9+"),
+        ("+999+", "+@3@999+"),
+        ("+3+4+", "+@1@3+4+"),
+        ("+3+4+", "+3+@1@4+"),
         ("2006:", "006:"),
         ("12:12500,", "012:12500,"),
         ("12500,:", "12500,00:"),
@@ -106,17 +158,15 @@ fn never_guesses_a_boundary_or_coerces_invalid_fields() {
         ("V;W", "12345678901234567"),
         ("'", "+'"),
     ] {
-        assert!(
-            decode(&fixture.replacen(from, to, 1)).is_err(),
-            "accepted {from} -> {to}"
-        );
+        reject(&fixture.replacen(from, to, 1));
     }
+    reject(&fixture.replace("5:2:3", "5:1:3"));
     assert!(matches!(
         decode(&fixture.replace("5:2:3", "5:1:3")),
         Err(DecodeError::WrongLayout { .. })
     ));
     for compact in ["2006:1:0,", "2006:1:0,::::FR:2009:0:0,", ""] {
-        assert!(decode(&format!("HIEUES:5:2:3+1+1+1+{compact}'")).is_err());
+        reject(&format!("HIEUES:5:2:3+1+1+1+{compact}'"));
     }
 }
 
@@ -125,9 +175,12 @@ fn invalid_typed_parameters_are_not_emitted() {
     let mut body = expected();
     body.handbooks[0].destinations.resize(100, None);
     assert!(encode(&body).is_err());
+    assert!(to_body(&body).is_err());
     body.handbooks[0].destinations.clear();
     body.handbooks[0].instruction_keys.push("10;11".into());
     assert!(encode(&body).is_err());
+    assert!(to_body(&body).is_err());
     body.handbooks.clear();
     assert!(encode(&body).is_err());
+    assert!(to_body(&body).is_err());
 }

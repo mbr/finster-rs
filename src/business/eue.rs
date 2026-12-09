@@ -3,10 +3,13 @@
 //! H.1.2 forbids shortening nested groups: even the final handbook occupies
 //! all 105 positions. Never infer a handbook boundary from a field's value.
 
+use serde::{Deserialize, Serialize, Serializer, ser::Error as _};
+
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::{Amount, Decimal, job::JobParameters},
     segments::SegmentPayload,
+    serde::value::{Body, Element, Group},
     wire::{
         ParsedSegment, RawDe,
         writer::{DegWriter, SegmentWriter, WireText, WriteError},
@@ -47,7 +50,8 @@ pub struct Handbook {
 }
 
 /// Parameters for the euro express transfer order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Body")]
 pub struct Hieues2 {
     /// Per-job bank parameters.
     pub job: JobParameters,
@@ -72,17 +76,26 @@ fn list(bytes: &[u8], max: usize) -> Result<Vec<String>, Error> {
     if bytes.len() > max {
         return Err(Error::Invalid("DTAZV list too long"));
     }
-    if bytes.is_empty() {
+    parse_list(
+        &bytes.iter().copied().map(char::from).collect::<String>(),
+        max,
+    )
+}
+
+/// Parses handbook codes after Latin-1 decoding.
+fn parse_list(text: &str, max: usize) -> Result<Vec<String>, Error> {
+    if text.chars().count() > max {
+        return Err(Error::Invalid("DTAZV list too long"));
+    }
+    if text.is_empty() {
         return Ok(Vec::new());
     }
-    bytes
-        .split(|&b| b == b';')
-        .map(|s| {
-            let token: String = s.iter().copied().map(char::from).collect();
-            if !valid_token(&token) {
+    text.split(';')
+        .map(|token| {
+            if !valid_token(token) {
                 return Err(Error::Invalid("invalid handbook code"));
             }
-            Ok(token)
+            Ok(token.to_owned())
         })
         .collect()
 }
@@ -97,6 +110,12 @@ fn valid_token(token: &str) -> bool {
 
 /// Writes a bounded list as a single Latin-1 text DE.
 fn write_list(out: &mut DegWriter<'_>, items: &[String], max: usize) -> Result<(), WriteError> {
+    out.de(WireText::an(&format_list(items, max)?)?);
+    Ok(())
+}
+
+/// Joins validated codes into one bounded field.
+fn format_list(items: &[String], max: usize) -> Result<String, WriteError> {
     let mut field = String::new();
     let mut len = 0;
     for token in items {
@@ -112,8 +131,7 @@ fn write_list(out: &mut DegWriter<'_>, items: &[String], max: usize) -> Result<(
         }
         field.push_str(token);
     }
-    out.de(WireText::an(&field)?);
-    Ok(())
+    Ok(field)
 }
 
 /// Checks the shape of an alphabetic country or currency identifier.
@@ -124,8 +142,15 @@ fn alpha(code: &str, width: usize) -> bool {
 impl Destination {
     /// Reads the country and optional currency/amount pair (Messages D).
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        Self::parse(
+            std::str::from_utf8(bytes).map_err(|_| Error::Invalid("invalid EUE destination"))?,
+        )
+    }
+
+    /// Splits the composite destination text into country and optional ceiling.
+    fn parse(value: &str) -> Result<Self, Error> {
         let invalid = Error::Invalid("invalid EUE destination");
-        let mut fields = std::str::from_utf8(bytes).map_err(|_| invalid)?.split(';');
+        let mut fields = value.split(';');
         let country = fields
             .next()
             .filter(|s| alpha(s, 2))
@@ -194,8 +219,8 @@ impl Handbook {
         })
     }
 
-    /// Writes all optional positions, including padding before the next edition.
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), WriteError> {
+    /// Checks numeric widths and available country slots before encoding.
+    fn validate(&self) -> Result<(), WriteError> {
         if !(1000..=9999).contains(&self.year)
             || self.max_transfer_records > 9999
             || self.max_instruction_keys.is_some_and(|n| n > 9)
@@ -203,6 +228,12 @@ impl Handbook {
         {
             return Err(WriteError::InvalidField("handbook parameter out of range"));
         }
+        Ok(())
+    }
+
+    /// Writes all optional positions, including padding before the next edition.
+    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
         out.de(self.year)
             .de(self.max_transfer_records)
             .de(self.reporting_threshold.to_string().as_bytes());
@@ -221,6 +252,126 @@ impl Handbook {
             }
         }
         Ok(())
+    }
+}
+
+/// Reads a physical text field without conflating binary and omitted slots.
+fn text(element: &Element) -> Result<&str, Error> {
+    match element {
+        Element::Text(s) => Ok(s),
+        Element::Omitted => Ok(""),
+        Element::Binary(_) => Err(Error::Invalid("unexpected binary data element")),
+    }
+}
+
+/// Reads the only field in a scalar job parameter group.
+fn scalar(group: &Group) -> Result<&str, Error> {
+    let [element] = group.0.as_slice() else {
+        return Err(Error::Invalid("job parameters"));
+    };
+    text(element)
+}
+
+impl TryFrom<Body> for Hieues2 {
+    type Error = Error;
+
+    fn try_from(body: Body) -> Result<Self, Error> {
+        let [max, signatures, class, editions] = body.0.as_slice() else {
+            return Err(Error::Invalid("expected four parameter groups"));
+        };
+        let job_error = |_| Error::Invalid("job parameters");
+        let job = JobParameters::new(
+            num(scalar(max)?.as_bytes(), 3)?,
+            num(scalar(signatures)?.as_bytes(), 1)? as u8,
+            scalar(class)?.parse().map_err(job_error)?,
+        )
+        .map_err(job_error)?;
+        if editions.0.is_empty() || !editions.0.len().is_multiple_of(WIDTH) {
+            return Err(Error::Invalid("invalid nested handbook width"));
+        }
+        let mut handbooks = Vec::new();
+        for fields in editions.0.chunks_exact(WIDTH) {
+            let year = num(text(&fields[0])?.as_bytes(), 4)?;
+            if year < 1000 {
+                return Err(Error::Invalid("short handbook year"));
+            }
+            let keys = text(&fields[5])?;
+            let mut destinations = Vec::new();
+            for field in &fields[6..] {
+                let code = text(field)?;
+                if !code.is_empty() {
+                    destinations.push(Some(Destination::parse(code)?));
+                } else {
+                    destinations.push(None);
+                }
+            }
+            destinations.truncate(
+                destinations
+                    .iter()
+                    .rposition(Option::is_some)
+                    .map_or(0, |i| i + 1),
+            );
+            handbooks.push(Handbook {
+                year,
+                max_transfer_records: num(text(&fields[1])?.as_bytes(), 4)?,
+                reporting_threshold: text(&fields[2])?.parse()?,
+                reporting_records: parse_list(text(&fields[3])?, 16)?,
+                instruction_keys: parse_list(text(&fields[4])?, 64)?,
+                max_instruction_keys: (!keys.is_empty())
+                    .then(|| num(keys.as_bytes(), 1).map(|n| n as u8))
+                    .transpose()?,
+                destinations,
+            });
+        }
+        Ok(Self { job, handbooks })
+    }
+}
+
+/// Represents an empty optional field by its explicit physical slot.
+fn slot(value: String) -> Element {
+    if value.is_empty() {
+        Element::Omitted
+    } else {
+        Element::Text(value)
+    }
+}
+
+impl Serialize for Hieues2 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.handbooks.is_empty() {
+            return Err(S::Error::custom("missing handbook parameters"));
+        }
+        let mut fields = Vec::new();
+        for h in &self.handbooks {
+            h.validate().map_err(S::Error::custom)?;
+            fields.extend([
+                Element::Text(h.year.to_string()),
+                Element::Text(h.max_transfer_records.to_string()),
+                Element::Text(h.reporting_threshold.to_string()),
+                slot(format_list(&h.reporting_records, 16).map_err(S::Error::custom)?),
+                slot(format_list(&h.instruction_keys, 64).map_err(S::Error::custom)?),
+                h.max_instruction_keys
+                    .map_or(Element::Omitted, |n| Element::Text(n.to_string())),
+            ]);
+            let end = fields.len() + COUNTRIES;
+            for destination in &h.destinations {
+                fields.push(match destination {
+                    Some(d) => Element::Text(d.encode().map_err(S::Error::custom)?),
+                    None => Element::Omitted,
+                });
+            }
+            fields.resize(end, Element::Omitted);
+        }
+        let max = self.job.max_orders();
+        let signatures = self.job.min_signatures();
+        let class = self.job.security_class;
+        Body(vec![
+            Group(vec![Element::Text(max.to_string())]),
+            Group(vec![Element::Text(signatures.to_string())]),
+            Group(vec![Element::Text(class.to_string())]),
+            Group(fields),
+        ])
+        .serialize(serializer)
     }
 }
 

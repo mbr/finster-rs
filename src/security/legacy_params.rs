@@ -13,6 +13,15 @@ use crate::{
 };
 
 mod fields;
+mod positional;
+
+use ::serde::{Deserialize, Serialize};
+
+use self::positional::{Elements, Slots};
+use crate::{
+    security::pins::job,
+    serde::value::{Body, Element, Group},
+};
 
 /// Declares a positional block once for both wire directions.
 macro_rules! block {
@@ -21,6 +30,18 @@ macro_rules! block {
         #[derive(Clone, Eq, PartialEq)]
         pub struct $name {
             $($(#[$fd])* pub $f: $t),+
+        }
+        impl Elements for $name {
+            type Value = Self;
+
+            fn take(slots: &mut Slots) -> Result<Self, WriteError> {
+                Ok(Self { $($f: <$c>::take(slots)?),+ })
+            }
+
+            fn put(v: &Self, slots: &mut Vec<Element>) -> Result<(), WriteError> {
+                $(<$c>::put(&v.$f, slots)?;)+
+                Ok(())
+            }
         }
         impl Codec for $name {
             type Value = Self;
@@ -248,7 +269,8 @@ fn write_list<C: Codec>(list: &[C::Value], out: &mut Output) -> Result<(), Write
 macro_rules! payload {
     ($name:ident, $version:literal, $method:ident, |$m:ident, $o:ident| $valid:expr $(, $signature:ident)?) => {
         #[doc = concat!("Archived `HITANS` version ", stringify!($version), " parameters.")]
-        #[derive(Clone, Eq, PartialEq)]
+        #[derive(Clone, Deserialize, Eq, PartialEq)]
+        #[serde(try_from = "Body")]
         pub struct $name {
             /// Shared business parameter limits.
             pub header: JobParameters,
@@ -265,6 +287,59 @@ macro_rules! payload {
             fn valid_process(&self) -> bool {
                 let $o = &self.options;
                 self.methods.iter().all(|$m| $valid)
+            }
+        }
+
+        impl TryFrom<Body> for $name {
+            type Error = WriteError;
+
+            fn try_from(body: Body) -> Result<Self, WriteError> {
+                let mut groups = body.0;
+                let Group(elements) = groups.pop().ok_or(WriteError::InvalidField("method parameters"))?;
+                let header = job::decode(&groups)?;
+                let mut slots = elements.into_iter().peekable();
+                let options = Options::take(&mut slots)?;
+                $(let $signature = ZeroOrTwo::take(&mut slots)?;)?
+                let mut methods = Vec::new();
+                while slots.peek().is_some() {
+                    if methods.len() == 98 {
+                        return Err(WriteError::InvalidField("method count"));
+                    }
+                    methods.push($method::take(&mut slots)?);
+                }
+                let value = Self { header, options, $($signature,)? methods };
+                if value.methods.is_empty() || !value.valid_process() {
+                    return Err(WriteError::InvalidField("method parameters"));
+                }
+                Ok(value)
+            }
+        }
+
+        impl TryFrom<&$name> for Body {
+            type Error = WriteError;
+
+            fn try_from(value: &$name) -> Result<Self, WriteError> {
+                if !(1..=98).contains(&value.methods.len()) || !value.valid_process() {
+                    return Err(WriteError::InvalidField("method parameters"));
+                }
+                let mut slots = Vec::new();
+                Options::put(&value.options, &mut slots)?;
+                $(ZeroOrTwo::put(&value.$signature, &mut slots)?;)?
+                for method in &value.methods {
+                    $method::put(method, &mut slots)?;
+                }
+                while matches!(slots.last(), Some(Element::Omitted)) {
+                    slots.pop();
+                }
+                let mut groups = Vec::from(job::encode(value.header));
+                groups.push(Group(slots));
+                Ok(Body(groups))
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                Body::try_from(self).map_err(::serde::ser::Error::custom)?.serialize(serializer)
             }
         }
 

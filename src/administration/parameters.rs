@@ -3,6 +3,8 @@
 //! The account extension is carried as text; its JSON content, the bank's
 //! authorization decisions and dialog-dependent conditions are not evaluated.
 
+mod body;
+
 use std::{fmt, str::FromStr};
 
 use super::NumberedPayload;
@@ -24,7 +26,8 @@ pub enum ParameterError {
 }
 
 /// General bank parameters (`HIBPA:3`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "body::BankParameters")]
 pub struct Hibpa3 {
     /// Revision of the bank parameter data.
     pub bpd_version: u16,
@@ -56,7 +59,8 @@ pub enum UnlistedTransactions {
 }
 
 /// General user parameters (`HIUPA:4`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "body::UserParameters")]
 pub struct Hiupa4 {
     /// User to whom the parameters apply.
     pub user_id: String,
@@ -135,7 +139,8 @@ pub struct Permission {
 }
 
 /// Account-specific user parameters (`HIUPD:6`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "crate::serde::value::Body")]
 pub struct Hiupd6 {
     /// National account identification, absent for non-account transactions.
     pub account: Option<NationalAccount>,

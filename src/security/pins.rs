@@ -1,5 +1,8 @@
 //! PIN/TAN-specific business parameter data (`HIPINS:1`, PIN/TAN B.8.1).
 
+pub(crate) mod job;
+mod serde_body;
+
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
@@ -20,7 +23,8 @@ pub struct OrderRule {
 }
 
 /// Bank-supplied length hints, field labels and order rules, not credentials.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(try_from = "crate::serde::value::Body")]
 pub struct Hipins1 {
     /// Generic business parameter prefix.
     pub header: JobParameters,
@@ -173,6 +177,7 @@ mod tests {
             .decode_as::<Hipins1>()
             .expect("PIN/TAN information");
         info.orders[0].segment = "invalid".into();
+        assert!(crate::serde::ser::to_body(&info).is_err());
         let mut out = b"prefix".to_vec();
         assert!(
             MessageWriter::new(&mut out)

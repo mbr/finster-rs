@@ -87,13 +87,13 @@ fn checked_bytes(value: &Secret<Vec<u8>>, max: usize) -> Result<&[u8], WriteErro
 
 impl Process {
     /// Returns the single-character wire representation.
-    fn code(self) -> &'static [u8] {
+    pub(super) fn code(self) -> &'static str {
         match self {
-            Self::Hash => b"1",
-            Self::Submit => b"2",
-            Self::Additional => b"3",
-            Self::Start => b"4",
-            Self::Status => b"S",
+            Self::Hash => "1",
+            Self::Submit => "2",
+            Self::Additional => "3",
+            Self::Start => "4",
+            Self::Status => "S",
         }
     }
 }
@@ -106,7 +106,7 @@ impl OrderDetails {
         seg: &mut SegmentWriter<'_>,
     ) -> Result<(), WriteError> {
         let mut body = Body { out: seg, next: 0 };
-        body.at(0).deg().de(process.code());
+        body.at(0).deg().de(process.code().as_bytes());
         if let Some(kind) = &self.order_type {
             body.at(1)
                 .deg()
@@ -158,7 +158,7 @@ impl ChallengeDetails {
         seg: &mut SegmentWriter<'_>,
     ) -> Result<(), WriteError> {
         let mut body = Body { out: seg, next: 0 };
-        body.at(0).deg().de(process.code());
+        body.at(0).deg().de(process.code().as_bytes());
         body.bytes(1, &self.order_hash, 256)?;
         body.string(2, &self.order_reference, 35)?;
         body.string(3, &self.challenge, 2048)?;

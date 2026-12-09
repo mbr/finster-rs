@@ -3,6 +3,8 @@
 //! Bank-advertised permissions, continuation points and token lifetime depend on
 //! dialog state; the payload codecs validate only segment-local constraints.
 
+mod codec;
+
 use sec::Secret;
 
 use super::{Expiry, end, latin1, optional_scalar, scalar, validated};
@@ -16,15 +18,19 @@ use crate::{
 };
 
 /// Identifies a registered product and its installation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Product {
     /// User-facing product name (not a DK registration number).
+    #[serde(with = "super::Bounded::<25>")]
     pub name: String,
     /// Installed product version.
+    #[serde(with = "super::Bounded::<5>")]
     pub version: String,
     /// Product manufacturer's name.
+    #[serde(with = "super::Bounded::<35>")]
     pub manufacturer: String,
     /// User-assigned installation name, unique within the customer's products.
+    #[serde(with = "super::Bounded::<32>")]
     pub system_name: String,
 }
 
@@ -126,6 +132,9 @@ pub struct Hkpur1 {
 
 impl SegmentPayload for Hkpur1 {
     const TYPE: &'static str = "HKPUR";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.product.write(seg)?;
@@ -156,6 +165,9 @@ pub struct Hipur1 {
 }
 impl SegmentPayload for Hipur1 {
     const TYPE: &'static str = "HIPUR";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         text(seg, self.token.reveal(), 80, "push token")?;
@@ -202,6 +214,9 @@ pub struct Hkpua1 {
 }
 impl SegmentPayload for Hkpua1 {
     const TYPE: &'static str = "HKPUA";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         text(seg, self.token.reveal(), 80, "push token")?;
@@ -246,6 +261,9 @@ pub enum Hipua1 {
 }
 impl SegmentPayload for Hipua1 {
     const TYPE: &'static str = "HIPUA";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         match self {
@@ -283,15 +301,20 @@ fn positive(bytes: &[u8], width: usize) -> Result<u16, WriteError> {
 }
 
 /// Requests a page of registered products.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hkprb1 {
     /// Maximum entries, only if the bank permits this request parameter.
+    #[serde(with = "super::PageSize")]
     pub max_entries: Option<u16>,
     /// Continuation point previously returned by the bank.
+    #[serde(with = "super::OptionalText::<35>")]
     pub continuation: Option<String>,
 }
 impl SegmentPayload for Hkprb1 {
     const TYPE: &'static str = "HKPRB";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         if let Some(n) = self.max_entries {
@@ -324,13 +347,17 @@ impl SegmentPayload for Hkprb1 {
 }
 
 /// Reports one registered product in a listing.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[serde(transparent)]
 pub struct Hiprb1 {
     /// Product information from the registry.
     pub product: Product,
 }
 impl SegmentPayload for Hiprb1 {
     const TYPE: &'static str = "HIPRB";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.product.write(seg)
@@ -349,13 +376,17 @@ impl SegmentPayload for Hiprb1 {
 }
 
 /// Requests removal of a named installation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hkprl1 {
     /// Name of the registered customer system to remove.
+    #[serde(with = "super::Bounded::<32>")]
     pub system_name: String,
 }
 impl SegmentPayload for Hkprl1 {
     const TYPE: &'static str = "HKPRL";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         text(seg, &self.system_name, 32, "system name")
@@ -374,7 +405,8 @@ impl SegmentPayload for Hkprl1 {
 }
 
 /// Advertises push connection details and registrable services.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq)]
+#[serde(try_from = "super::Bpd<crate::serde::value::Group>")]
 pub struct Hipurs1 {
     /// Common bank job constraints.
     pub job: JobParameters,
@@ -424,6 +456,9 @@ fn flag(value: bool) -> &'static [u8] {
 
 impl SegmentPayload for Hipurs1 {
     const TYPE: &'static str = "HIPURS";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.job.write(seg);
@@ -470,7 +505,8 @@ impl SegmentPayload for Hipurs1 {
 }
 
 /// Advertises listing constraints, including whether page size can be chosen.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[serde(into = "super::Bpd<bool>", try_from = "super::Bpd<bool>")]
 pub struct Hiprbs1 {
     /// Common bank job constraints.
     pub job: JobParameters,
@@ -479,6 +515,9 @@ pub struct Hiprbs1 {
 }
 impl SegmentPayload for Hiprbs1 {
     const TYPE: &'static str = "HIPRBS";
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.job.write(seg);
@@ -503,13 +542,17 @@ impl SegmentPayload for Hiprbs1 {
 macro_rules! common_bpd {
     ($name:ident, $id:literal, $description:literal) => {
         #[doc = $description]
-        #[derive(Clone, Debug, Eq, PartialEq)]
+        #[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+        #[serde(transparent)]
         pub struct $name {
             /// Common bank job constraints.
             pub job: JobParameters,
         }
         impl SegmentPayload for $name {
             const TYPE: &'static str = $id;
+            fn accepts_reference(_: Option<u16>) -> bool {
+                true
+            }
             const VERSION: u16 = 1;
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.job.write(seg);

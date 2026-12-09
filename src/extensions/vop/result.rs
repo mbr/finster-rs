@@ -1,8 +1,12 @@
 //! Verification results returned by the bank (`HIVPP`, version 1).
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
+
 use super::{an, binary, group, member, opt_member, write_binary};
 use crate::{
-    extensions::{Expiry, end, latin1, optional_scalar, validated},
+    extensions::{
+        Binary, BinaryRef, Expiry, OptionalText, end, latin1, optional_scalar, validated,
+    },
     field::Iban,
     segments::SegmentPayload,
     wire::{
@@ -12,7 +16,8 @@ use crate::{
 };
 
 /// Status of the payee identity check for one transfer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
 pub enum ResultCode {
     /// Payee identity matched.
     Match,
@@ -40,14 +45,28 @@ impl ResultCode {
     }
 
     /// Returns the four-byte FinTS code.
-    fn wire(self) -> &'static [u8] {
+    fn wire(self) -> &'static str {
         match self {
-            Self::Match => b"RCVC",
-            Self::CloseMatch => b"RVMC",
-            Self::NoMatch => b"RVNM",
-            Self::NotApplicable => b"RVNA",
-            Self::Pending => b"PDNG",
+            Self::Match => "RCVC",
+            Self::CloseMatch => "RVMC",
+            Self::NoMatch => "RVNM",
+            Self::NotApplicable => "RVNA",
+            Self::Pending => "PDNG",
         }
+    }
+}
+
+impl TryFrom<String> for ResultCode {
+    type Error = WriteError;
+
+    fn try_from(code: String) -> Result<Self, WriteError> {
+        Self::read(code.as_bytes())
+    }
+}
+
+impl Serialize for ResultCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.wire())
     }
 }
 
@@ -68,6 +87,28 @@ pub struct SingleResult {
     pub reason: Option<String>,
 }
 
+/// Describes the positional widths independently of the status relationships.
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "SingleResult")]
+struct SingleFields {
+    /// Recipient account.
+    iban: Iban,
+    /// Supplementary account details.
+    #[serde(with = "OptionalText::<140>")]
+    iban_details: Option<String>,
+    /// Close-match name.
+    #[serde(with = "OptionalText::<140>")]
+    differing_name: Option<String>,
+    /// Alternative verification identifier.
+    #[serde(with = "OptionalText::<256>")]
+    other_identifier: Option<String>,
+    /// Outcome of the verification.
+    code: ResultCode,
+    /// Reason verification was not applicable.
+    #[serde(with = "OptionalText::<256>")]
+    reason: Option<String>,
+}
+
 impl SingleResult {
     /// Reads the positional single-transfer result group.
     fn read(seg: &ParsedSegment) -> Result<Self, WriteError> {
@@ -85,8 +126,8 @@ impl SingleResult {
         })
     }
 
-    /// Checks the conditional result details and writes the group.
-    fn write(&self, out: &mut DegWriter) -> Result<(), WriteError> {
+    /// Checks relationships between the status and its conditional details.
+    fn check_status(&self) -> Result<(), WriteError> {
         if self.differing_name.is_some()
             != (self.code == ResultCode::CloseMatch && self.other_identifier.is_none())
         {
@@ -95,6 +136,12 @@ impl SingleResult {
         if self.reason.is_some() && self.code != ResultCode::NotApplicable {
             return Err(WriteError::InvalidField("RVNA reason"));
         }
+        Ok(())
+    }
+
+    /// Writes the positional result group after checking conditional fields.
+    fn write(&self, out: &mut DegWriter) -> Result<(), WriteError> {
+        self.check_status()?;
         out.de(an(self.iban.as_str(), 34, "recipient IBAN")?);
         for (value, max, field) in [
             (&self.iban_details, 140, "IBAN information"),
@@ -107,7 +154,7 @@ impl SingleResult {
                 out.de(b"".as_slice());
             }
         }
-        out.de(self.code.wire());
+        out.de(self.code.wire().as_bytes());
         if let Some(reason) = &self.reason {
             out.de(an(reason, 256, "RVNA reason")?);
         }
@@ -115,8 +162,24 @@ impl SingleResult {
     }
 }
 
+impl Serialize for SingleResult {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.check_status().map_err(S::Error::custom)?;
+        SingleFields::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SingleResult {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let result = SingleFields::deserialize(deserializer)?;
+        result.check_status().map_err(D::Error::custom)?;
+        Ok(result)
+    }
+}
+
 /// Mutually exclusive result representations.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "ResultSlots")]
 pub enum VerificationResult {
     /// A possibly partial payment status report in the indicated format.
     Report {
@@ -129,8 +192,61 @@ pub enum VerificationResult {
     Single(SingleResult),
 }
 
+/// Adjacent descriptor, report, and single-result groups on the wire.
+#[derive(Deserialize, Serialize)]
+struct ResultSlots<T = String, B = Binary, S = SingleResult>(Option<T>, Option<B>, Option<S>);
+
+/// Borrowed result groups used during encoding.
+type BorrowedResult<'a> = ResultSlots<&'a str, BinaryRef<'a>, &'a SingleResult>;
+
+impl ResultSlots {
+    /// Interprets an absent result or exactly one complete representation.
+    fn into_result(self) -> Result<Option<VerificationResult>, WriteError> {
+        match self {
+            Self(Some(descriptor), Some(Binary(data)), None) => {
+                an(&descriptor, 256, "report descriptor")?;
+                Ok(Some(VerificationResult::Report { descriptor, data }))
+            }
+            Self(None, None, single) => Ok(single.map(VerificationResult::Single)),
+            _ => Err(WriteError::InvalidField("VOP result representation")),
+        }
+    }
+}
+
+impl TryFrom<ResultSlots> for VerificationResult {
+    type Error = WriteError;
+
+    fn try_from(slots: ResultSlots) -> Result<Self, WriteError> {
+        slots
+            .into_result()?
+            .ok_or(WriteError::InvalidField("missing VOP result"))
+    }
+}
+
+impl VerificationResult {
+    /// Places the active representation in its positional groups.
+    fn slots(&self) -> Result<BorrowedResult<'_>, WriteError> {
+        Ok(match self {
+            Self::Report { descriptor, data } => {
+                an(descriptor, 256, "report descriptor")?;
+                ResultSlots(Some(descriptor), Some(BinaryRef(data)), None)
+            }
+            Self::Single(single) => ResultSlots(None, None, Some(single)),
+        })
+    }
+}
+
+impl Serialize for VerificationResult {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.slots()
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
 /// Bank response to a verification request or continuation poll.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "ResponseSlots")]
 pub struct Hivpp1 {
     /// Identifier released on completion, for use in subsequent authorization.
     /// Report completeness across deliveries is a dialog-level condition.
@@ -147,9 +263,96 @@ pub struct Hivpp1 {
     pub wait_seconds: Option<u8>,
 }
 
+/// Flat positional layout; result alternatives occupy separate groups.
+#[derive(Deserialize, Serialize)]
+struct ResponseSlots<T = String, B = Binary, S = SingleResult> {
+    /// Completed identifier.
+    id: Option<B>,
+    /// Identifier validity deadline.
+    expiry: Option<Expiry>,
+    /// Continuation identifier.
+    poll: Option<B>,
+    /// Report format.
+    descriptor: Option<T>,
+    /// Report payload.
+    report: Option<B>,
+    /// Structured verification outcome.
+    single: Option<S>,
+    /// Authorization notice.
+    disclosure: Option<T>,
+    /// Polling interval.
+    wait: Option<u8>,
+}
+
+impl Hivpp1 {
+    /// Checks relationships between result, identifiers and polling fields.
+    fn check_fields(&self) -> Result<(), WriteError> {
+        if self.expiry.is_some() && self.vop_id.is_none() {
+            return Err(WriteError::InvalidField("expiry without VOP ID"));
+        }
+        if let Some(VerificationResult::Single(single)) = &self.result
+            && self.vop_id.is_some() == (single.code == ResultCode::Pending)
+        {
+            return Err(WriteError::InvalidField("VOP ID for single result"));
+        }
+        if let Some(text) = &self.disclosure {
+            an(text, 65535, "VOP disclosure")?;
+        }
+        if self.wait_seconds.is_some_and(|wait| wait > 9) {
+            return Err(WriteError::InvalidField("VOP polling delay"));
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<ResponseSlots> for Hivpp1 {
+    type Error = WriteError;
+
+    fn try_from(slots: ResponseSlots) -> Result<Self, WriteError> {
+        let value = Self {
+            vop_id: slots.id.map(|v| v.0),
+            expiry: slots.expiry,
+            polling_id: slots.poll.map(|v| v.0),
+            result: ResultSlots(slots.descriptor, slots.report, slots.single).into_result()?,
+            disclosure: slots.disclosure,
+            wait_seconds: slots.wait,
+        };
+        value.check_fields()?;
+        Ok(value)
+    }
+}
+
+impl Serialize for Hivpp1 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.check_fields().map_err(S::Error::custom)?;
+        let ResultSlots(descriptor, report, single) = self
+            .result
+            .as_ref()
+            .map(VerificationResult::slots)
+            .transpose()
+            .map_err(S::Error::custom)?
+            .unwrap_or(ResultSlots(None, None, None));
+        ResponseSlots {
+            id: self.vop_id.as_deref().map(BinaryRef),
+            expiry: self.expiry,
+            poll: self.polling_id.as_deref().map(BinaryRef),
+            descriptor,
+            report,
+            single,
+            disclosure: self.disclosure.as_deref(),
+            wait: self.wait_seconds,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl SegmentPayload for Hivpp1 {
     const TYPE: &'static str = "HIVPP";
     const VERSION: u16 = 1;
+
+    fn accepts_reference(_: Option<u16>) -> bool {
+        true
+    }
 
     fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
         let mut next = 0;

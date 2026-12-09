@@ -10,14 +10,34 @@ use finster::{
         },
     },
     segments::{Segment, SegmentPayload},
-    wire::writer::MessageWriter,
+    serde::{de::from_body, ser::to_body},
+    wire::{ParsedSegment, writer::MessageWriter},
 };
+use serde::{Serialize, de::DeserializeOwned};
 
-/// Decodes and writes a hand-authored segment without losing its header.
-fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
+/// Checks both decoders' values against the fixture using the opposite writer.
+fn fixture<T>(bytes: &[u8]) -> T
+where
+    T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned + Serialize,
+{
     let segments = parse_message(bytes).expect("syntactically valid fixture");
     let s = &segments[0];
     let value = s.decode_as::<T>().expect("valid media segment");
+    let segment = bytes.strip_suffix(b"'").expect("segment terminator");
+    let start = segment
+        .iter()
+        .position(|&b| b == b'+')
+        .unwrap_or(segment.len());
+    let body = &segment[start..];
+    assert_eq!(to_body(&value).expect("encode legacy value"), body);
+    let decoded = s.decode_serde_as::<T>().expect("valid serde media segment");
+    assert_eq!(legacy_wire(s, &decoded), bytes);
+    assert_eq!(legacy_wire(s, &value), bytes);
+    decoded
+}
+
+/// Rebuilds the fixture header and writes the payload with the legacy codec.
+fn legacy_wire<T: SegmentPayload>(s: &ParsedSegment, value: &T) -> Vec<u8> {
     let mut out = Vec::new();
     {
         let mut writer = MessageWriter::new(&mut out);
@@ -28,8 +48,7 @@ fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
         .expect("valid header");
         value.write(&mut seg).expect("valid outbound data");
     }
-    assert_eq!(out, bytes);
-    value
+    out
 }
 
 /// Checks the change of meaning of code 2 and the introduction of class filters.
@@ -144,6 +163,17 @@ fn reader_segments() {
             confirmation: Some(true)
         }
     ));
+    let empty = fixture::<Hihsi1>(b"HIHSI:7:1:3'");
+    assert!(matches!(
+        empty,
+        Hihsi1 {
+            reader_id: None,
+            manufacturer: None,
+            device_class: None,
+            model: None,
+            firmware: None,
+        }
+    ));
     let device = fixture::<Hihsi1>(b"HIHSI:7:1:3++M\xfcller++M?:2+1.4'");
     assert!(device.reader_id.is_none() && device.device_class.is_none());
     assert_eq!(
@@ -157,30 +187,55 @@ fn reader_segments() {
     assert!(!params.reader_id_required && params.confirmation_required);
 }
 
-/// Requires well-formed wire to be rejected by the schema rather than lexer.
-fn reject<T: SegmentPayload>(bytes: &[u8]) {
+/// Requires both decoders to reject a malformed body under its proper header.
+fn reject<T: SegmentPayload + DeserializeOwned>(bytes: &[u8]) {
     let parsed = parse_message(bytes).expect("wire syntax valid");
     assert!(
         parsed[0].decode_as::<T>().is_err(),
-        "accepted invalid fixture"
+        "legacy accepted invalid body: {bytes:?}"
+    );
+    assert!(
+        parsed[0].decode_serde_as::<T>().is_err(),
+        "serde accepted invalid body: {bytes:?}"
     );
 }
 
-/// Rejects wrong identities, scalar shapes, domains and nested field conditions.
+/// Verifies that only the header, not the body, prevents checked decoding.
+fn reject_header<T: SegmentPayload + DeserializeOwned>(bytes: &[u8]) {
+    let parsed = parse_message(bytes).expect("wire syntax valid");
+    from_body::<T>(&parsed[0]).expect("valid body independent of header");
+    assert!(
+        parsed[0].decode_as::<T>().is_err(),
+        "legacy accepted invalid header: {bytes:?}"
+    );
+    assert!(
+        parsed[0].decode_serde_as::<T>().is_err(),
+        "serde accepted invalid header: {bytes:?}"
+    );
+}
+
+/// Rejects wrong identities, versions and direction-specific references.
+#[test]
+fn malformed_media_headers() {
+    reject_header::<Hktab1>(b"HKTAB:1:2+0'");
+    reject_header::<Hktab1>(b"HKHSI:1:1+0'");
+    reject_header::<Hktab5>(b"HKTAB:1:6+0+A'");
+    reject_header::<Hktab1>(b"HKTAB:1:1:2+0'");
+    reject_header::<Hitab5>(b"HITAB:1:5+0'");
+    reject_header::<Hitabs5>(b"HITABS:1:5+1+0+0'");
+    reject_header::<Hkhsi1>(b"HKHSI:1:2+G'");
+}
+
+/// Rejects invalid scalar shapes, domains and nested field conditions.
 #[test]
 fn malformed_media_segments() {
-    reject::<Hktab1>(b"HKTAB:1:2+0'");
-    reject::<Hktab1>(b"HKHSI:1:1+0'");
     reject::<Hktab1>(b"HKTAB:1:1+1'");
     reject::<Hktab3>(b"HKTAB:1:3+3'");
     reject::<Hktab2>(b"HKTAB:1:2+2+A'");
     reject::<Hktab4>(b"HKTAB:1:4+1'");
     reject::<Hktab4>(b"HKTAB:1:4+1+B'");
     reject::<Hktab5>(b"HKTAB:1:5+1+@1@B'");
-    reject::<Hktab5>(b"HKTAB:1:6+0+A'");
-    reject::<Hktab1>(b"HKTAB:1:1:2+0'");
-    reject::<Hitab5>(b"HITAB:1:5+0'");
-    reject::<Hitabs5>(b"HITABS:1:5+1+0+0'");
+    reject::<Hitabs2>(b"HITABS:1:2:2+1+0'");
     reject::<Hitabs1>(b"HITABS:1:1:2+1000+0+0'");
     reject::<Hitabs3>(b"HITABS:1:3:2+1+4+1'");
     reject::<Hitabs4>(b"HITABS:1:4:2+1+1+5'");
@@ -207,7 +262,6 @@ fn malformed_media_segments() {
 /// Rejects invalid reader classes, attributes and BPD requirements.
 #[test]
 fn malformed_reader_segments() {
-    reject::<Hkhsi1>(b"HKHSI:1:2+G'");
     reject::<Hkhsi1>(b"HKHSI:1:1+M'");
     reject::<Hkhsi1>(b"HKHSI:1:1+S+private'");
     reject::<Hkhsi1>(b"HKHSI:1:1+G++Y'");
@@ -228,6 +282,7 @@ fn outbound_version_guards() {
         selection: Selection::Active,
         class: 'B',
     };
+    assert!(to_body(&request).is_err());
     let mut out = b"prefix".to_vec();
     assert!(
         Segment::new(2, request)

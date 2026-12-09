@@ -120,6 +120,95 @@ impl<'de> SeqAccess<'de> for Slots<'de> {
     }
 }
 
+/// Exposes only positions physically present under the body marker.
+struct Physical<'a>(Node<'a>);
+
+/// Traverses the parsed positions without synthesizing absent fields.
+struct PhysicalSlots<'a> {
+    /// Sequence being visited.
+    parent: Node<'a>,
+    /// Next physical index.
+    index: usize,
+}
+
+impl PhysicalSlots<'_> {
+    /// Tests for another real group or element.
+    fn remaining(&self) -> bool {
+        match self.parent {
+            Node::Body(s) => s.deg(self.index).is_some(),
+            Node::Group(s, g) => s.de(g, self.index).is_some(),
+            Node::Element(..) => false,
+        }
+    }
+}
+
+impl<'de> SeqAccess<'de> for PhysicalSlots<'de> {
+    type Error = Error;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Error> {
+        if !self.remaining() {
+            return Ok(None);
+        }
+        let child = self.parent.child(self.index)?;
+        self.index += 1;
+        seed.deserialize(Physical(child)).map(Some)
+    }
+}
+
+impl<'de> Deserializer<'de> for Physical<'de> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        let Node::Element(s, g, e) = self.0 else {
+            return Err(Error::Invalid("expected physical sequence"));
+        };
+        let bytes = s
+            .de(g, e)
+            .ok_or(Error::Invalid("missing physical element"))?;
+        if s.is_binary(g, e) {
+            return visitor.visit_borrowed_bytes(bytes);
+        }
+        if bytes.is_empty() {
+            return visitor.visit_unit();
+        }
+        let text: String = bytes.iter().copied().map(char::from).collect();
+        WireText::txt_untrimmed(&text).map_err(|_| Error::Invalid("invalid FinTS text"))?;
+        visitor.visit_string(text)
+    }
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if matches!(self.0, Node::Element(..)) {
+            return Err(Error::Invalid("expected physical element"));
+        }
+        let mut slots = PhysicalSlots {
+            parent: self.0,
+            index: 0,
+        };
+        let result = visitor.visit_seq(&mut slots)?;
+        if slots.remaining() {
+            return Err(Error::Invalid("unconsumed physical slots"));
+        }
+        Ok(result)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        if name == super::value::GROUP && matches!(self.0, Node::Group(..)) {
+            visitor.visit_newtype_struct(self)
+        } else {
+            Err(Error::Invalid("unexpected physical newtype"))
+        }
+    }
+
+    ::serde::forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct tuple tuple_struct map struct enum identifier ignored_any }
+}
+
 /// Parses unsigned decimal scalars directly into the requested width.
 macro_rules! unsigned {
     ($method:ident, $visit:ident) => {
@@ -195,9 +284,21 @@ impl<'de> Deserializer<'de> for Node<'de> {
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if name == super::value::GROUP {
+            if !matches!(self, Node::Group(s,g) if s.deg(g).is_some()) {
+                return Err(Error::Invalid("expected physical group"));
+            }
+            return visitor.visit_newtype_struct(Physical(self));
+        }
+        if name == super::value::BODY {
+            if !matches!(self, Node::Body(_)) {
+                return Err(Error::Invalid("physical body must be at the root"));
+            }
+            return visitor.visit_newtype_struct(Physical(self));
+        }
         visitor.visit_newtype_struct(self)
     }
 

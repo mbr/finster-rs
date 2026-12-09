@@ -1,9 +1,14 @@
 //! Bank parameters for two-step authorization (Security PIN/TAN B.5 and D).
 
+mod representation;
+
+use ::serde::{Deserialize, Serialize, Serializer, ser::Error as _};
+
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
     segments::SegmentPayload,
+    serde::value::Body,
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WireText, WriteError},
@@ -14,6 +19,8 @@ use crate::{
 macro_rules! advertisement {
     ($name:ident, $version:literal) => {
         #[doc = concat!("Advertises bank authorization methods (`HITANS` version ", $version, ").")]
+        #[derive(Debug, Deserialize, Eq, PartialEq)]
+        #[serde(try_from = "Body")]
         pub struct $name {
             /// Per-order parameter prefix.
             pub header: JobParameters,
@@ -25,6 +32,43 @@ macro_rules! advertisement {
             pub hash_algorithm: u16,
             /// Methods in bank-specified order.
             pub methods: Vec<Method>,
+        }
+
+        impl TryFrom<Body> for $name {
+            type Error = SecurityError;
+
+            fn try_from(body: Body) -> Result<Self, Self::Error> {
+                let (header, parameters) = representation::split(&body)?;
+                let mut fields = representation::Fields::new(parameters);
+                let one_step = fields.flag()?;
+                let multiple_orders = fields.flag()?;
+                let hash_algorithm = fields.number()?;
+                let methods = fields.methods($version == 7)?;
+                validate(hash_algorithm, &methods, $version == 7)?;
+                Ok(Self {
+                    header,
+                    one_step,
+                    multiple_orders,
+                    hash_algorithm,
+                    methods,
+                })
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                validate(self.hash_algorithm, &self.methods, $version == 7)
+                    .map_err(S::Error::custom)?;
+                representation::body(
+                    self.header,
+                    self.one_step,
+                    self.multiple_orders,
+                    self.hash_algorithm,
+                    &self.methods,
+                    $version == 7,
+                )
+                .serialize(serializer)
+            }
         }
 
         impl SegmentPayload for $name {
@@ -69,6 +113,7 @@ advertisement!(Hitans6, 6);
 advertisement!(Hitans7, 7);
 
 /// Describes one authorization method advertised by the bank.
+#[derive(Debug, Eq, PartialEq)]
 pub struct Method {
     /// Three-digit security function.
     pub function: u16,
@@ -115,6 +160,7 @@ pub struct Method {
 }
 
 /// Describes the expected TAN entry.
+#[derive(Debug, Eq, PartialEq)]
 pub struct TanInput {
     /// Maximum input length.
     pub length: u16,
@@ -123,6 +169,7 @@ pub struct TanInput {
 }
 
 /// Describes decoupled status query limits in version 7.
+#[derive(Debug, Eq, PartialEq)]
 pub struct Polling {
     /// Maximum status queries, zero for unlimited.
     pub limit: u16,

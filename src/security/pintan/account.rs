@@ -4,6 +4,7 @@ use super::optional;
 use crate::{
     field::{BankId, Bic, CountryCode, Iban},
     security::SecurityError,
+    serde::value::Element,
     wire::{
         ParsedSegment,
         writer::{WireText, WriteError},
@@ -90,16 +91,40 @@ impl Account {
         start: usize,
         layout: Layout,
     ) -> Result<Option<Self>, SecurityError> {
+        let width = s
+            .deg(g)
+            .map_or(0, |group| group.0.len().saturating_sub(start));
+        Self::from_fields(layout, width, |i, max| optional(s, g, start + i, max))
+    }
+
+    /// Reads an account from its positional serde elements.
+    pub(super) fn from_elements(
+        fields: &[Element],
+        layout: Layout,
+    ) -> Result<Option<Self>, SecurityError> {
+        Self::from_fields(layout, fields.len(), |i, max| match fields.get(i) {
+            None | Some(Element::Omitted) => Ok(None),
+            Some(Element::Text(s))
+                if s.trim_matches(' ') == s && WireText::an_required(s, max, "account").is_ok() =>
+            {
+                Ok(Some(s.clone()))
+            }
+            _ => Err(SecurityError::Field("account")),
+        })
+    }
+
+    /// Applies account dependency and completeness rules to either field source.
+    fn from_fields(
+        layout: Layout,
+        width: usize,
+        field: impl Fn(usize, usize) -> Result<Option<String>, SecurityError>,
+    ) -> Result<Option<Self>, SecurityError> {
         let (iban, bic, d) = if layout == Layout::Domestic {
-            (None, None, start)
+            (None, None, 0)
         } else {
-            (
-                optional(s, g, start, 34)?,
-                optional(s, g, start + 1, 11)?,
-                start + 2,
-            )
+            (field(0, 34)?, field(1, 11)?, 2)
         };
-        let bank = match (optional(s, g, d + 2, 3)?, optional(s, g, d + 3, 30)?) {
+        let bank = match (field(d + 2, 3)?, field(d + 3, 30)?) {
             (Some(country), code) => Some(BankId {
                 country: country
                     .parse()
@@ -118,14 +143,14 @@ impl Account {
                 .map(|s| s.parse())
                 .transpose()
                 .map_err(|_| SecurityError::Field("BIC"))?,
-            number: optional(s, g, d, 30)?,
-            subaccount: optional(s, g, d + 1, 30)?,
+            number: field(d, 30)?,
+            subaccount: field(d + 1, 30)?,
             bank,
         };
-        if account == Self::default() && (layout == Layout::Embedded || s.de(g, start).is_none()) {
+        if account == Self::default() && (layout == Layout::Embedded || width == 0) {
             return Ok(None);
         }
-        if (layout == Layout::Embedded || account.bank.is_some()) && s.de(g, d + 3).is_none() {
+        if (layout == Layout::Embedded || account.bank.is_some()) && width <= d + 3 {
             return Err(SecurityError::Field("incomplete nested account"));
         }
         account

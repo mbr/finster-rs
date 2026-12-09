@@ -5,7 +5,7 @@ use finster::{
         Error,
         binary::Hikaz7,
         encode,
-        sal::{Hisal7, Hisals8},
+        sal::{Hisal7, Hisals8, Hksal7},
     },
     parse_message,
     segments::DecodeError,
@@ -29,6 +29,27 @@ fn distinguishes_malformed_from_wrong_layout() {
             Err(DecodeError::WrongLayout { .. })
         ));
     }
+}
+
+/// Checks layout and reference before decoding an otherwise valid body.
+#[test]
+fn serde_checks_business_headers() {
+    let [reply, missing, version, id, unexpected]: [_; 5] = parse_message(
+        b"HISALS:1:8:1+1+2+1+J'HISALS:1:8+1+2+1+J'HISALS:1:7:1+1+2+1+J'HIXXX:1:8:1+1+2+1+J'HKSAL:2:7:1+DE89370400440532013000:COBADEFFXXX+N'",
+    )
+    .expect("valid framing")
+    .try_into()
+    .expect("five segments");
+    assert_eq!(
+        reply.decode_as::<Hisals8>().expect("legacy reply"),
+        reply.decode_serde_as::<Hisals8>().expect("serde reply"),
+    );
+    for seg in [missing, version, id] {
+        assert!(seg.decode_as::<Hisals8>().is_err());
+        assert!(seg.decode_serde_as::<Hisals8>().is_err());
+    }
+    assert!(unexpected.decode_as::<Hksal7>().is_err());
+    assert!(unexpected.decode_serde_as::<Hksal7>().is_err());
 }
 
 /// Preserves binary framing and escaped text when re-encoding typed payloads.

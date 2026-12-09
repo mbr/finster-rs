@@ -17,6 +17,8 @@ use crate::{
 mod account;
 mod decode;
 mod encode;
+mod value;
+mod value_encode;
 
 /// Operation in a two-step process, not the method's security function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,6 +177,30 @@ macro_rules! payload {
                     return Err("TAN process");
                 }
                 self.details.validate(self.process)
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.validate().map_err(serde::ser::Error::custom)?;
+                self.details
+                    .body(self.process)
+                    .map_err(serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let body = crate::serde::value::Body::deserialize(deserializer)?;
+                if body.0.len() > $groups {
+                    return Err(serde::de::Error::custom("TAN group count"));
+                }
+                let process = value::process(&body).map_err(serde::de::Error::custom)?;
+                let details = <$details>::from_value(&body).map_err(serde::de::Error::custom)?;
+                let result = Self { process, details };
+                result.validate().map_err(serde::de::Error::custom)?;
+                Ok(result)
             }
         }
 

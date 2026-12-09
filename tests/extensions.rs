@@ -1,9 +1,13 @@
 //! Tests the common framing and parameter rules at the public codec boundary.
 
 use finster::{
-    extensions::vop::{Hivoo1, parameters::Hivpas1},
+    extensions::{
+        Expiry,
+        vop::{Hivoo1, Hkvoo1, parameters::Hivpas1, result::Hivpp1},
+    },
     parse_message,
     segments::{DecodeError, SegmentPayload},
+    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
 
@@ -20,11 +24,31 @@ fn decodes_matching_header_in_message() {
         .expect("valid parameters");
     assert_eq!(segments[1].reference(), Some(3));
     for wrong in [&segments[0], &segments[2]] {
+        assert!(wrong.decode_serde_as::<Hivpas1>().is_err());
         assert!(matches!(
             wrong.decode_as::<Hivpas1>(),
             Err(DecodeError::WrongLayout { .. })
         ));
     }
+}
+
+/// Extension references are optional for both request and response layouts.
+#[test]
+fn extensions_do_not_infer_reference_policy_from_identifier() {
+    for input in [b"HIVPAS:5:1+9+1+2'".as_slice(), b"HIVPAS:5:1:3+9+1+2'"] {
+        let parsed = fixture::parsed(input);
+        assert_eq!(
+            parsed.decode_as::<Hivpas1>().expect("legacy parameters"),
+            parsed
+                .decode_serde_as::<Hivpas1>()
+                .expect("serde parameters")
+        );
+    }
+    let input = fixture::parsed(b"HKVOO:5:1:3'");
+    assert_eq!(
+        input.decode_as::<Hkvoo1>().expect("legacy opt-out"),
+        input.decode_serde_as::<Hkvoo1>().expect("serde opt-out")
+    );
 }
 
 /// Preserves distinct wire types even when their bytes are identical.
@@ -47,6 +71,26 @@ fn vop_payload_retains_binary_and_escaped_text() {
     assert_eq!(output, input);
 }
 
+/// An expiry with fractional seconds cannot be represented without truncation.
+#[test]
+fn rejects_lossy_expiry_on_output() {
+    let payload = Hivpp1 {
+        vop_id: Some(vec![1]),
+        expiry: Some(Expiry {
+            date: "2028-02-29".parse().expect("fixture date"),
+            time: Some("12:23:34.1".parse().expect("fixture time")),
+        }),
+        ..Default::default()
+    };
+    assert!(to_body(&payload).is_err());
+    let mut output = Vec::new();
+    let mut writer = MessageWriter::new(&mut output);
+    let mut segment = writer
+        .segment(Hivpp1::TYPE, 1, Hivpp1::VERSION)
+        .expect("valid header");
+    assert!(payload.write(&mut segment).is_err());
+}
+
 /// Rejects invalid field cardinality, repertoire, encodings and ranges.
 #[test]
 fn rejects_malformed_parameters() {
@@ -61,6 +105,7 @@ fn rejects_malformed_parameters() {
         b"HIVPAS:5:1:3+12+1+4+'",
         b"HIVPAS:5:1:3+12+1+4 '",
     ] {
+        assert!(fixture::parsed(input).decode_serde_as::<Hivpas1>().is_err());
         assert!(
             matches!(
                 fixture::parsed(input).decode_as::<Hivpas1>(),

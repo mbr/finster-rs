@@ -155,14 +155,24 @@ mod tests {
     /// Decodes one independently framed wire segment.
     fn decode(bytes: &[u8]) -> Result<Hnvsk3, DecodeError<SecurityError>> {
         let segments = parse_message(bytes).expect("valid FinTS framing");
-        segments[0].decode_as()
+        let legacy = segments[0].decode_as();
+        let derived = crate::serde::de::from_body::<Hnvsk3>(&segments[0]);
+        assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
+        legacy
     }
 
     /// Writes the payload under a fixture header.
     fn encode(header: &Hnvsk3) -> Result<Vec<u8>, WriteError> {
         let mut bytes = vec![];
         let mut message = MessageWriter::new(&mut bytes);
-        header.write(&mut message.segment("HNVSK", 998, 3)?)?;
+        let derived = crate::serde::ser::to_body(header);
+        let legacy = header.write(&mut message.segment("HNVSK", 998, 3)?);
+        assert_eq!(legacy.is_ok(), derived.is_ok());
+        legacy?;
+        assert_eq!(
+            derived.expect("valid body"),
+            &bytes[b"HNVSK:998:3".len()..bytes.len() - 1]
+        );
         Ok(bytes)
     }
 

@@ -10,12 +10,29 @@ use finster::{
     field::{Amount, BankId},
     parse_message,
     segments::DecodeError,
+    serde::ser::to_body,
 };
 use jiff::civil::{date, time};
 
 /// Parses the fixture without discarding binary framing.
 fn decode(wire: &[u8]) -> Result<Hibaz1, DecodeError<Error>> {
-    parse_message(wire).expect("wire syntax")[0].decode_as()
+    let segment = &parse_message(wire).expect("wire syntax")[0];
+    let legacy = segment.decode_as::<Hibaz1>();
+    let migrated = segment.decode_serde_as::<Hibaz1>();
+    assert_eq!(
+        legacy.as_ref().ok(),
+        migrated.as_ref().ok(),
+        "decode parity"
+    );
+    if let Ok(value) = &legacy {
+        let encoded = encode(value, segment.seg_num(), segment.reference()).expect("legacy encode");
+        let start = encoded.iter().position(|&b| b == b'+').expect("body");
+        assert_eq!(
+            to_body(value).expect("Serde encode"),
+            &encoded[start..encoded.len() - 1]
+        );
+    }
+    legacy
 }
 
 /// Exercises all file-information fields and a hole before missing signatures.
@@ -85,15 +102,19 @@ fn full_file_report_matches_independent_body() {
     assert_eq!(encode(&expected, 7, Some(4)).expect("encode"), wire);
     let mut invalid = expected;
     invalid.file.submitter = Some(String::new());
+    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.submitter = None;
     invalid.file.created.as_mut().expect("creation").time = Some(time(10, 11, 12, 1));
+    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.created = None;
     invalid.file.hash = Some(b"af".to_vec());
+    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.hash = None;
     invalid.file.format = Format::Dtazv;
+    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
 }
 
@@ -113,6 +134,30 @@ fn domestic_file_with_only_outstanding_signatures() {
     assert_eq!(encode(&body, 2, Some(1)).expect("encode"), wire);
 }
 
+/// Retains the omitted last element of each mandatory nested record.
+#[test]
+fn nested_records_keep_explicit_trailing_positions() {
+    let wire = b"HIBAZ:2:1:1+::4711::056:+X+1:1,:EUR:G::::20240101:+056::u::2:20240102:'";
+    let report = decode(wire).expect("complete nested records");
+    assert_eq!(encode(&report, 2, Some(1)).expect("encode"), wire);
+    for wire in [
+        "HIBAZ:2:1:1+::4711::056+X+1:1,:EUR:G'",
+        "HIBAZ:2:1:1+::4711::056:+X+1:1,:EUR:G+056::u::2:20240102'",
+    ] {
+        assert!(decode(wire.as_bytes()).is_err());
+    }
+}
+
+/// Accepts redundant optional tails but omits them on canonical output.
+#[test]
+fn redundant_tails_with_both_account_identifiers() {
+    let canonical = b"HIBAZ:2:1:1+IBAN:BIC:4711::056:+X+2:1,:EUR:G'";
+    let extended = b"HIBAZ:2:1:1+IBAN:BIC:4711::056:+X+2:1,:EUR:G::++'";
+    let report = decode(extended).expect("omitted optional tails");
+    assert_eq!(decode(canonical).expect("minimal equivalent"), report);
+    assert_eq!(encode(&report, 2, Some(1)).expect("encode"), canonical);
+}
+
 /// Malformed bodies must not be rescued by treating a group as another type.
 #[test]
 fn rejects_ambiguous_misplaced_and_malformed_fields() {
@@ -122,6 +167,10 @@ fn rejects_ambiguous_misplaced_and_malformed_fields() {
         "2:1:EUR:G",
         "2:1,:EUR:C",
         "2:1,:EUR:G:01",
+        "2:1,:EUR:G:10000000",
+        "2:1,:EUR:G:::::::::\r\n",
+        "2:1,:EUR:G+:",
+        "2:1,:EUR:G+@0@",
         "2:1,:EUR:G::20230229",
         "2:1,:EUR:G:::::123456",
         "2:1,:EUR:G::::20240101",
@@ -146,13 +195,20 @@ fn rejects_ambiguous_misplaced_and_malformed_fields() {
     for wire in [
         "HIBAZ:2:1+IBAN:BIC+X+2:1,:EUR:G'",
         "HIBAZ:2:1:1+IBAN:BIC+X:Y+2:1,:EUR:G'",
+        "HIBAZ:2:1:1+@4@IBAN:BIC+X+2:1,:EUR:G'",
+        "HIBAZ:2:1:1+IBAN:BIC+@1@X+2:1,:EUR:G'",
         "HIBAZ:2:1:1+::4711::826:12345+X+1:1,:EUR:G'",
         "HIBAZ:2:1:1+IBAN:BIC++2:1,:EUR:G'",
         "HIBAZ:2:1:1+IBAN+X+2:1,:EUR:G'",
     ] {
         assert!(decode(wire.as_bytes()).is_err());
     }
-    for wire in [b"HIBAZ:2:2:1'".as_slice(), b"HKBAZ:2:1'"] {
+    for wire in [
+        b"HIBAZ:2:2:1'".as_slice(),
+        b"HKBAZ:2:1'",
+        b"HIBAZ:2:2:1+IBAN:BIC+X+2:1,:EUR:G'",
+        b"HKBAZ:2:1:1+IBAN:BIC+X+2:1,:EUR:G'",
+    ] {
         assert!(matches!(decode(wire), Err(DecodeError::WrongLayout { .. })));
     }
 }

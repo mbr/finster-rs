@@ -21,9 +21,12 @@ use crate::{
 };
 
 pub mod encryption;
+mod field_values;
 pub mod fields;
+mod header_values;
 mod policy;
 pub mod signature;
+mod values;
 
 /// Describes the signing context; decoding it does not authenticate a signature.
 #[derive(Clone, Eq, PartialEq)]
@@ -104,9 +107,10 @@ impl fmt::Debug for Hnsha2 {
 }
 
 /// Opaque encrypted data or plaintext inner message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hnvsd1 {
     /// Serialized inner message bytes.
+    #[serde(with = "values::encrypted_data")]
     pub data: Secret<Vec<u8>>,
 }
 

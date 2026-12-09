@@ -1,6 +1,7 @@
 //! Encodes and decodes `Security_PINTAN` C.3.4 mobile management segments.
 
 use sec::Secret;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
 
 use self::{
     order::{Action, Class, Connection, Target, field, scalar},
@@ -10,12 +11,15 @@ use super::{SecurityError, groups, read_job, text};
 use crate::{
     field::job::JobParameters,
     segments::SegmentPayload,
+    serde::value::Body,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
     },
 };
 
+mod connection_codec;
+mod fixed;
 pub mod order;
 pub mod parameters;
 
@@ -31,10 +35,25 @@ fn reference(s: &ParsedSegment, referenced: bool) -> Result<(), SecurityError> {
 macro_rules! registration {
     ($ty:ident, $id:literal) => {
         /// Registers a new mobile connection.
-        #[derive(Debug)]
+        #[derive(Debug, Eq, PartialEq)]
         pub struct $ty {
             /// Registration details.
             pub connection: Connection,
+        }
+        impl Serialize for $ty {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                connection_codec::encode(&self.connection, None)
+                    .map_err(S::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let (connection, _) =
+                    connection_codec::decode(Body::deserialize(deserializer)?, false)
+                        .map_err(D::Error::custom)?;
+                Ok(Self { connection })
+            }
         }
         impl SegmentPayload for $ty {
             type DecodeError = SecurityError;
@@ -61,12 +80,30 @@ registration!(Hkmts3, "HKMTS");
 macro_rules! change {
     ($ty:ident, $id:literal) => {
         /// Changes an existing mobile connection.
-        #[derive(Debug)]
+        #[derive(Debug, Eq, PartialEq)]
         pub struct $ty {
             /// Existing connection name.
             pub old: Secret<String>,
             /// Replacement details.
             pub connection: Connection,
+        }
+        impl Serialize for $ty {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                connection_codec::encode(&self.connection, Some(&self.old))
+                    .map_err(S::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let (connection, old) =
+                    connection_codec::decode(Body::deserialize(deserializer)?, true)
+                        .map_err(D::Error::custom)?;
+                Ok(Self {
+                    connection,
+                    old: old.ok_or_else(|| D::Error::custom("missing old name"))?,
+                })
+            }
         }
         impl SegmentPayload for $ty {
             type DecodeError = SecurityError;
@@ -91,7 +128,7 @@ change!(Hkmta3, "HKMTA");
 change!(Hkmtb3, "HKMTB");
 
 /// Activates a registered medium.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Hkmtf3 {
     /// Class of medium to activate.
     pub class: Class,
@@ -123,7 +160,7 @@ impl SegmentPayload for Hkmtf3 {
 }
 
 /// Deactivates or deletes a medium.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Hktml2 {
     /// Medium affected by the order.
     pub target: Target,
@@ -168,6 +205,19 @@ macro_rules! parameters {
             pub header: JobParameters,
             $(/// Connection-specific requirements.
             pub $requirements: Requirements,)?
+        }
+        impl Serialize for $ty {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let (orders, signatures, class) = self.header.into();
+                (orders, signatures, class, $(self.$requirements,)?).serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let (orders, signatures, class, $($requirements,)?) = Deserialize::deserialize(deserializer)?;
+                let header = JobParameters::new(orders, signatures, class).map_err(D::Error::custom)?;
+                Ok(Self { header, $($requirements,)? })
+            }
         }
         impl SegmentPayload for $ty {
             type DecodeError = SecurityError;

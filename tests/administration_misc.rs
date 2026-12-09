@@ -15,6 +15,7 @@ use finster::{
     segments::{DecodeError, Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Domestic institution used in the Formals H.2 examples.
 fn bank() -> BankId {
@@ -27,13 +28,27 @@ fn bank() -> BankId {
 /// Checks independent typed and byte expectations in both directions.
 fn fixture<T>(body: T, number: u16, reference: Option<u16>, literal: &[u8])
 where
-    T: NumberedPayload<DecodeError = MiscError> + std::fmt::Debug + PartialEq,
+    T: NumberedPayload<DecodeError = MiscError>
+        + Serialize
+        + DeserializeOwned
+        + std::fmt::Debug
+        + PartialEq,
 {
     let mut bytes = Vec::new();
     body.encode(&mut MessageWriter::new(&mut bytes), number, reference)
         .expect("encode fixture");
     assert_eq!(bytes, literal);
     assert_eq!(decode::<T>(literal).expect("decode fixture"), body);
+    let mut serde_bytes = Vec::new();
+    MessageWriter::new(&mut serde_bytes)
+        .write_payload(number, reference, &body)
+        .expect("serde encode");
+    assert_eq!(serde_bytes, bytes);
+    let parsed = parse_message(literal).expect("fixture syntax");
+    assert_eq!(
+        parsed[0].decode_serde_as::<T>().expect("serde decode"),
+        body
+    );
 }
 
 /// Decodes the first segment without involving the typed writer.
@@ -153,8 +168,14 @@ fn communication_access() {
 }
 
 /// Each malformed literal must fail in the typed codec, not the lexer.
-fn rejects<T: SegmentPayload>(fixtures: &[&[u8]]) {
+fn rejects<T: SegmentPayload + DeserializeOwned>(fixtures: &[&[u8]]) {
     for literal in fixtures {
+        let parsed = parse_message(literal).expect("fixture syntax");
+        assert!(
+            parsed[0].decode_serde_as::<T>().is_err(),
+            "serde accepted {}",
+            String::from_utf8_lossy(literal)
+        );
         assert!(
             decode::<T>(literal).is_err(),
             "accepted {}",
@@ -228,10 +249,34 @@ fn invalid_communication() {
 /// Reads unshortened optional tails but emits the shortened form.
 #[test]
 fn optional_communication_tails() {
+    let omitted = parse_message(b"HKKOM:2:4+:+:+12'").expect("empty bank slots");
+    let legacy = omitted[0].decode_as::<Hkkom4>().expect("omitted bounds");
+    assert_eq!(
+        omitted[0]
+            .decode_serde_as::<Hkkom4>()
+            .expect("omitted bounds"),
+        legacy
+    );
+    fixture(legacy, 2, None, b"HKKOM:2:4+++12'");
     let body = decode::<Hkkom4>(b"HKKOM:2:4+280:10020030++99+'").expect("optional tail");
+    let request = parse_message(b"HKKOM:2:4+280:10020030++99+'").expect("request syntax");
+    assert_eq!(
+        request[0]
+            .decode_serde_as::<Hkkom4>()
+            .expect("explicit tail"),
+        body
+    );
     fixture(body, 2, None, b"HKKOM:2:4+280:10020030++99'");
     let body =
         decode::<Hikom4>(b"HIKOM:3:4:2+280:10020030+2+3:host:::'").expect("optional filter fields");
+    let response =
+        parse_message(b"HIKOM:3:4:2+280:10020030+2+3:host:::'").expect("response syntax");
+    assert_eq!(
+        response[0]
+            .decode_serde_as::<Hikom4>()
+            .expect("explicit tail"),
+        body
+    );
     fixture(body, 3, Some(2), b"HIKOM:3:4:2+280:10020030+2+3:host'");
 }
 
@@ -258,8 +303,14 @@ fn invalid_writes_are_atomic() {
 }
 
 /// Confirms a failed write preserves previously encoded bytes.
-fn rejects_write(body: impl NumberedPayload, reference: Option<u16>) {
+fn rejects_write(body: impl NumberedPayload + Serialize, reference: Option<u16>) {
     let mut out = b"prefix".to_vec();
+    assert!(
+        MessageWriter::new(&mut out)
+            .write_payload(1, reference, &body)
+            .is_err()
+    );
+    assert_eq!(out, b"prefix");
     assert!(
         body.encode(&mut MessageWriter::new(&mut out), 1, reference)
             .is_err()

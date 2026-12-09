@@ -1,9 +1,11 @@
 //! ChipTAN generator synchronization orders and bank parameters.
 
 use sec::Secret;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
 
 use super::{Hitsys1, Hktsy1, check_reference, optional, wire_secret};
 use crate::{
+    field::job::{JobParameters, SecurityClass},
     security::{SecurityError, groups, number, read_job, shape, text},
     segments::SegmentPayload,
     wire::{
@@ -34,6 +36,71 @@ fn wire_id(id: &Option<Secret<String>>) -> Result<Option<WireText<'_>>, WriteErr
     id.as_ref()
         .map(|s| wire_secret(s, 30, "card identifier"))
         .transpose()
+}
+
+impl Hktsy1 {
+    /// Checks synchronization field limits before exposing or accepting values.
+    fn validate_fields(&self) -> Result<(), WriteError> {
+        if self.atc > 99_999 {
+            return Err(WriteError::InvalidField("ATC"));
+        }
+        wire_secret(&self.tan, 99, "TAN")?;
+        wire_id(&self.card_number)?;
+        wire_id(&self.card_sequence)?;
+        Ok(())
+    }
+}
+
+impl Serialize for Hktsy1 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate_fields().map_err(S::Error::custom)?;
+        (
+            self.atc,
+            self.tan.reveal(),
+            self.card_number.as_ref().map(Secret::reveal),
+            self.card_sequence.as_ref().map(Secret::reveal),
+        )
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Hktsy1 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (atc, tan, card, sequence) =
+            <(u32, String, Option<String>, Option<String>)>::deserialize(deserializer)?;
+        let order = Self {
+            atc,
+            tan: Secret::new(tan),
+            card_number: card.map(Secret::new),
+            card_sequence: sequence.map(Secret::new),
+        };
+        order.validate_fields().map_err(D::Error::custom)?;
+        Ok(order)
+    }
+}
+
+impl Serialize for Hitsys1 {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (
+            self.header.max_orders(),
+            self.header.min_signatures(),
+            self.header.security_class,
+            (self.require_card_number, self.require_card_sequence),
+        )
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Hitsys1 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (orders, signatures, class, (require_card_number, require_card_sequence)) =
+            <(u16, u8, SecurityClass, (bool, bool))>::deserialize(deserializer)?;
+        Ok(Self {
+            header: JobParameters::new(orders, signatures, class).map_err(D::Error::custom)?,
+            require_card_number,
+            require_card_sequence,
+        })
+    }
 }
 
 impl SegmentPayload for Hktsy1 {

@@ -39,7 +39,7 @@ impl Class {
 }
 
 /// Information supplied for a new or changed connection.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Connection {
     /// Class of the connection.
     pub class: Class,
@@ -113,7 +113,7 @@ impl Connection {
 }
 
 /// Identifies a medium with exactly the fields required by its class.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Target {
     /// All media.
     All,
@@ -190,7 +190,7 @@ fn optional(
 }
 
 /// Checks the phone digits, allowing the national notation illustrated in C.3.4.
-fn check_phone(class: Class, value: Option<&Secret<String>>) -> Result<(), WriteError> {
+pub(super) fn check_phone(class: Class, value: Option<&Secret<String>>) -> Result<(), WriteError> {
     let valid = match value {
         None => class == Class::Bilateral,
         Some(phone) => {

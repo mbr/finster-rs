@@ -16,7 +16,9 @@ use crate::{
     },
 };
 
+mod key_serde;
 pub mod policy;
+mod policy_serde;
 
 /// Identifies a German bank's or customer's key.
 #[derive(Clone, Debug)]

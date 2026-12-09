@@ -3,6 +3,8 @@
 //! These describe available methods, not a choice of security envelope or a
 //! compression implementation. The reference identifies the customer's `HKVVB`.
 
+mod body;
+
 use crate::{
     segments::SegmentPayload,
     wire::{
@@ -182,6 +184,10 @@ impl SegmentPayload for Hishv3 {
     const TYPE: &'static str = "HISHV";
     const VERSION: u16 = 3;
 
+    fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
+        reference == Some(self.reference)
+    }
+
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.validate()?;
         seg.deg().de(if self.mixing_allowed {
@@ -265,6 +271,10 @@ impl SegmentPayload for Hikpv1 {
 
     const TYPE: &'static str = "HIKPV";
     const VERSION: u16 = 1;
+
+    fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
+        reference == Some(self.reference)
+    }
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.validate()?;

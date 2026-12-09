@@ -4,6 +4,10 @@
 //! H.1.2 does not apply. Each list item contains an index and label separated
 //! by `;`, so a bare `J` or `N` cannot also be a list item.
 
+mod payload;
+
+use ::serde::Deserialize;
+
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::job::JobParameters,
@@ -15,7 +19,8 @@ use crate::{
 };
 
 /// A bank-defined contact method or subject area.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
 pub struct Choice {
     /// Bank-assigned index from 1 through 99.
     pub index: u8,
@@ -24,7 +29,8 @@ pub struct Choice {
 }
 
 /// Bank parameters for sending a mailbox message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "payload::Layout")]
 pub struct Hipkss1 {
     /// Per-job bank parameters.
     pub job: JobParameters,

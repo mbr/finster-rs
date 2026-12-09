@@ -1,5 +1,6 @@
 //! Encodes and decodes TAN consumption reports (PIN/TAN C.4.1 and E.2.4).
 
+use ::serde::{Deserialize, Deserializer, Serialize, Serializer};
 use jiff::civil::{Date, Time};
 use sec::Secret;
 
@@ -11,6 +12,7 @@ use super::{
 use crate::{
     security::{SecurityError, groups, number, read_job, shape},
     segments::SegmentPayload,
+    serde::value::{Body, Element, Group},
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -123,16 +125,7 @@ impl Record {
         self.validate(v)?;
         let reason = self.reason.to_string();
         let date = format_date(self.date)?;
-        let time = self
-            .time
-            .map(|t| {
-                if t.subsec_nanosecond() != 0 {
-                    Err(WriteError::InvalidField("time"))
-                } else {
-                    Ok(t.strftime("%H%M%S").to_string())
-                }
-            })
-            .transpose()?;
+        let time = format_time(self.time)?;
         let mut fields = vec![
             (Some(reason.as_str()), 2),
             (secret(&self.explanation), 99),
@@ -187,6 +180,18 @@ fn wire(s: Option<&str>, max: usize) -> Result<WireText<'_>, WriteError> {
         Some(_) => Err(WriteError::InvalidField("usage field")),
         None => WireText::an(""),
     }
+}
+
+/// Formats a time without discarding fractional seconds.
+fn format_time(t: Option<Time>) -> Result<Option<String>, WriteError> {
+    t.map(|t| {
+        if t.subsec_nanosecond() != 0 {
+            Err(WriteError::InvalidField("time"))
+        } else {
+            Ok(t.strftime("%H%M%S").to_string())
+        }
+    })
+    .transpose()
 }
 
 /// Formats only dates representable by the unsigned four-digit year.
@@ -332,9 +337,174 @@ impl Report {
     }
 }
 
+/// Reads a bounded optional text position without conflating binary and text.
+fn slot(group: &[Element], index: usize, max: usize) -> Result<Option<&str>, WriteError> {
+    match group.get(index) {
+        None | Some(Element::Omitted) => Ok(None),
+        Some(Element::Text(s)) => {
+            wire(Some(s), max)?;
+            Ok(Some(s))
+        }
+        Some(Element::Binary(_)) => Err(WriteError::InvalidField("usage field")),
+    }
+}
+
+/// Parses a bounded canonical decimal position.
+fn decimal(s: Option<&str>) -> Result<Option<u16>, WriteError> {
+    s.map(|s| {
+        if !s.bytes().all(|c| c.is_ascii_digit()) || s.len() > 1 && s.starts_with('0') {
+            return Err(WriteError::InvalidField("number"));
+        }
+        s.parse().map_err(|_| WriteError::InvalidField("number"))
+    })
+    .transpose()
+}
+
+/// Reads a nested account at its fixed physical offset.
+fn account_at(fields: &[Element], start: usize) -> Result<Option<Secret<Account>>, WriteError> {
+    let suffix = fields.get(start..).unwrap_or_default();
+    Account::from_elements(&suffix[..suffix.len().min(6)], Layout::Embedded)
+        .map(|account| account.map(Secret::new))
+        .map_err(|_| WriteError::InvalidField("embedded account"))
+}
+
+/// Builds a validated physical text slot.
+fn element(value: Option<&str>, max: usize) -> Result<Element, WriteError> {
+    wire(value, max)?;
+    Ok(value.map_or(Element::Omitted, |s| Element::Text(s.to_owned())))
+}
+
+impl Record {
+    /// Interprets a versioned TAN information group.
+    fn from_group(group: &Group, v: u16) -> Result<Self, WriteError> {
+        let fields = &group.0;
+        if fields.len() > if v == 1 { 5 } else { 17 } {
+            return Err(WriteError::InvalidField("TAN information"));
+        }
+        let at = |i, max| slot(fields, i, max);
+        let record = Self {
+            reason: decimal(at(0, 2)?)?.ok_or(WriteError::InvalidField("reason"))?,
+            explanation: at(1, 99)?.map(|s| Secret::new(s.to_owned())),
+            tan: at(2, 99)?.map(|s| Secret::new(s.to_owned())),
+            date: date(at(3, 8)?.map(str::to_owned))
+                .map_err(|_| WriteError::InvalidField("date"))?,
+            time: time(at(4, 6)?.map(str::to_owned))
+                .map_err(|_| WriteError::InvalidField("time"))?,
+            fee_account: account_at(fields, 5)?,
+            transaction_account: account_at(fields, 11)?,
+        };
+        record.validate(v)?;
+        Ok(record)
+    }
+
+    /// Constructs one group, preserving the full width of present accounts.
+    fn to_group(&self, v: u16) -> Result<Group, WriteError> {
+        self.validate(v)?;
+        let time = format_time(self.time)?;
+        let mut fields = vec![
+            Element::Text(self.reason.to_string()),
+            element(secret(&self.explanation), 99)?,
+            element(secret(&self.tan), 99)?,
+            element(format_date(self.date)?.as_deref(), 8)?,
+            element(time.as_deref(), 6)?,
+        ];
+        if self.fee_account.is_none() && self.transaction_account.is_none() {
+            while fields.last() == Some(&Element::Omitted) {
+                fields.pop();
+            }
+        }
+        for (start, account) in [(5, &self.fee_account), (11, &self.transaction_account)] {
+            if let Some(account) = account {
+                account.reveal().validate(Layout::Embedded)?;
+                fields.resize(start, Element::Omitted);
+                for (s, max) in account.reveal().fields(Layout::Embedded) {
+                    fields.push(element(s, max)?);
+                }
+            }
+        }
+        Ok(Group(fields))
+    }
+}
+
+impl Report {
+    /// Interprets scalar metadata followed by repeating record groups.
+    fn from_body(body: Body, v: u16) -> Result<Self, WriteError> {
+        if body.0.len() > 1004 {
+            return Err(WriteError::InvalidField("group count"));
+        }
+        let at = |i: usize, max| match body.0.get(i) {
+            Some(g) if g.0.len() > 1 => Err(WriteError::InvalidField("list metadata")),
+            Some(g) => slot(&g.0, 0, max),
+            None => Ok(None),
+        };
+        let report = Self {
+            status: at(0, 1)?.and_then(|s| s.chars().next()),
+            list_number: at(1, 20)?.map(|s| Secret::new(s.to_owned())),
+            created: date(at(2, 8)?.map(str::to_owned))
+                .map_err(|_| WriteError::InvalidField("date"))?,
+            issued: decimal(at(3, 4)?)?,
+            consumed: decimal(at(4, 4)?)?,
+            records: body
+                .0
+                .iter()
+                .skip(5)
+                .map(|g| Record::from_group(g, v))
+                .collect::<Result<_, _>>()?,
+        };
+        report.validate(v)?;
+        Ok(report)
+    }
+
+    /// Constructs a physical body without the unused trailing metadata slots.
+    fn to_body(&self, v: u16) -> Result<Body, WriteError> {
+        self.validate(v)?;
+        let mut groups = Vec::new();
+        for (value, max) in [
+            (self.status.map(|c| c.to_string()).as_deref(), 1),
+            (secret(&self.list_number), 20),
+            (format_date(self.created)?.as_deref(), 8),
+            (self.issued.map(|n| n.to_string()).as_deref(), 4),
+            (self.consumed.map(|n| n.to_string()).as_deref(), 4),
+        ] {
+            let group = match value {
+                Some(s) => Group(vec![element(Some(s), max)?]),
+                None => Group::default(),
+            };
+            groups.push(group);
+        }
+        if self.records.is_empty() {
+            while groups.last().is_some_and(|g| g.0.is_empty()) {
+                groups.pop();
+            }
+        }
+        for record in &self.records {
+            groups.push(record.to_group(v)?);
+        }
+        Ok(Body(groups))
+    }
+}
+
 /// Implements the report codecs with version-specific field validation.
 macro_rules! report_codec {
     ($name:ident, $v:literal) => {
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.report
+                    .to_body($v)
+                    .map_err(::serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                Ok(Self {
+                    report: Report::from_body(Body::deserialize(deserializer)?, $v)
+                        .map_err(::serde::de::Error::custom)?,
+                })
+            }
+        }
+
         impl SegmentPayload for $name {
             type DecodeError = SecurityError;
             const TYPE: &'static str = "HITAZ";
@@ -383,6 +553,8 @@ macro_rules! parameter_codec {
 
 parameter_codec!(Hitazs1, 1);
 parameter_codec!(Hitazs2, 2);
+
+mod order;
 
 #[cfg(test)]
 mod tests {

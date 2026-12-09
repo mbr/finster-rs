@@ -16,6 +16,11 @@ use crate::{
     },
 };
 
+mod binary;
+mod expiry;
+mod fields;
+use binary::{Binary, BinaryRef};
+use fields::{Bounded, Bpd, OptionalText, PageSize};
 pub mod push;
 pub mod vop;
 
@@ -69,15 +74,18 @@ impl Expiry {
         if group.0.len() > 2 || seg.is_binary(index, 0) || seg.is_binary(index, 1) {
             return Err(error);
         }
+        Self::from_fields(&group.0[0].0, seg.de(index, 1).filter(|v| !v.is_empty())).map(Some)
+    }
+
+    /// Parses the two unescaped text fields of a populated timestamp.
+    fn from_fields(d: &[u8], time: Option<&[u8]>) -> Result<Self, WriteError> {
+        let error = WriteError::InvalidField("expiry timestamp");
         let digits = |v: &[u8], n| v.len() == n && v.iter().all(u8::is_ascii_digit);
-        let d = &group.0[0].0;
         if !digits(d, 8) {
             return Err(error);
         }
         let date = Date::strptime("%Y%m%d", d).map_err(|_| error)?;
-        let time = seg
-            .de(index, 1)
-            .filter(|v| !v.is_empty())
+        let time = time
             .map(|t| {
                 if !digits(t, 6) || t[4] > b'5' {
                     return Err(error);
@@ -85,17 +93,26 @@ impl Expiry {
                 Time::strptime("%H%M%S", t).map_err(|_| error)
             })
             .transpose()?;
-        Ok(Some(Self { date, time }))
+        Ok(Self { date, time })
     }
 
-    /// Writes a timestamp without truncating subsecond precision.
-    fn write(&self, out: &mut DegWriter) -> Result<(), WriteError> {
+    /// Formats a timestamp without truncating subsecond precision.
+    fn fields(&self) -> Result<(String, Option<String>), WriteError> {
         if self.date.year() < 0 || self.time.is_some_and(|t| t.subsec_nanosecond() != 0) {
             return Err(WriteError::InvalidField("expiry timestamp"));
         }
-        out.de(self.date.strftime("%Y%m%d").to_string().as_bytes());
-        if let Some(time) = self.time {
-            out.de(time.strftime("%H%M%S").to_string().as_bytes());
+        Ok((
+            self.date.strftime("%Y%m%d").to_string(),
+            self.time.map(|t| t.strftime("%H%M%S").to_string()),
+        ))
+    }
+
+    /// Writes the populated timestamp fields.
+    fn write(&self, out: &mut DegWriter) -> Result<(), WriteError> {
+        let (date, time) = self.fields()?;
+        out.de(date.as_bytes());
+        if let Some(time) = time {
+            out.de(time.as_bytes());
         }
         Ok(())
     }

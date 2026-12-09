@@ -1,7 +1,9 @@
 //! Encodes and decodes TAN media inventories and reader information (C.3.1).
 
 use sec::Secret;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
+use self::layout::Layout;
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
@@ -12,6 +14,7 @@ use crate::{
     },
 };
 
+mod layout;
 pub mod medium;
 mod reader;
 
@@ -33,17 +36,22 @@ pub enum Hkhsi1 {
 }
 
 /// Describes the reader identified by the referenced request.
-#[derive(Debug)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Hihsi1 {
     /// Identifies an HHD; must be absent for a Secoder request.
+    #[serde(with = "reader::Bounded::<30>")]
     pub reader_id: Option<Secret<String>>,
     /// Names the device manufacturer.
+    #[serde(with = "reader::Bounded::<64>")]
     pub manufacturer: Option<Secret<String>>,
     /// Classifies the device.
+    #[serde(with = "reader::Bounded::<64>")]
     pub device_class: Option<Secret<String>>,
     /// Names the device model.
+    #[serde(with = "reader::Bounded::<64>")]
     pub model: Option<Secret<String>>,
     /// Identifies the firmware version.
+    #[serde(with = "reader::Bounded::<64>")]
     pub firmware: Option<Secret<String>>,
 }
 
@@ -84,6 +92,11 @@ impl Selection {
     fn read(s: &ParsedSegment, version: u16) -> Result<Self, SecurityError> {
         shape(s, 0, 1, 1)?;
         let code = number(s, 0, 0, 1)?;
+        Self::from_code(version, code)
+    }
+
+    /// Interprets an activation code using its version's dictionary.
+    fn from_code(version: u16, code: u32) -> Result<Self, SecurityError> {
         [Self::All, Self::Active, Self::Available]
             .into_iter()
             .find(|sel| u32::from(sel.code(version)) == code)
@@ -152,6 +165,26 @@ fn write_inventory(
     Ok(())
 }
 
+/// Bridges variable-length media layouts to the positional Serde data model.
+macro_rules! layout_serde {
+    ($payload:ty) => {
+        impl Serialize for $payload {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.to_body()
+                    .map_err(ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $payload {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                Self::from_body(Deserialize::deserialize(deserializer)?).map_err(de::Error::custom)
+            }
+        }
+    };
+}
+
+layout_serde!(Hihsis1);
+
 /// Defines the fixed layouts for the inventory request, reply and parameters.
 macro_rules! inventory {
     ($request:ident, $reply:ident, $params:ident, $version:literal $(, $class:ident)?) => {
@@ -161,6 +194,22 @@ macro_rules! inventory {
             pub selection: Selection,
             $(/// Medium class filter, including `A` for all classes.
             pub $class: char,)?
+        }
+        impl Serialize for $request {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let selection = self.selection.code($version);
+                $(let $class = layout::class($version, self.$class).map_err(ser::Error::custom)?;)?
+                (selection, $($class,)?).serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $request {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let (selection, $($class,)?) = Deserialize::deserialize(deserializer)?;
+                Ok(Self {
+                    selection: Selection::from_code($version, selection).map_err(de::Error::custom)?,
+                    $($class: layout::class($version, $class).map_err(de::Error::custom)?,)?
+                })
+            }
         }
         impl SegmentPayload for $request {
             type DecodeError = SecurityError;
@@ -193,6 +242,17 @@ macro_rules! inventory {
             /// Zero to 99 media in wire order.
             pub entries: Vec<medium::Medium>,
         }
+        impl Layout for $reply {
+            fn to_body(&self) -> Result<crate::serde::value::Body, SecurityError> {
+                layout::inventory_body($version, self.usage, &self.entries)
+            }
+
+            fn from_body(body: crate::serde::value::Body) -> Result<Self, SecurityError> {
+                let (usage, entries) = layout::inventory_entries($version, body)?;
+                Ok(Self { usage, entries })
+            }
+        }
+        layout_serde!($reply);
         impl SegmentPayload for $reply {
             type DecodeError = SecurityError;
             const TYPE: &'static str = "HITAB";
@@ -209,6 +269,8 @@ macro_rules! inventory {
             }
         }
         /// Advertises limits for inventory requests.
+        #[derive(Deserialize, Serialize)]
+        #[serde(transparent)]
         pub struct $params {
             /// Common business parameter fields.
             pub header: JobParameters,

@@ -2,6 +2,8 @@
 
 use std::{fmt, str::FromStr};
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+
 use crate::wire::{
     ParsedSegment,
     writer::{SegmentWriter, WriteError},
@@ -25,6 +27,20 @@ pub enum SecurityClass {
     AdvancedNonRepudiation = 3,
     /// Non-repudiation with certificate checking.
     CertifiedNonRepudiation = 4,
+}
+
+impl Serialize for SecurityClass {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SecurityClass {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(D::Error::custom)
+    }
 }
 
 impl FromStr for SecurityClass {
@@ -56,7 +72,11 @@ impl fmt::Display for SecurityClass {
 }
 
 /// Three separate scalar DEGs preceding the job-specific BPD payload.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    into = "(u16, u8, SecurityClass)",
+    try_from = "(u16, u8, SecurityClass)"
+)]
 pub struct JobParameters {
     /// Maximum segments of this order type per customer message.
     max_orders: u16,
@@ -64,6 +84,20 @@ pub struct JobParameters {
     min_signatures: u8,
     /// Advertised security service code.
     pub security_class: SecurityClass,
+}
+
+impl From<JobParameters> for (u16, u8, SecurityClass) {
+    fn from(job: JobParameters) -> Self {
+        (job.max_orders, job.min_signatures, job.security_class)
+    }
+}
+
+impl TryFrom<(u16, u8, SecurityClass)> for JobParameters {
+    type Error = WriteError;
+
+    fn try_from((max, signatures, class): (u16, u8, SecurityClass)) -> Result<Self, Self::Error> {
+        Self::new(max, signatures, class)
+    }
 }
 
 impl JobParameters {
