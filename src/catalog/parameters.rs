@@ -1,4 +1,4 @@
-//! Generated bank parameter bodies. Regenerate with `tools/catalog/generate.py`.
+//! Bank parameter bodies from the FinTS business format tables.
 use super::bpd::parameter_types;
 use crate::field::job::JobParameters;
 parameter_types! {

@@ -14,8 +14,7 @@ from collections import Counter
 from itertools import zip_longest
 
 import pymupdf
-from catalog_overrides import restrictions
-from overrides import ROW_PATCHES, repair_definitions
+from pdf_dictionary import repair_definitions
 from pdf_verify import FIELDS, PDF, ROOT, compact, events
 
 # Intentional departures from literal cells, never corrections to the raw inventory.
@@ -25,6 +24,17 @@ INTERPRETATIONS = {
     (44032, "status"): ("K", "O"),
     (44034, "status"): ("K", "O"),
     (46202, "kind"): ("DEG", "DE"),
+}
+
+
+# Reviewed sets for printed group-member intervals, keyed by companion row.
+INTERVAL_DOMAINS = {
+    34863: range(1, 11),
+    35723: range(1, 12),
+    35749: range(1, 18),
+    38864: (*range(1, 8), 9),
+    38882: range(1, 10),
+    **dict.fromkeys((46013, 46041, 46115, 46159, 46651, 46688, 49204, 49255), range(9)),
 }
 
 
@@ -71,7 +81,7 @@ def members(entry):
 
 
 def compare(entry, grid, page_lines, external=False):
-    """Check every raw cell and every effective patch against independent PDF evidence."""
+    """Check the transcription and the cited cells underlying reviewed interpretations."""
     errors = []
     for row, physical in zip_longest(members(entry), grid):
         if row is None or physical is None:
@@ -95,20 +105,22 @@ def compare(entry, grid, page_lines, external=False):
                     continue
             if raw != printed:
                 errors.append(f"{n} p{p}: {k} inventory={raw!r} PDF={printed!r}")
-            if k in ROW_PATCHES.get(n, {}) or (n, k) in INTERPRETATIONS:
-                effective = normalized(ROW_PATCHES.get(n, {}).get(k, row.get(k)))
-                if INTERPRETATIONS.get((n, k)) != (printed, effective):
+            if (n, k) in INTERPRETATIONS:
+                cited, reading = INTERPRETATIONS[n, k]
+                if printed != cited:
                     errors.append(
-                        f"{n} p{p}: unreviewed {k} override {printed!r} -> {effective!r}"
+                        f"{n} p{p}: {k} reading {reading!r} cites {cited!r}, found {printed!r}"
                     )
         domain = normalized(cells["restrictions"])
-        if re.fullmatch(r"\d+-\d+(?:,\d+)*", domain):
-            interval, *singles = domain.split(",")
-            low, high = map(int, interval.split("-"))
-            expected = {str(i) for i in range(low, high + 1)} | set(singles)
-            if set(restrictions(row)[0]) != expected:
+        interval = re.fullmatch(r"(\d+)-(\d+)((?:,\d+)*)", domain)
+        if interval or n in INTERVAL_DOMAINS:
+            printed_codes = set()
+            if interval:
+                printed_codes.update(range(int(interval[1]), int(interval[2]) + 1))
+                printed_codes.update(int(s) for s in interval[3].split(",")[1:])
+            if not interval or printed_codes != set(INTERVAL_DOMAINS.get(n, ())):
                 errors.append(
-                    f"{n} p{p}: effective domain differs from printed {domain}"
+                    f"{n} p{p}: reviewed domain differs from printed {domain!r}"
                 )
         if not cells.get("cardinality") or cells["status"] == "#":
             print(

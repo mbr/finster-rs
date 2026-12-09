@@ -6,7 +6,6 @@ import re
 import unittest
 from pathlib import Path
 
-import generate
 import inventory
 
 
@@ -14,10 +13,9 @@ class SourceInventoryTest(unittest.TestCase):
     """Check reproducibility and coverage independently of the extractor's field grammar."""
 
     def test_boolean_group_dictionary_order(self):
-        """Check compiled fields against numbered rows transcribed from the GV PDF."""
-        with Path(__file__).with_name("bpd_groups.tsv").open(
-            encoding="utf-8"
-        ) as source:
+        """Check catalog field order against numbered rows transcribed from the GV PDF."""
+        evidence = Path(__file__).with_name("bpd_groups.tsv")
+        with evidence.open(encoding="utf-8") as source:
             rows = csv.DictReader(source, delimiter="\t")
             expected = {
                 (row["id"], int(row["version"])): row[
@@ -25,12 +23,13 @@ class SourceInventoryTest(unittest.TestCase):
                 ].split()
                 for row in rows
             }
+        declarations = (inventory.ROOT / "src/catalog/parameters.rs").read_text()
         actual = {
-            (code, version): fields
-            for code, version, fields in generate.schemas(
-                generate.SOURCE.read_text(encoding="utf-8")
+            (code, int(version)): [field.strip() for field in fields.split(",")]
+            for code, version, fields in re.findall(
+                r'\w+,\s*"(HI[A-Z]+)",\s*(\d+),\s*\{([^{}]*)\};', declarations
             )
-            if fields
+            if fields.strip()
         }
         self.assertEqual(actual, expected)
 

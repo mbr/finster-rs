@@ -4,7 +4,7 @@ use finster::{business::sal::Hisal6, field::Amount, parse_message, schema::layou
 
 /// The `btg` in a prepaid top-up uses the same units as a booked balance.
 #[test]
-fn compares_amounts_across_generated_and_handwritten_segments() {
+fn compares_amounts_across_segment_layouts() {
     let segments = parse_message(
         b"HKPPD:3:1+123::280:10020030+3+0123456789+10,25:EUR'\
           HISAL:4:6:3+123::280:10020030+Giro+EUR+C:10,25:EUR:20240531'",

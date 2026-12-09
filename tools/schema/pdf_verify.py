@@ -3,7 +3,7 @@
 Tested with PyMuPDF 1.27.2.3. Column and row boundaries come from drawn PDF rules,
 not Markdown, inventory row positions or dictionary links.
 Report physical PDF pages and companion Markdown line numbers. Nonzero status
-means the raw inventory needs review; no compiler overrides are applied.
+means the raw inventory needs review; no row interpretations are applied.
 This covers segment rows, not their transitive dictionary definitions.
 """
 
@@ -103,9 +103,11 @@ def main():
         raise ValueError(
             "inventory line numbers no longer match the companion Markdown"
         )
-    with Path(__file__).with_name("specialized.tsv").open() as f:
+    with Path(__file__).with_name("coverage.tsv").open() as f:
         specialized = {
-            (r["segment_id"], r["version"]) for r in csv.DictReader(f, delimiter="\t")
+            (r["segment_id"], r["version"])
+            for r in csv.DictReader(f, delimiter="\t")
+            if r["status"] == "specialized"
         }
     bodies = defaultdict(list)
     for entry in data["definitions"]:

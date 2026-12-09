@@ -1,4 +1,4 @@
-//! Data element types shared by handwritten and generated segment codecs.
+//! FinTS data element types shared across segment layouts.
 //!
 //! [`Decimal`] is an unsigned `wrt`, also used for rates; [`Amount`] pairs it
 //! with a currency for the `btg` group. Neither rounds values to cents. A

@@ -20,7 +20,7 @@ pub(super) struct Cursor<'a> {
     next: usize,
 }
 
-/// Reads one generated record or scalar.
+/// Reads one positional record or scalar.
 type Reader<'a, T> = fn(&mut Cursor<'a>) -> Result<T, Error>;
 
 impl<'a> Cursor<'a> {

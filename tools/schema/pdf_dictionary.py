@@ -1,11 +1,7 @@
-"""Resolve format identifiers and the cross-manual PIN/TAN dictionary reference."""
+"""Prepare inventory entries for comparison with the GV and PIN/TAN dictionaries."""
 
 import hashlib
 from pathlib import Path
-
-
-# Negative keys denote line numbers in the PIN/TAN companion, not in the GV.
-GROUP_TARGETS = {20214: -8335}
 
 # FinTS 3.0 Security PIN/TAN, PDF pp156-157, TAN-Medium-Liste #4. The
 # version belongs to the field, not necessarily to its underlying format.
@@ -34,18 +30,66 @@ def repair_definitions(definitions):
     by_line = {d["line"]: d for d in definitions}
     # GV PDF pp652, 684, 755, 759: the dictionary prints Formatkennung,
     # not Format. Chapter B defines the wire layout once per identifier.
-    for line, name, fmt in ((34511, "Adresse", "addr"), (36615, "Betrag", "btg"),
-                            (41485, "Kontoverbindung", "ktv"), (41742, "Kreditinstitutskennung", "kik")):
+    for line, name, fmt in (
+        (34511, "Adresse", "addr"),
+        (36615, "Betrag", "btg"),
+        (41485, "Kontoverbindung", "ktv"),
+        (41742, "Kreditinstitutskennung", "kik"),
+    ):
         entry = by_line[line]
         if entry["name"] != name or entry["format"] not in (None, fmt) or entry["rows"]:
             raise ValueError(f"unexpected GV dictionary alias at {line}")
         entry["format"] = fmt
 
+    # Two distinct parameter tables straddle the heading on GV pp812-813.
+    depot = by_line[45284]
+    first, second, third = depot["rows"]
+    if [r["line"] for r in (first, second, third)] != [45291, 45316, 45320]:
+        raise ValueError("unexpected Depotumsätze/Devisenkurse table boundary")
+    depot.update(kind="DEG", version="1", rows=[first])
+    definitions.append(
+        {
+            "line": 45309,
+            "name": "Parameter Devisenkurse",
+            "kind": "DEG",
+            "version": "1",
+            "format": None,
+            "length": None,
+            "rows": [second, third],
+        }
+    )
+    # GV p926 labels the table DE but prints numbered descriptor members.
+    reports = by_line[52463]
+    reports.update(kind="DEG", rows=reports.pop("illustrative_rows"))
+    reports.pop("exclusion")
+
     manual = Path(__file__).resolve().parents[2] / "spec/FinTS_3.0_Security_PINTAN.pdf"
-    if hashlib.sha256(manual.read_bytes()).hexdigest() != "77bb5724cb391434cd7188924a1ff89bff040bf340dc49a09c92cdeb4ee7dc3a":
+    if (
+        hashlib.sha256(manual.read_bytes()).hexdigest()
+        != "77bb5724cb391434cd7188924a1ff89bff040bf340dc49a09c92cdeb4ee7dc3a"
+    ):
         raise ValueError("PIN/TAN manual changed: recheck TAN-Medium-Liste #4")
-    rows = [dict(line=-line, number=i, name=name, version=v, format=fmt,
-                 kind="DEG" if fmt in {"ktv", "kti"} else "DE", length=length,
-                 status=status, cardinality="1", restrictions=codes)
-            for i, (line, name, v, fmt, length, status, codes) in enumerate(_TAN_MEDIA, 1)]
-    definitions.append(dict(line=-8335, name="TAN-Medium-Liste", version="4", kind="DEG", rows=rows))
+    rows = [
+        {
+            "line": -line,
+            "number": i,
+            "name": name,
+            "version": v,
+            "format": fmt,
+            "kind": "DEG" if fmt in {"ktv", "kti"} else "DE",
+            "length": length,
+            "status": status,
+            "cardinality": "1",
+            "restrictions": codes,
+        }
+        for i, (line, name, v, fmt, length, status, codes) in enumerate(_TAN_MEDIA, 1)
+    ]
+    definitions.append(
+        {
+            "line": -8335,
+            "name": "TAN-Medium-Liste",
+            "version": "4",
+            "kind": "DEG",
+            "rows": rows,
+        }
+    )

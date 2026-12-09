@@ -32,7 +32,7 @@ fn recognized_layouts_have_versioned_segment_payloads() {
     macro_rules! layout_names {
         ($($name:ident,)*) => { payloads!(schema::layouts => $($name)+) };
     }
-    include!("../tools/schema/layout_names.rs");
+    include!("payload_coverage/layout_names.rs");
     payloads!(administration::envelope => Hisyn4 Hnhbk3 Hnhbs1);
     payloads!(administration::feedback => Hirmg2 Hirms2);
     payloads!(administration::profiles => Hikpv1 Hishv3);
