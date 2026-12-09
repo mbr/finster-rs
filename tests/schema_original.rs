@@ -3,7 +3,8 @@
 mod schema_support;
 
 use finster::segments::{
-    hi::{Hieka3, Hiszt1},
+    SegmentPayload,
+    hi::{Hieka3, Hippb1, Hippds2, Hippes1, Hiszt1},
     hk::{Hkdvk2, Hkfrd2, Hkipe1, Hkwpi3},
 };
 use schema_support::{decode, encoded};
@@ -44,6 +45,33 @@ fn follows_response_specific_reference_rules() {
 fn rejects_malformed_transfer_groups() {
     assert!(decode::<Hkipe1>(b"HKIPE:1:1+::::028++descriptor+@0@'").is_err());
     assert!(decode::<Hkipe1>(b"HKIPE:1:1+::::028:++descriptor+text'").is_err());
+}
+
+/// Checks the seventh provider slot (GV p. 888) in a nested parameter DEG.
+fn check_nested_provider<T: SegmentPayload>(prefix: &str) {
+    let range = format!("{prefix}3:Mobile:Card:J:5:50");
+    let padded = format!("{range}:'");
+    let params = decode::<T>(padded.as_bytes()).expect("complete nested provider");
+    assert_eq!(
+        encoded(&params, 4, Some(3)).expect("parameters"),
+        padded.as_bytes()
+    );
+    assert!(decode::<T>(format!("{range}'").as_bytes()).is_err());
+}
+
+/// Formals H.1.2 forbids shortening nested DEGs; H.1.5 permits it at group level.
+#[test]
+fn free_amount_provider_width_depends_on_nesting() {
+    check_nested_provider::<Hippds2>("HIPPDS:4:2:3+1+1+1+");
+    check_nested_provider::<Hippes1>("HIPPES:4:1:3+1+1+1+2:90:0103:0199:::");
+
+    let order = decode::<Hippb1>(
+        b"HIPPB:4:1:3+DE89370400440532013000:COBADEFFXXX+01701234567+10,:EUR+id+20260430:M:1:99+J+3:Mobile:Card:J:5:50'",
+    ).expect("top-level provider with omitted list of fixed amounts");
+    assert_eq!(
+        order.providermerkmale[0].maximaler_ladebetrag_prepaid,
+        Some(50)
+    );
 }
 
 /// Empty transmitted slots count toward the nine-year limit, unlike omitted tail slots.
