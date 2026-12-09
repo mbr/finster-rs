@@ -3,7 +3,7 @@
 use sec::Secret;
 
 use super::{Dialog, DialogConfig, DialogError, InitRequest, MessageBuilder};
-use crate::{administration::misc::Hksyn3, dialog::request::Handle, wire::writer::WriteError};
+use crate::{dialog::request::Handle, segments::hk::Hksyn3, wire::writer::WriteError};
 
 /// Encodes the default init request and keeps its response handle.
 fn init(d: &mut Dialog) -> Handle<InitRequest> {

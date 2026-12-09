@@ -1,8 +1,12 @@
 //! Fixture checks for versioned transaction layouts.
 
 use finster::{
-    business::{encode, transactions as tx},
-    segments::{DecodeError, SegmentPayload},
+    field::business::{encode, transactions::OrderReceipt},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hicse1, Hiddn1},
+        hk::{Hkkaz7, Hkkif7},
+    },
     wire::ParsedSegment,
 };
 
@@ -25,18 +29,18 @@ fn invalid<T: SegmentPayload>(wire: &[u8]) {
 /// Changing an order requires the current ID even if the previous ID is known.
 #[test]
 fn previous_id_cannot_replace_current_id() {
-    invalid::<tx::Hiddn1>(b"HIDDN:3:1:2++old'");
+    invalid::<Hiddn1>(b"HIDDN:3:1:2++old'");
 }
 
 /// Dated and undated account inquiries have distinct pagination positions.
 #[test]
 fn account_inquiry_fixtures() {
     let inquiry = segment(b"HKKIF:3:7+::000123::280:11111111+J++resume'")
-        .decode_as::<tx::Hkkif7>()
+        .decode_as::<Hkkif7>()
         .expect("undated inquiry");
     assert_eq!(inquiry.0.continuation.as_deref(), Some("resume"));
     let period = segment(b"HKKAZ:3:7+DE001234:TESTDEFF+N++20240229+9999+resume'")
-        .decode_as::<tx::Hkkaz7>()
+        .decode_as::<Hkkaz7>()
         .expect("dated inquiry");
     assert_eq!(period.0.end, Some(jiff::civil::date(2024, 2, 29)));
     assert_eq!(period.0.inquiry.continuation.as_deref(), Some("resume"));
@@ -45,17 +49,17 @@ fn account_inquiry_fixtures() {
 /// Enforces the required account, calendar date and pagination limits.
 #[test]
 fn rejects_malformed_inquiries() {
-    invalid::<tx::Hkkif7>(b"HKKIF:3:7++J'");
-    invalid::<tx::Hkkaz7>(b"HKKAZ:3:7+DE001234:TESTDEFF+J+20230229'");
-    invalid::<tx::Hkkif7>(b"HKKIF:3:7+DE001234:TESTDEFF+J+10000'");
-    invalid::<tx::Hkkif7>(format!("HKKIF:3:7+DE001234:TESTDEFF+J++{}'", "x".repeat(36)).as_bytes());
+    invalid::<Hkkif7>(b"HKKIF:3:7++J'");
+    invalid::<Hkkaz7>(b"HKKAZ:3:7+DE001234:TESTDEFF+J+20230229'");
+    invalid::<Hkkif7>(b"HKKIF:3:7+DE001234:TESTDEFF+J+10000'");
+    invalid::<Hkkif7>(format!("HKKIF:3:7+DE001234:TESTDEFF+J++{}'", "x".repeat(36)).as_bytes());
 }
 
 /// Encoding rejects invalid in-memory values as well as malformed input.
 #[test]
 fn rejects_unrepresentable_inquiry_fields() {
     let mut period = segment(b"HKKAZ:3:7+DE001234:TESTDEFF+J'")
-        .decode_as::<tx::Hkkaz7>()
+        .decode_as::<Hkkaz7>()
         .expect("inquiry");
     for count in [0, 10000] {
         period.0.inquiry.max_entries = Some(count);
@@ -70,7 +74,7 @@ fn rejects_unrepresentable_inquiry_fields() {
 #[test]
 fn receipt_id_limits() {
     for (len, valid) in [(0, false), (99, true), (100, false)] {
-        let receipt = tx::Hicse1(tx::OrderReceipt {
+        let receipt = Hicse1(OrderReceipt {
             order_id: Some("x".repeat(len)),
         });
         assert_eq!(encode(&receipt, 3, Some(2)).is_ok(), valid);

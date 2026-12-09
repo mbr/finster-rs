@@ -3,8 +3,10 @@
 
 use finster::{
     parse_message,
-    security::legacy_params::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
+    },
     wire::{ParsedSegment, writer::MessageWriter},
 };
 

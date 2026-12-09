@@ -1,10 +1,9 @@
 //! Independent wire fixtures for the version-four tax-exemption inquiry.
 
 use finster::{
-    business::{encode, frd::Hkfrd4},
-    field::BankId,
+    field::{BankId, business::encode},
     parse_message,
-    segments::DecodeError,
+    segments::{DecodeError, hk::Hkfrd4},
 };
 
 /// Parses one literal wire fixture before applying the business layout.

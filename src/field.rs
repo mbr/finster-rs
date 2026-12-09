@@ -16,7 +16,14 @@
 //! ```
 
 mod account_serde;
+pub mod administration;
+pub mod business;
+pub mod catalog;
+pub mod extensions;
 pub mod job;
+pub mod schema;
+pub mod security;
+pub mod signature;
 
 use std::{fmt, str::FromStr};
 

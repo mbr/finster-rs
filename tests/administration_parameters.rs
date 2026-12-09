@@ -1,12 +1,15 @@
 //! Wire-level examples and schema boundaries for Formals D.2 and E.2-3.
 
 use finster::{
-    administration::{
+    field::administration::{
         NumberedPayload,
-        parameters::{Hibpa3, Hiupa4, Hiupd6, LimitKind, UnlistedTransactions},
+        parameters::{LimitKind, UnlistedTransactions},
     },
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hibpa3, Hiupa4, Hiupd6},
+    },
     wire::writer::MessageWriter,
 };
 

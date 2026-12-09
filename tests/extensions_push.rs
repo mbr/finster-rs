@@ -4,8 +4,11 @@
 mod fixture;
 
 use finster::{
-    extensions::push::{Hipua1, Hipur1, Hipurs1, Hkprl1, Hkpua1, Hkpur1},
-    segments::SegmentPayload,
+    segments::{
+        SegmentPayload,
+        hi::{Hipua1, Hipur1, Hipurs1},
+        hk::{Hkprl1, Hkpua1, Hkpur1},
+    },
     wire::writer::MessageWriter,
 };
 use fixture::parsed;

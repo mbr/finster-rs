@@ -1,12 +1,12 @@
 //! Independent payment-file fixtures from the ordered dictionary positions.
 
 use finster::{
-    business::{
-        baz::{Format, Hibaz1, Outstanding, Signed},
+    field::business::{
+        baz::{Format, Outstanding, Signed},
         encode,
     },
     parse_message,
-    segments::DecodeError,
+    segments::{DecodeError, hi::Hibaz1},
 };
 use jiff::civil::time;
 

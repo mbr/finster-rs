@@ -1,12 +1,12 @@
 //! Checks product-specific HIKIF fields against independent positional fixtures.
 
 use finster::{
-    business::kif::{
-        Hikif4, Hikif5, Hikif6, Hikif7,
-        details::{BonusTier, Charge},
-    },
+    field::business::kif::details::{BonusTier, Charge},
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hikif4, Hikif5, Hikif6, Hikif7},
+    },
     serde::ser::to_body,
 };
 

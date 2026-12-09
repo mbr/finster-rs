@@ -1,11 +1,13 @@
 //! Field and group rules for Formals administrative segments.
 
 use finster::{
-    administration::misc::{
-        Access, Hikim2, Hikom4, Hikoms4, Hkend1, Hkidn2, Hkkom4, Hksyn3, Hkvvb3,
-    },
+    field::administration::misc::Access,
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hikim2, Hikom4, Hikoms4},
+        hk::{Hkend1, Hkidn2, Hkkom4, Hksyn3, Hkvvb3},
+    },
     wire::writer::MessageWriter,
 };
 

@@ -1,13 +1,13 @@
 //! Byte fixtures for the FinTS 3.0 administrative segments.
 
 use finster::{
-    administration::{
-        envelope::{Hnhbk3, Hnhbs1},
-        misc::{Hkidn2, Hksyn3, Hkvvb3},
-    },
     dialog::{Dialog, DialogConfig, init::InitRequest},
     parse_message,
-    segments::{Segment, SegmentPayload},
+    segments::{
+        Segment, SegmentPayload,
+        hk::{Hkidn2, Hksyn3, Hkvvb3},
+        hn::{Hnhbk3, Hnhbs1},
+    },
     wire::writer::{MessageWriter, WriteError},
 };
 use sec::Secret;

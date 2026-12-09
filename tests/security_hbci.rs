@@ -1,9 +1,13 @@
 //! Independent wire examples for the HBCI key-management and policy schemas.
 
 use finster::{
+    field::security::hbci::policy::Procedure,
     parse_message,
-    security::hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, policy::Procedure},
-    segments::{Segment, SegmentPayload},
+    segments::{
+        Segment, SegmentPayload,
+        hi::{Hicers1, Hiisa3, Hissp3},
+        hk::{Hkisa3, Hksak3, Hkssp3},
+    },
     wire::{ParsedSegment, writer::MessageWriter},
 };
 

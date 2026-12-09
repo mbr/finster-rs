@@ -2,24 +2,17 @@
 
 import csv
 import json
-import re
 from collections import defaultdict
 from pathlib import Path
 
+from declarations import catalog_declarations
+
 HERE = Path(__file__).resolve().parent
-RUST = HERE.parents[1] / "src/catalog"
 
 
 def payload_modules():
     """Read exact pairs, never inferring versions by identifier or adjacency."""
-    pattern = r'\w+\d+, "(H[A-Z]+)", (\d+), '
-    result = {}
-    for module in ("parameters", "retention", "turnover", "sepa"):
-        for pair in re.findall(pattern, (RUST / f"{module}.rs").read_text()):
-            if pair in result:
-                raise ValueError(f"duplicate payload: {pair}")
-            result[pair] = module
-    return result
+    return {pair: family for pair, family, _ in catalog_declarations()}
 
 
 def classify(pair, bodies, modules):

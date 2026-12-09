@@ -8,7 +8,10 @@ mod parameters;
 mod result;
 
 use finster::{
-    extensions::vop::{Hivoo1, Hkvpa1, Hkvpp1},
+    segments::{
+        hi::Hivoo1,
+        hk::{Hkvpa1, Hkvpp1},
+    },
     wire::writer::MessageWriter,
 };
 use fixture::parsed;

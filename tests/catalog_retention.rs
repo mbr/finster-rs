@@ -1,15 +1,15 @@
 //! Checks retention, scheduling, and order inquiry parameter groups.
 
 use finster::{
-    catalog::{
-        CatalogError,
-        retention::{
+    field::catalog::CatalogError,
+    parse_message,
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{
             Hicsas1, Hidsbs1, Hifdls3, Hioans4, Hippls1, Hiwdus5, Hiwohs3, Hiwsos3, Hiwsos4,
             Hiwsos5,
         },
     },
-    parse_message,
-    segments::{DecodeError, SegmentPayload},
 };
 
 /// Parses one segment and checks it against the requested layout.

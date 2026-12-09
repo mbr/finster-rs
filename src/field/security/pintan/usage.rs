@@ -1,0 +1,505 @@
+//! Encodes and decodes TAN consumption reports (PIN/TAN C.4.1 and E.2.4).
+
+use ::serde::{Deserialize, Deserializer, Serialize, Serializer};
+use jiff::civil::{Date, Time};
+use sec::Secret;
+
+use super::account::{Account, Layout};
+use crate::{
+    segments::{
+        SegmentPayload,
+        hi::{Hitaz1, Hitaz2, Hitazs1, Hitazs2},
+        hk::{Hktaz1, Hktaz2},
+    },
+    serde::value::{Body, Element, Group},
+    wire::writer::{WireText, WriteError},
+};
+
+/// Describes one TAN list and its usage records.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Report {
+    /// List status code (`A`, `N`, `S`, or `V`).
+    pub status: Option<char>,
+    /// List identifier.
+    pub list_number: Option<Secret<String>>,
+    /// List creation date.
+    pub created: Option<Date>,
+    /// Number of TANs issued on the list.
+    pub issued: Option<u16>,
+    /// Number already consumed.
+    pub consumed: Option<u16>,
+    /// Individual usage records in wire order.
+    pub records: Vec<Record>,
+}
+
+/// Describes a single TAN usage event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    /// Usage indicator, including institution-specific codes.
+    pub reason: u16,
+    /// Bank explanation for reason 99.
+    pub explanation: Option<Secret<String>>,
+    /// Reported TAN value.
+    pub tan: Option<Secret<String>>,
+    /// Local consumption date.
+    pub date: Option<Date>,
+    /// Local consumption time, to whole seconds.
+    pub time: Option<Time>,
+    /// Account charged for the TAN.
+    pub fee_account: Option<Secret<Account>>,
+    /// Account used in the transaction.
+    pub transaction_account: Option<Secret<Account>>,
+}
+
+/// Parses a fixed-width local calendar date.
+fn date(value: Option<&str>) -> Result<Option<Date>, WriteError> {
+    value
+        .map(|s| {
+            if digits(s, 8) {
+                Date::strptime("%Y%m%d", s).map_err(|_| WriteError::InvalidField("date"))
+            } else {
+                Err(WriteError::InvalidField("date"))
+            }
+        })
+        .transpose()
+}
+
+/// Tests a positional decimal field without dropping leading zeroes.
+fn digits(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Parses a whole-second local time, without normalizing leap seconds.
+fn time(value: Option<&str>) -> Result<Option<Time>, WriteError> {
+    value
+        .map(|s| {
+            if digits(s, 6) && &s[4..] < "60" {
+                Time::strptime("%H%M%S", s).map_err(|_| WriteError::InvalidField("time"))
+            } else {
+                Err(WriteError::InvalidField("time"))
+            }
+        })
+        .transpose()
+}
+
+impl Record {
+    /// Checks version-specific conditions on one TAN information group.
+    fn validate(&self, v: u16) -> Result<(), WriteError> {
+        if !matches!(self.reason, 0..=12 | 20..=24 | 50..=99)
+            || self.reason != 99 && self.explanation.is_some()
+            || self.time.is_some() && self.date.is_none()
+            || v == 1
+                && (self.fee_account.is_some()
+                    || self.transaction_account.is_some()
+                    || self.reason == 0 && (self.tan.is_some() || self.date.is_some()))
+        {
+            return Err(WriteError::InvalidField("TAN information"));
+        }
+        Ok(())
+    }
+}
+
+/// Borrows a sensitive alphanumeric field only while writing.
+fn secret(s: &Option<Secret<String>>) -> Option<&str> {
+    s.as_ref().map(|s| s.reveal().as_str())
+}
+
+/// Encodes an optional text slot without silently normalizing invalid content.
+fn wire(s: Option<&str>, max: usize) -> Result<WireText<'_>, WriteError> {
+    match s {
+        Some(v) if v.trim_matches(' ') == v => WireText::an_required(v, max, "usage field"),
+        Some(_) => Err(WriteError::InvalidField("usage field")),
+        None => WireText::an(""),
+    }
+}
+
+/// Formats a time without discarding fractional seconds.
+fn format_time(t: Option<Time>) -> Result<Option<String>, WriteError> {
+    t.map(|t| {
+        if t.subsec_nanosecond() != 0 {
+            Err(WriteError::InvalidField("time"))
+        } else {
+            Ok(t.strftime("%H%M%S").to_string())
+        }
+    })
+    .transpose()
+}
+
+/// Formats only dates representable by the unsigned four-digit year.
+fn format_date(d: Option<Date>) -> Result<Option<String>, WriteError> {
+    d.map(|d| {
+        if d.year() < 0 {
+            Err(WriteError::InvalidField("date"))
+        } else {
+            Ok(format!("{:04}{:02}{:02}", d.year(), d.month(), d.day()))
+        }
+    })
+    .transpose()
+}
+
+impl Report {
+    /// Checks metadata presence, status codes, and report limits.
+    fn validate(&self, v: u16) -> Result<(), WriteError> {
+        if v == 1 && (self.status.is_none() || self.list_number.is_none())
+            || self
+                .status
+                .is_some_and(|c| !matches!(c, 'A' | 'N' | 'S' | 'V'))
+            || self.records.len() > 999
+            || [self.issued, self.consumed]
+                .into_iter()
+                .flatten()
+                .any(|n| n > 9999)
+        {
+            return Err(WriteError::InvalidField("list metadata"));
+        }
+        Ok(())
+    }
+}
+
+/// Reads a bounded optional text position without conflating binary and text.
+fn slot(group: &[Element], index: usize, max: usize) -> Result<Option<&str>, WriteError> {
+    match group.get(index) {
+        None | Some(Element::Omitted) => Ok(None),
+        Some(Element::Text(s)) => {
+            wire(Some(s), max)?;
+            Ok(Some(s))
+        }
+        Some(Element::Binary(_)) => Err(WriteError::InvalidField("usage field")),
+    }
+}
+
+/// Parses a bounded canonical decimal position.
+fn decimal(s: Option<&str>) -> Result<Option<u16>, WriteError> {
+    s.map(|s| {
+        if !s.bytes().all(|c| c.is_ascii_digit()) || s.len() > 1 && s.starts_with('0') {
+            return Err(WriteError::InvalidField("number"));
+        }
+        s.parse().map_err(|_| WriteError::InvalidField("number"))
+    })
+    .transpose()
+}
+
+/// Reads a nested account at its fixed physical offset.
+fn account_at(fields: &[Element], start: usize) -> Result<Option<Secret<Account>>, WriteError> {
+    let suffix = fields.get(start..).unwrap_or_default();
+    Account::from_elements(&suffix[..suffix.len().min(6)], Layout::Embedded)
+        .map(|account| account.map(Secret::new))
+        .map_err(|_| WriteError::InvalidField("embedded account"))
+}
+
+/// Builds a validated physical text slot.
+fn element(value: Option<&str>, max: usize) -> Result<Element, WriteError> {
+    wire(value, max)?;
+    Ok(value.map_or(Element::Omitted, |s| Element::Text(s.to_owned())))
+}
+
+impl Record {
+    /// Interprets a versioned TAN information group.
+    fn from_group(group: &Group, v: u16) -> Result<Self, WriteError> {
+        let fields = &group.0;
+        if fields.len() > if v == 1 { 5 } else { 17 } {
+            return Err(WriteError::InvalidField("TAN information"));
+        }
+        let at = |i, max| slot(fields, i, max);
+        let record = Self {
+            reason: decimal(at(0, 2)?)?.ok_or(WriteError::InvalidField("reason"))?,
+            explanation: at(1, 99)?.map(|s| Secret::new(s.to_owned())),
+            tan: at(2, 99)?.map(|s| Secret::new(s.to_owned())),
+            date: date(at(3, 8)?)?,
+            time: time(at(4, 6)?)?,
+            fee_account: account_at(fields, 5)?,
+            transaction_account: account_at(fields, 11)?,
+        };
+        record.validate(v)?;
+        Ok(record)
+    }
+
+    /// Constructs one group, preserving the full width of present accounts.
+    fn to_group(&self, v: u16) -> Result<Group, WriteError> {
+        self.validate(v)?;
+        let time = format_time(self.time)?;
+        let mut fields = vec![
+            Element::Text(self.reason.to_string()),
+            element(secret(&self.explanation), 99)?,
+            element(secret(&self.tan), 99)?,
+            element(format_date(self.date)?.as_deref(), 8)?,
+            element(time.as_deref(), 6)?,
+        ];
+        if self.fee_account.is_none() && self.transaction_account.is_none() {
+            while fields.last() == Some(&Element::Omitted) {
+                fields.pop();
+            }
+        }
+        for (start, account) in [(5, &self.fee_account), (11, &self.transaction_account)] {
+            if let Some(account) = account {
+                account.reveal().validate(Layout::Embedded)?;
+                fields.resize(start, Element::Omitted);
+                for (s, max) in account.reveal().fields(Layout::Embedded) {
+                    fields.push(element(s, max)?);
+                }
+            }
+        }
+        Ok(Group(fields))
+    }
+}
+
+impl Report {
+    /// Interprets scalar metadata followed by repeating record groups.
+    fn from_body(body: Body, v: u16) -> Result<Self, WriteError> {
+        if body.0.len() > 1004 {
+            return Err(WriteError::InvalidField("group count"));
+        }
+        let at = |i: usize, max| match body.0.get(i) {
+            Some(g) if g.0.len() > 1 => Err(WriteError::InvalidField("list metadata")),
+            Some(g) => slot(&g.0, 0, max),
+            None => Ok(None),
+        };
+        let report = Self {
+            status: at(0, 1)?.and_then(|s| s.chars().next()),
+            list_number: at(1, 20)?.map(|s| Secret::new(s.to_owned())),
+            created: date(at(2, 8)?)?,
+            issued: decimal(at(3, 4)?)?,
+            consumed: decimal(at(4, 4)?)?,
+            records: body
+                .0
+                .iter()
+                .skip(5)
+                .map(|g| Record::from_group(g, v))
+                .collect::<Result<_, _>>()?,
+        };
+        report.validate(v)?;
+        Ok(report)
+    }
+
+    /// Constructs a physical body without the unused trailing metadata slots.
+    fn to_body(&self, v: u16) -> Result<Body, WriteError> {
+        self.validate(v)?;
+        let mut groups = Vec::new();
+        for (value, max) in [
+            (self.status.map(|c| c.to_string()).as_deref(), 1),
+            (secret(&self.list_number), 20),
+            (format_date(self.created)?.as_deref(), 8),
+            (self.issued.map(|n| n.to_string()).as_deref(), 4),
+            (self.consumed.map(|n| n.to_string()).as_deref(), 4),
+        ] {
+            let group = match value {
+                Some(s) => Group(vec![element(Some(s), max)?]),
+                None => Group::default(),
+            };
+            groups.push(group);
+        }
+        if self.records.is_empty() {
+            while groups.last().is_some_and(|g| g.0.is_empty()) {
+                groups.pop();
+            }
+        }
+        for record in &self.records {
+            groups.push(record.to_group(v)?);
+        }
+        Ok(Body(groups))
+    }
+}
+
+/// Implements the report codecs with version-specific field validation.
+macro_rules! report_codec {
+    ($name:ident) => {
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.report
+                    .to_body(Self::VERSION)
+                    .map_err(::serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                Ok(Self {
+                    report: Report::from_body(Body::deserialize(deserializer)?, Self::VERSION)
+                        .map_err(::serde::de::Error::custom)?,
+                })
+            }
+        }
+    };
+}
+
+report_codec!(Hitaz1);
+report_codec!(Hitaz2);
+
+/// Associates a usage payload with its wire layout.
+macro_rules! layout {
+    ($name:ident, $id:literal, $v:literal) => {
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $v;
+        }
+    };
+}
+
+layout!(Hktaz1, "HKTAZ", 1);
+layout!(Hktaz2, "HKTAZ", 2);
+layout!(Hitaz1, "HITAZ", 1);
+layout!(Hitaz2, "HITAZ", 2);
+layout!(Hitazs1, "HITAZS", 1);
+layout!(Hitazs2, "HITAZS", 2);
+
+mod order;
+
+#[cfg(test)]
+mod tests {
+    use jiff::civil::{date, time};
+    use sec::Secret;
+
+    use super::{Account, Hitaz1, Hitaz2, Hitazs1, Hktaz1, Hktaz2, Record, Report};
+    use crate::{
+        field::BankId,
+        parse_message,
+        segments::{DecodeError, SegmentPayload},
+        wire::writer::MessageWriter,
+    };
+
+    /// Decodes an independently supplied wire segment, retaining its framing.
+    fn parse<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
+        parse_message(wire).expect("valid lexical fixture")[0].decode_as::<T>()
+    }
+
+    /// Checks encoding and decoding against independent expectations.
+    fn fixture<T: SegmentPayload + std::fmt::Debug + PartialEq>(
+        value: T,
+        wire: &[u8],
+        reference: Option<u16>,
+    ) {
+        let mut out = Vec::new();
+        assert_eq!(parse::<T>(wire).expect("decode fixture"), value);
+        MessageWriter::new(&mut out)
+            .write_payload(7, reference, &value)
+            .expect("encode fixture");
+        assert_eq!(out, wire);
+    }
+
+    /// Keeps the absent lower bound and pads the year to four digits.
+    #[test]
+    fn sparse_date_bounds_use_unsigned_four_digit_years() {
+        fixture(
+            Hktaz2 {
+                from: None,
+                until: Some(date(12, 1, 2)),
+            },
+            b"HKTAZ:7:2++00120102'",
+            None,
+        );
+        let order = Hktaz2 {
+            from: None,
+            until: Some(date(-1, 1, 1)),
+        };
+        let mut out = b"prefix".to_vec();
+        assert!(
+            MessageWriter::new(&mut out)
+                .write_payload(7, None, &order)
+                .is_err()
+        );
+        assert_eq!(out, b"prefix");
+    }
+
+    /// Checks list metadata, escaped TANs and distinct nested account offsets.
+    #[test]
+    fn report_preserves_fee_and_transaction_account_offsets() {
+        let record = Record {
+            reason: 99,
+            explanation: Some(Secret::new("fee:refund".into())),
+            tan: Some(Secret::new("test+tan".into())),
+            date: Some(date(2024, 2, 29)),
+            time: Some(time(9, 8, 7, 0)),
+            fee_account: Some(Secret::new(Account {
+                iban: Some("GB123".parse().expect("IBAN")),
+                bic: Some("BANKGB22".parse().expect("BIC")),
+                ..Account::default()
+            })),
+            transaction_account: Some(Secret::new(Account {
+                number: Some("123".into()),
+                subaccount: Some("01".into()),
+                bank: Some(BankId {
+                    country: "280".parse().expect("country"),
+                    code: Some("10000000".into()),
+                }),
+                ..Account::default()
+            })),
+        };
+        let report = Report {
+            status: Some('A'),
+            list_number: Some(Secret::new("list".into())),
+            issued: Some(100),
+            consumed: Some(2),
+            records: vec![record],
+            ..Report::default()
+        };
+        fixture(
+            Hitaz2 { report },
+            b"HITAZ:7:2:3+A+list++100+2+99:fee?:refund:test?+tan:20240229:090807:GB123:BANKGB22:::::::123:01:280:10000000'",
+            Some(3),
+        );
+    }
+
+    /// Keeps both the absent fee account and the final nested bank-code slot.
+    #[test]
+    fn transaction_account_without_a_fee_account() {
+        let wire = b"HITAZ:7:2:3++++++7:::::::::::::123::246:'";
+        let payload = parse::<Hitaz2>(wire).expect("fixed-width account");
+        let record = &payload.report.records[0];
+        assert!(record.fee_account.is_none());
+        let account = record
+            .transaction_account
+            .as_ref()
+            .expect("transaction account")
+            .reveal();
+        assert_eq!(account.number.as_deref(), Some("123"));
+        assert_eq!(account.bank.as_ref().expect("bank").country.as_str(), "246");
+
+        assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::246'").is_err());
+        assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::280:'").is_err());
+    }
+
+    /// Exercises malformed fields, misplaced data and repetition boundaries.
+    #[test]
+    fn rejects_invalid_usage_fields_dependencies_and_record_counts() {
+        /// Requires the matching layout to reject a malformed body.
+        fn rejects<T: SegmentPayload>(wire: &[u8]) {
+            assert!(matches!(parse::<T>(wire), Err(DecodeError::Payload(_))));
+        }
+        rejects::<Hktaz1>(b"HKTAZ:1:1+20240101'");
+        rejects::<Hktaz2>(b"HKTAZ:1:2+20230229'");
+        rejects::<Hktaz2>(b"HKTAZ:1:2++2024121'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3+X'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++0001'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3+A+list++++0::123'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3+A+list++++7:::::x'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++13'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:unexpected'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7::@0@'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7::::090000'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::20240101:090060'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::IBAN'");
+        rejects::<Hitazs1>(b"HITAZS:7:1:3+1+4+0'");
+
+        let prefix = "HITAZ:7:2:3+++++";
+        assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(999)).as_bytes()).is_ok());
+        assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(1000)).as_bytes()).is_err());
+    }
+
+    /// Checks redaction and atomic failure after writing the list metadata.
+    #[test]
+    fn invalid_outgoing_record_rolls_back_the_whole_segment() {
+        let Hitaz2 { mut report } =
+            parse::<Hitaz2>(b"HITAZ:7:2:3++++++99::private'").expect("valid report");
+        assert!(!format!("{report:?}").contains("private"));
+        report.records[0].reason = 13;
+        let mut out = b"prefix".to_vec();
+        assert!(
+            MessageWriter::new(&mut out)
+                .write_payload(7, Some(3), &Hitaz2 { report })
+                .is_err()
+        );
+        assert_eq!(out, b"prefix");
+    }
+}

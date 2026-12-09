@@ -1,8 +1,12 @@
 //! Message boundaries and synchronization rules from Formals B.5 and C.8.
 
 use finster::{
-    administration::envelope::{Hisyn4, Hnhbk3, Hnhbs1, SyncData},
+    field::administration::envelope::SyncData,
     parse_message,
+    segments::{
+        hi::Hisyn4,
+        hn::{Hnhbk3, Hnhbs1},
+    },
     serde::de::from_body,
     wire::{ParsedSegment, writer::MessageWriter},
 };

@@ -3,11 +3,12 @@
 mod schema_support;
 
 use finster::{
-    security::legacy_mobile::{
-        Action, Himtas1, Himtfs2, Himtrs1, Himtrs2, Hkmta2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1,
-        Hkmts2, Hktml1, Target,
+    field::security::legacy_mobile::{Action, Target},
+    segments::{
+        SegmentPayload,
+        hi::{Himtas1, Himtfs2, Himtrs1, Himtrs2},
+        hk::{Hkmta2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1, Hkmts2, Hktml1},
     },
-    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 use schema_support::{decode, encoded};

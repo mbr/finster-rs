@@ -1,10 +1,12 @@
 //! Checks BPD header policy and version-specific fields against Formals and GV.
 
 use finster::{
-    catalog::parameters::{Hiekps1, Hiekps2, Hikifs2},
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hiekps1, Hiekps2, Hikifs2},
+    },
 };
 
 /// Parses a fixture and checks its header against the requested layout.

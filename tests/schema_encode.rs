@@ -3,10 +3,10 @@
 mod schema_support;
 
 use finster::{
-    field::{BankId, NationalAccount},
-    schema::{
-        codes::SepaCancellation,
-        layouts::{Hiipe1, Hkdsw1, Hkdvk2, Hkfrd2, Hkipe1, Hkspa2},
+    field::{BankId, NationalAccount, schema::codes::SepaCancellation},
+    segments::{
+        hi::Hiipe1,
+        hk::{Hkdsw1, Hkdvk2, Hkfrd2, Hkipe1, Hkspa2},
     },
     wire::writer::MessageWriter,
 };

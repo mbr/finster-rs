@@ -1,9 +1,12 @@
 //! Outbound security segments against the FinTS 3.0 PIN/TAN and HBCI schemas.
 
 use finster::{
+    field::security::envelope::fields::KeyType,
     parse_message,
-    security::envelope::{Hnsha2, Hnshk4, fields::KeyType},
-    segments::{Segment, SegmentPayload},
+    segments::{
+        Segment, SegmentPayload,
+        hn::{Hnsha2, Hnshk4},
+    },
     wire::writer::{MessageWriter, WriteError},
 };
 use jiff::civil::date;

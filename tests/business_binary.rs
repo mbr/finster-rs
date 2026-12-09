@@ -1,12 +1,12 @@
 //! Independent wire fixtures for the FinTS 3.0 statement-response tables.
 
 use finster::{
-    business::{
-        binary::{Hikan6, Hivmk1},
-        encode,
-    },
+    field::business::encode,
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hikan6, Hivmk1},
+    },
     wire::ParsedSegment,
 };
 

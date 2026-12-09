@@ -4,13 +4,14 @@
 //! its ID and version. Wrap a payload in [`Segment`] to add a segment number
 //! and serialize it via [`Segment::write_to`].
 //!
-//! See [`crate::administration`] for dialog initialization and message
-//! boundaries, and [`crate::security::envelope`] for security payloads.
+//! Payloads are grouped by their two-letter wire prefix: [`hi`], [`hk`], and [`hn`].
 
 use crate::wire::writer::{MessageWriter, WriteError};
 
 mod administration;
-pub mod hnsha;
+pub mod hi;
+pub mod hk;
+pub mod hn;
 mod pintan;
 pub(crate) mod shared;
 
@@ -98,7 +99,7 @@ impl<T: SegmentPayload> Segment<T> {
 mod tests {
     use super::Segment;
     use crate::{
-        administration::misc::Hksyn3,
+        segments::hk::Hksyn3,
         wire::writer::{MessageWriter, WriteError},
     };
 

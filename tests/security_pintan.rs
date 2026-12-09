@@ -1,6 +1,6 @@
 //! Checks replacement PIN limits and failure handling.
 
-use finster::{parse_message, security::pintan::Hkpae1, wire::writer::MessageWriter};
+use finster::{parse_message, segments::hk::Hkpae1, wire::writer::MessageWriter};
 use sec::Secret;
 
 /// The PIN limit counts Latin-1 characters, not the length of a Rust string.

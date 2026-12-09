@@ -2,8 +2,10 @@
 
 use finster::{
     parse_message,
-    security::params::{Hitans6, Hitans7},
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hitans6, Hitans7},
+    },
     wire::writer::MessageWriter,
 };
 

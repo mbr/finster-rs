@@ -1,12 +1,12 @@
 //! Constructors for administrative request and message boundary payloads.
 
 use crate::{
-    administration::{
-        envelope::{Hnhbk3, Hnhbs1, MessageReference},
-        misc::{Hkidn2, Hksyn3, Hkvvb3},
+    field::{BankId, CountryCode, administration::envelope::MessageReference},
+    segments::{
+        Segment,
+        hk::{Hkidn2, Hksyn3, Hkvvb3},
+        hn::{Hnhbk3, Hnhbs1},
     },
-    field::{BankId, CountryCode},
-    segments::Segment,
     wire::writer::{MessageWriter, WriteError},
 };
 

@@ -4,14 +4,20 @@ use jiff::civil::{DateTime, Time};
 use sec::Secret;
 
 use crate::{
-    field::{BankId, CountryCode},
-    security::envelope::{
-        Authentication, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3,
-        encryption::EncryptionAlgorithm,
-        fields::{Identification, KeyName, KeyType, SecurityProfile, Timestamp},
-        signature::{HashAlgorithm, SignatureAlgorithm},
+    field::{
+        BankId, CountryCode,
+        security::envelope::{
+            Authentication,
+            encryption::EncryptionAlgorithm,
+            fields::{Identification, KeyName, KeyType, SecurityProfile, Timestamp},
+            signature::{HashAlgorithm, SignatureAlgorithm},
+        },
+        signature::UserSignature,
     },
-    segments::{Segment, hnsha::UserSignature},
+    segments::{
+        Segment,
+        hn::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
+    },
 };
 
 /// Identifies the single-step PIN/TAN procedure.

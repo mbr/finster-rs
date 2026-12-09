@@ -1,13 +1,10 @@
 #![doc = include_str!("../README.md")]
 
-pub mod administration;
-pub mod business;
-pub mod catalog;
+#[macro_use]
+mod payload_macros;
+
 pub mod dialog;
-pub mod extensions;
 pub mod field;
-pub mod schema;
-pub mod security;
 pub mod segments;
 pub mod serde;
 pub mod wire;

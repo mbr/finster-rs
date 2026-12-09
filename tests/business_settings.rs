@@ -1,13 +1,12 @@
 //! Checks turnover parameters against the published layout and its limits.
 
 use finster::{
-    business::{
-        encode,
-        settings::{Hikans6, TurnoverParameters},
+    field::{
+        business::{encode, settings::TurnoverParameters},
+        job::{JobParameters, SecurityClass},
     },
-    field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::DecodeError,
+    segments::{DecodeError, hi::Hikans6},
     wire::ParsedSegment,
 };
 

@@ -1,9 +1,13 @@
 //! Checks concrete security decoding before profile negotiation.
 
 use finster::{
+    field::security::secoder,
     parse_message,
-    security::{envelope::Hnsha2, media::Hihsis1, pins::Hipins1, secoder},
-    segments::DecodeError,
+    segments::{
+        DecodeError,
+        hi::{Hihsis1, Hipins1},
+        hn::Hnsha2,
+    },
     wire::writer::MessageWriter,
 };
 

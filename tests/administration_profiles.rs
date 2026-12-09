@@ -1,9 +1,12 @@
 //! Formals D.4/D.5 response fixtures (including examples from chapter H).
 
 use finster::{
-    administration::profiles::{CompressionMethod, Hikpv1, Hishv3, SecurityMethod, Supported},
+    field::administration::profiles::{CompressionMethod, SecurityMethod, Supported},
     parse_message,
-    segments::SegmentPayload,
+    segments::{
+        SegmentPayload,
+        hi::{Hikpv1, Hishv3},
+    },
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},

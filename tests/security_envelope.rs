@@ -1,9 +1,12 @@
 //! Independent wire vectors for HBCI B.5, PIN/TAN B.9 and Secoder C.2.8.
 
 use finster::{
+    field::security::envelope::Authentication,
     parse_message,
-    security::envelope::{Authentication, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
-    segments::{DecodeError, Segment, SegmentPayload},
+    segments::{
+        DecodeError, Segment, SegmentPayload,
+        hn::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
+    },
     serde::ser::to_body,
     wire::{MAX_BINARY_LENGTH, writer::MessageWriter},
 };

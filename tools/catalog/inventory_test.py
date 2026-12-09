@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import inventory
+from declarations import catalog_declarations
 
 
 class SourceInventoryTest(unittest.TestCase):
@@ -23,13 +24,10 @@ class SourceInventoryTest(unittest.TestCase):
                 ].split()
                 for row in rows
             }
-        declarations = (inventory.ROOT / "src/catalog/parameters.rs").read_text()
         actual = {
-            (code, int(version)): [field.strip() for field in fields.split(",")]
-            for code, version, fields in re.findall(
-                r'\w+,\s*"(HI[A-Z]+)",\s*(\d+),\s*\{([^{}]*)\};', declarations
-            )
-            if fields.strip()
+            (code, int(version)): fields
+            for (code, version), _, fields in catalog_declarations()
+            if fields
         }
         self.assertEqual(actual, expected)
 

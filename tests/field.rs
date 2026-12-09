@@ -5,7 +5,7 @@ use finster::{
         Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Error, Iban, NationalAccount,
     },
     parse_message,
-    schema::layouts::Hkfrd2,
+    segments::hk::Hkfrd2,
     serde::ser::to_body,
 };
 

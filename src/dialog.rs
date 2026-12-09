@@ -37,14 +37,14 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
-    administration::{
-        envelope::{Hisyn4, Hnhbk3, Hnhbs1, SyncData},
-        feedback::{FeedbackMessage, Hirmg2, Hirms2},
-        misc::{Hkidn2, Hksyn3, Hkvvb3},
-    },
+    field::administration::{envelope::SyncData, feedback::FeedbackMessage},
     parse_message,
-    security::envelope::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
-    segments::{DecodeError, Segment, SegmentPayload},
+    segments::{
+        DecodeError, Segment, SegmentPayload,
+        hi::{Hirmg2, Hirms2, Hisyn4},
+        hk::{Hkidn2, Hksyn3, Hkvvb3},
+        hn::{Hnhbk3, Hnhbs1, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
+    },
     wire::{
         ParseError, ParsedSegment,
         writer::{MessageWriter, WriteError},

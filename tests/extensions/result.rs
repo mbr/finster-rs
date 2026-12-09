@@ -1,7 +1,8 @@
 //! Exercises the result choices and cross-field constraints of HIVPP responses.
 
 use finster::{
-    extensions::vop::result::{Hivpp1, ResultCode, VerificationResult},
+    field::extensions::vop::result::{ResultCode, VerificationResult},
+    segments::hi::Hivpp1,
     wire::writer::MessageWriter,
 };
 

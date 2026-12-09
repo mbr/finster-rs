@@ -6,12 +6,12 @@ this check compares every numbered row of each selected table, across PDF page
 breaks. Contextual BPD and dialog conditions remain the caller's responsibility.
 """
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "spec/FinTS_3.0_Messages_Geschaeftsvorfaelle.md"
-SOURCE = ROOT / "src/business/transactions.rs"
+SEGMENTS = ROOT / "src/segments"
 HEADER = "Segmentkopf 1 DEG M 1"
 ACCOUNT = "Kontoverbindung 1 DEG kti # M 1"
 FLAG = "Alle Konten 1 DE jn # M 1"
@@ -49,30 +49,56 @@ def table_rows(table):
     return rows
 
 
+def transaction_declarations():
+    """Read every transaction macro invocation, including disjoint blocks per prefix."""
+    prefixes = set()
+    seen = set()
+    for path in sorted(SEGMENTS.glob("*.rs")):
+        for prefix, block in re.findall(
+            r"\bbusiness_transactions_(hi|hk)!\s*\{([^{}]*)\}", path.read_text()
+        ):
+            for item in filter(None, map(str.strip, block.split(";"))):
+                declaration = re.fullmatch(
+                    r'(\w+)\s*\(\s*(\w+)\s*\)\s*=\s*\(\s*"(\w+)"\s*,\s*(\d+)\s*\)', item
+                )
+                if not declaration:
+                    raise ValueError(f"unrecognized transaction declaration: {item}")
+                payload, body, code, version = declaration.groups()
+                if (code, version) in seen or not code.startswith(prefix.upper()):
+                    raise ValueError(f"duplicate or misplaced transaction: {item}")
+                seen.add((code, version))
+                prefixes.add(prefix)
+                yield payload, body, code, version
+    if prefixes != {"hi", "hk"}:
+        raise ValueError(
+            f"incomplete transaction declarations: found {sorted(prefixes)}"
+        )
+
+
 def main():
     """Check all registered layouts, rejecting missing or ambiguous tables."""
     spec = SPEC.read_text()
     count = 0
-    declarations = SOURCE.read_text().split("\nlayouts! {\n", 1)[1].split("\n}", 1)[0]
-    for line in declarations.splitlines():
-        declaration = re.fullmatch(r'\s*(\w+)\((\w+)\) = \("(\w+)", (\d+)\);', line)
-        if declaration is None:
-            raise ValueError(f"unrecognized transaction declaration: {line}")
-        payload, body, code, version = declaration.groups()
+    for payload, body, code, version in transaction_declarations():
         if payload != f"{code.capitalize()}{version}":
             raise ValueError(f"incorrect payload name for {code}:{version}: {payload}")
-        headers = list(re.finditer(
-            rf"^Kennung:\s+{code}\s+Bezugssegment:[^\n]*\nVersion:\s+{version}\s*$",
-            spec, re.M,
-        ))
+        headers = list(
+            re.finditer(
+                rf"^Kennung:\s+{code}\s+Bezugssegment:[^\n]*\nVersion:\s+{version}\s*$",
+                spec,
+                re.MULTILINE,
+            )
+        )
         if len(headers) != 1:
             raise ValueError(f"missing or ambiguous {code}:{version}")
-        table = re.split(r"\n#{1,4} (?!\[Seite)", spec[headers[0].end():], maxsplit=1)[0]
+        table = re.split(r"\n#{1,4} (?!\[Seite)", spec[headers[0].end() :], maxsplit=1)[
+            0
+        ]
         if table_rows(table) != [row.lower() for row in expected(body, code)]:
-            raise ValueError(f"{code}:{version} differs from {body}: {table_rows(table)}")
+            raise ValueError(
+                f"{code}:{version} differs from {body}: {table_rows(table)}"
+            )
         count += 1
-    if count == 0:
-        raise ValueError("no layout declarations found")
     print(f"Verified {count} transaction layout tables.")
 
 

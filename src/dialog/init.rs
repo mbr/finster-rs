@@ -6,11 +6,11 @@ use super::{
 };
 use crate::{
     PRODUCT_ID,
-    administration::{
-        envelope::{Hisyn4, SyncData},
-        parameters::Hibpa3,
+    field::administration::envelope::SyncData,
+    segments::{
+        SegmentPayload,
+        hi::{Hibpa3, Hisyn4},
     },
-    segments::SegmentPayload,
     wire::ParsedSegment,
 };
 

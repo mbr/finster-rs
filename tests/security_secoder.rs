@@ -1,9 +1,9 @@
 //! Offline Secoder fixtures, authored from the segment tables rather than a writer.
 
 use finster::{
+    field::security::secoder::{Profile, Signature},
     parse_message,
-    security::secoder::{Hiazs1, Hkazs1, Profile, Signature},
-    segments::Segment,
+    segments::{Segment, hi::Hiazs1, hk::Hkazs1},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;

@@ -1,6 +1,6 @@
 # GV schema evidence outside the specialized catalog
 
-`tools/schema/coverage.tsv` records schema coverage; `tools/catalog/coverage.tsv` covers only `finster::catalog`. The references here are physical pages in `FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf`, not printed chapter page numbers.
+`tools/schema/coverage.tsv` records schema coverage; `tools/catalog/coverage.tsv` covers only the specialized catalog codecs. The references here are physical pages in `FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf`, not printed chapter page numbers.
 
 The companion Markdown's empty cells are not necessarily extraction errors. The following cases were checked independently against the PDF. None establishes a safe default for a missing slot count, status or group version:
 

@@ -1,9 +1,13 @@
 //! Independent wire examples for the two-step TAN layouts in PIN/TAN B.5.
 
 use finster::{
+    field::security::tan::{OrderDetails, Process},
     parse_message,
-    security::tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
-    segments::{DecodeError, Segment, SegmentPayload},
+    segments::{
+        DecodeError, Segment, SegmentPayload,
+        hi::{Hitan6, Hitan7},
+        hk::{Hktan6, Hktan7},
+    },
     wire::writer::MessageWriter,
 };
 use sec::Secret;

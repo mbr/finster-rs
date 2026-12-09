@@ -1,12 +1,12 @@
 //! Independent HIKIF wire fixtures from FinTS Messages C.2.2 and dictionary D.
 
 use finster::{
-    business::{
-        encode,
-        kif::{Hikif4, Hikif5, Hikif6, Hikif7, codes::InterestMethod},
-    },
+    field::business::{encode, kif::codes::InterestMethod},
     parse_message,
-    segments::SegmentPayload,
+    segments::{
+        SegmentPayload,
+        hi::{Hikif4, Hikif5, Hikif6, Hikif7},
+    },
     wire::ParsedSegment,
 };
 

@@ -2,7 +2,10 @@
 
 mod schema_support;
 
-use finster::schema::layouts::{Hieka3, Hiszt1, Hkdvk2, Hkfrd2, Hkipe1, Hkwpi3};
+use finster::segments::{
+    hi::{Hieka3, Hiszt1},
+    hk::{Hkdvk2, Hkfrd2, Hkipe1, Hkwpi3},
+};
 use schema_support::{decode, encoded};
 
 /// Uses the literal examples on PDF pages 145, 148 and 158 of FinTS 3.0 Formals.

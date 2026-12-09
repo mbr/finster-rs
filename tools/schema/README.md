@@ -2,7 +2,7 @@
 
 `coverage.tsv` records the historical disposition of each GV chapter C declaration, keyed by segment ID, version and companion Markdown line. The detail column identifies a blocking row where applicable. Count distinct `(segment_id, version)` pairs for wire coverage: `HISPA:1` occurs three times with identical body rows (GV PDF pp. 408, 411 and 414). Appendix E.1 is an index, not another source of body definitions.
 
-The Rust layouts are maintained in `src/schema/layouts.rs`. Neither the coverage labels nor the PDF checks prove that today's codecs are equivalent to the manuals. For codec behavior and coverage, run `cargo test --test schema_original --test schema_encode --test catalog_overrides --test payload_coverage`.
+The Rust payload declarations are in `src/segments/`, organized by wire prefix. Shared schema field logic lives in `src/field/schema/`. Neither the coverage labels nor the PDF checks prove that today's codecs are equivalent to the manuals. For codec behavior and coverage, run `cargo test --test schema_original --test schema_encode --test catalog_overrides --test payload_coverage`.
 
 From the repository root, with the original PDFs, their companion Markdown files and PyMuPDF installed (tested with `1.27.2.3`):
 

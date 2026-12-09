@@ -1,9 +1,8 @@
 //! Checks caller-selected decoding without a registry of recognized layouts.
 
 use finster::{
-    administration::feedback::Hirms2,
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{DecodeError, SegmentPayload, hi::Hirms2},
 };
 use serde::{Deserialize, Serialize};
 

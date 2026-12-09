@@ -1,6 +1,10 @@
 //! Checks that unrelated codecs expose the same financial field types.
 
-use finster::{business::sal::Hisal6, field::Amount, parse_message, schema::layouts::Hkppd1};
+use finster::{
+    field::Amount,
+    parse_message,
+    segments::{hi::Hisal6, hk::Hkppd1},
+};
 
 /// The `btg` in a prepaid top-up uses the same units as a booked balance.
 #[test]

@@ -3,12 +3,13 @@
 mod schema_support;
 
 use finster::{
+    field::security::media::Selection,
     parse_message,
-    security::media::{
-        Hihsis1, Hitab1, Hitab2, Hitab3, Hitab4, Hitab5, Hitabs5, Hkhsi1, Hktab1, Hktab2, Hktab3,
-        Hktab4, Hktab5, Selection,
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hihsis1, Hitab1, Hitab2, Hitab3, Hitab4, Hitab5, Hitabs5},
+        hk::{Hkhsi1, Hktab1, Hktab2, Hktab3, Hktab4, Hktab5},
     },
-    segments::{DecodeError, SegmentPayload},
     serde::de::from_body,
     wire::writer::MessageWriter,
 };

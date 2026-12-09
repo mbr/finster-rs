@@ -1,9 +1,12 @@
 //! Outbound envelope vectors from FinTS 3.0 PIN/TAN B.9 and F.2.2.
 
 use finster::{
+    field::security::envelope::fields::KeyType,
     parse_message,
-    security::envelope::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3, fields::KeyType},
-    segments::{Segment, SegmentPayload},
+    segments::{
+        Segment, SegmentPayload,
+        hn::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
+    },
     wire::writer::{MessageWriter, WriteError},
 };
 use jiff::civil::date;

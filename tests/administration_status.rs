@@ -1,9 +1,12 @@
 //! Status-specific wire rules from Formals C.7 and C.9.
 
 use finster::{
-    administration::status::{Hipro4, Hipros4, Hklif1, Hkpro4},
     parse_message,
-    segments::SegmentPayload,
+    segments::{
+        SegmentPayload,
+        hi::{Hipro4, Hipros4},
+        hk::{Hklif1, Hkpro4},
+    },
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use jiff::civil::{date, time};

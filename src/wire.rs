@@ -254,7 +254,7 @@ impl ParsedSegment {
     /// reference policy are checked before the body is deserialized.
     ///
     /// ```
-    /// use finster::{administration::envelope::Hnhbs1, parse_message};
+    /// use finster::{segments::hn::Hnhbs1, parse_message};
     ///
     /// let segments = parse_message(b"HNHBS:4:1+2'")?;
     /// let trailer = segments[0].decode_as::<Hnhbs1>()?;

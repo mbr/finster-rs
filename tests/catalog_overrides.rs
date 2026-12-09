@@ -2,9 +2,10 @@
 
 mod schema_support;
 
-use finster::{
-    schema::layouts::{Hifpb1, Hikau1, Hipkb1, Hkdsw1, Hkkaa1, Hkpvl1, Hkwek1},
-    segments::{DecodeError, SegmentPayload},
+use finster::segments::{
+    DecodeError, SegmentPayload,
+    hi::{Hifpb1, Hikau1, Hipkb1},
+    hk::{Hkdsw1, Hkkaa1, Hkpvl1, Hkwek1},
 };
 use schema_support::{decode, encoded};
 

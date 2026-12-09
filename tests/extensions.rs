@@ -1,12 +1,13 @@
 //! Header policy and timestamp precision shared by extension payloads.
 
 use finster::{
-    extensions::{
-        Expiry,
-        vop::{Hkvoo1, parameters::Hivpas1, result::Hivpp1},
-    },
+    field::extensions::Expiry,
     parse_message,
-    segments::DecodeError,
+    segments::{
+        DecodeError,
+        hi::{Hivpas1, Hivpp1},
+        hk::Hkvoo1,
+    },
     wire::writer::MessageWriter,
 };
 

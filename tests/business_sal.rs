@@ -1,14 +1,17 @@
 //! Balance inquiry fixtures from FinTS Messages C.2.1.2 and Formals H.2.2.
 
 use finster::{
-    business::{
-        encode,
-        sal::{Account, Hisal6, Hisal7, Hisal8, Hisals7, Hisals8, Hksal6, Hksal7, Hksal8},
-    },
     dialog::{Dialog, DialogConfig, MessageBuilder},
-    field::{BankId, CountryCode, NationalAccount},
+    field::{
+        BankId, CountryCode, NationalAccount,
+        business::{encode, sal::Account},
+    },
     parse_message,
-    segments::{DecodeError, SegmentPayload},
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hisal6, Hisal7, Hisal8, Hisals7, Hisals8},
+        hk::{Hksal6, Hksal7, Hksal8},
+    },
     wire::ParsedSegment,
 };
 use sec::Secret;

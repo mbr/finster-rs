@@ -1,8 +1,11 @@
 //! Checks VOP parameter constraints and their FinTS wire representation.
 
 use finster::{
-    extensions::vop::parameters::{Hivoos1, Hivpps1, ReportDelivery},
-    segments::{DecodeError, SegmentPayload},
+    field::extensions::vop::parameters::ReportDelivery,
+    segments::{
+        DecodeError, SegmentPayload,
+        hi::{Hivoos1, Hivpps1},
+    },
     wire::writer::MessageWriter,
 };
 

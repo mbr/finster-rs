@@ -1,12 +1,12 @@
 //! CAMT turnover fixtures independent of the catalog writer.
 
 use finster::{
-    catalog::{
-        CatalogError,
-        turnover::{Hican1, Hicaz1, Hicazs1, ReportAccount},
-    },
+    field::catalog::{CatalogError, turnover::ReportAccount},
     parse_message,
-    segments::DecodeError,
+    segments::{
+        DecodeError,
+        hi::{Hican1, Hicaz1, Hicazs1},
+    },
     wire::ParsedSegment,
 };
 

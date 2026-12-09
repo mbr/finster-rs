@@ -2,10 +2,11 @@
 
 use finster::{
     parse_message,
-    security::legacy_tan::{
-        Hitan1, Hitan2, Hitan3, Hitan4, Hitan5, Hktan1, Hktan2, Hktan3, Hktan4, Hktan5,
+    segments::{
+        DecodeError, Segment, SegmentPayload,
+        hi::{Hitan1, Hitan2, Hitan3, Hitan4, Hitan5},
+        hk::{Hktan1, Hktan2, Hktan3, Hktan4, Hktan5},
     },
-    segments::{DecodeError, Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;

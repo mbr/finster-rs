@@ -1,13 +1,12 @@
 //! Independent wire examples for the mailbox conversation parameter layout.
 
 use finster::{
-    business::{
-        encode,
-        pks::{Choice, Hipkss1},
+    field::{
+        business::{encode, pks::Choice},
+        job::{JobParameters, SecurityClass},
     },
-    field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::DecodeError,
+    segments::{DecodeError, hi::Hipkss1},
 };
 
 /// Parses one syntactically valid segment before applying its layout.

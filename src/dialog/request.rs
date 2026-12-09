@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use super::DialogError;
-use crate::{administration::feedback::FeedbackMessage, wire::ParsedSegment};
+use crate::{field::administration::feedback::FeedbackMessage, wire::ParsedSegment};
 
 /// Severity level of a response code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

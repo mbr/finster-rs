@@ -1,0 +1,217 @@
+//! Account and contact groups for `HIKIF:4` through `HIKIF:7`.
+
+use super::codes::{Authority, Role};
+use crate::{
+    field::{
+        Amount, BankId, CountryCode, NationalAccount,
+        business::{
+            Error,
+            sal::{Account, International},
+        },
+    },
+    wire::writer::WireText,
+};
+
+/// Validates the width and `an` repertoire before expanding omitted positions.
+fn fields<const N: usize>(parts: &[String], widths: [usize; N]) -> Result<[&str; N], Error> {
+    if parts.len() > N {
+        return Err(Error::Invalid("too many KIF group fields"));
+    }
+    let mut fields = [""; N];
+    for ((slot, value), max) in fields.iter_mut().zip(parts).zip(widths) {
+        if value.trim_matches(' ') != value
+            || value.chars().count() > max
+            || WireText::an(value).is_err()
+        {
+            return Err(Error::Invalid("invalid KIF text field"));
+        }
+        *slot = value;
+    }
+    Ok(fields)
+}
+
+/// Omits trailing empty fields but preserves interior placeholders.
+fn shorten(mut fields: Vec<String>) -> Vec<String> {
+    while fields.last().is_some_and(String::is_empty) {
+        fields.pop();
+    }
+    fields
+}
+
+/// Converts an unoccupied position to an absent value.
+fn optional(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+impl Account {
+    /// Decodes a `kti` group (GV B.3.2), including its flattened `kik`.
+    pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
+        let [iban, bic, number, subaccount, country, bank] =
+            fields(parts, [34, 11, 30, 30, 3, 30])?;
+        let international = match (iban, bic) {
+            ("", "") => None,
+            ("", _) | (_, "") => return Err(Error::Invalid("incomplete international account")),
+            _ => Some(International {
+                iban: iban.parse()?,
+                bic: bic.parse()?,
+            }),
+        };
+        let national = if [number, subaccount, country, bank]
+            .iter()
+            .all(|s| s.is_empty())
+        {
+            None
+        } else {
+            // A present nested KIK cannot be shortened (Formals H.1.2).
+            if parts.len() != 6 || number.is_empty() {
+                return Err(Error::Invalid("invalid KIF national account"));
+            }
+            let bank = BankId {
+                country: country.parse()?,
+                code: optional(bank),
+            };
+            crate::field::business::institution::validate(&bank)?;
+            Some(NationalAccount {
+                number: number.into(),
+                subaccount: optional(subaccount),
+                bank,
+            })
+        };
+        Self::from_parts(international, national)
+    }
+}
+
+/// Postal address and contact channels (`addr`, GV B.5).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Address {
+    /// First name line.
+    pub name1: String,
+    /// Additional name line.
+    pub name2: Option<String>,
+    /// Street address or post office box.
+    pub street: String,
+    /// Postal code, retaining leading zeros.
+    pub postal_code: String,
+    /// Locality.
+    pub city: String,
+    /// Numeric country code.
+    pub country: Option<CountryCode>,
+    /// Telephone number.
+    pub phone: Option<String>,
+    /// Fax number.
+    pub fax: Option<String>,
+    /// Email address.
+    pub email: Option<String>,
+}
+
+impl Address {
+    /// Decodes an `addr` group.
+    pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
+        let [
+            name1,
+            name2,
+            street,
+            postal_code,
+            city,
+            country,
+            phone,
+            fax,
+            email,
+        ] = fields(parts, [35, 35, 35, 10, 35, 3, 35, 35, 35])?;
+        if [name1, street, postal_code, city].contains(&"") {
+            return Err(Error::Invalid("missing KIF address field"));
+        }
+        Ok(Self {
+            name1: name1.into(),
+            name2: optional(name2),
+            street: street.into(),
+            postal_code: postal_code.into(),
+            city: city.into(),
+            country: (!country.is_empty()).then(|| country.parse()).transpose()?,
+            phone: optional(phone),
+            fax: optional(fax),
+            email: optional(email),
+        })
+    }
+
+    /// Encodes the address in dictionary order.
+    pub(super) fn encode(&self) -> Vec<String> {
+        shorten(vec![
+            self.name1.clone(),
+            self.name2.clone().unwrap_or_default(),
+            self.street.clone(),
+            self.postal_code.clone(),
+            self.city.clone(),
+            self.country.map(|c| c.to_string()).unwrap_or_default(),
+            self.phone.clone().unwrap_or_default(),
+            self.fax.clone().unwrap_or_default(),
+            self.email.clone().unwrap_or_default(),
+        ])
+    }
+}
+
+/// Informational account authorization (`Verfuegungsberechtigte` version 2).
+///
+/// The group table restricts authority to 0 through 3 even though the
+/// standalone authority element also defines code 4.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthorizedPerson {
+    /// First name line.
+    pub name1: String,
+    /// Additional name line.
+    pub name2: Option<String>,
+    /// Holder, agent, or creditor code.
+    pub role: Option<Role>,
+    /// Read-only, sole, or joint authority code.
+    pub authority: Option<Authority>,
+    /// Optional monetary limit and its currency.
+    pub amount: Option<Amount>,
+    /// Institution-assigned risk classification.
+    pub risk_class: Option<String>,
+}
+
+impl AuthorizedPerson {
+    /// Decodes the v2 authorization group, including its optional nested `btg`.
+    pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
+        let [name1, name2, role, authority, value, currency, risk] =
+            fields(parts, [35, 35, 1, 1, 15, 3, 2])?;
+        if name1.is_empty() {
+            return Err(Error::Invalid("invalid KIF authorized person"));
+        }
+        let amount = match (value, currency) {
+            ("", "") => None,
+            (v, c) => Some(Amount {
+                value: v.parse()?,
+                currency: c.parse()?,
+            }),
+        };
+        Ok(Self {
+            name1: name1.into(),
+            name2: optional(name2),
+            role: (!role.is_empty()).then(|| role.parse()).transpose()?,
+            authority: (!authority.is_empty())
+                .then(|| authority.parse())
+                .transpose()?,
+            amount,
+            risk_class: optional(risk),
+        })
+    }
+
+    /// Encodes the authorization group using both positions of the nested amount.
+    pub(super) fn encode(&self) -> Vec<String> {
+        let [value, currency] = self
+            .amount
+            .as_ref()
+            .map(|a| [a.value.to_string(), a.currency.to_string()])
+            .unwrap_or_default();
+        shorten(vec![
+            self.name1.clone(),
+            self.name2.clone().unwrap_or_default(),
+            self.role.map(|v| v.to_string()).unwrap_or_default(),
+            self.authority.map(|v| v.to_string()).unwrap_or_default(),
+            value,
+            currency,
+            self.risk_class.clone().unwrap_or_default(),
+        ])
+    }
+}

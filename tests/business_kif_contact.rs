@@ -1,11 +1,9 @@
 //! Wire fixtures for account identifiers, contacts and signatory codes.
 
 use finster::{
-    business::{
-        encode,
-        kif::{Hikif7, codes::Authority},
-    },
+    field::business::{encode, kif::codes::Authority},
     parse_message,
+    segments::hi::Hikif7,
     wire::ParsedSegment,
 };
 

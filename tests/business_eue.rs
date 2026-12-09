@@ -1,9 +1,9 @@
 //! Independent wire fixtures for euro express transfer parameters.
 
 use finster::{
-    business::{self, eue::Hieues2},
+    field::business,
     parse_message,
-    segments::DecodeError,
+    segments::{DecodeError, hi::Hieues2},
     wire::writer::WriteError,
 };
 

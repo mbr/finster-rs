@@ -1,6 +1,6 @@
 //! Independent `HIPINS:1` fixtures, including PIN/TAN B.8.1's worked example.
 
-use finster::{parse_message, security::pins::Hipins1, wire::writer::MessageWriter};
+use finster::{parse_message, segments::hi::Hipins1, wire::writer::MessageWriter};
 
 /// Reads the alternating order identifiers and TAN flags after the label slots.
 #[test]

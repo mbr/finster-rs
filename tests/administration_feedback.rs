@@ -1,11 +1,9 @@
 //! Protocol checks for message-wide and segment-bound feedback.
 
 use finster::{
-    administration::{
-        feedback::{FeedbackEntry, Hirmg2, Hirms2},
-        status::Hipro4,
-    },
+    field::administration::feedback::FeedbackEntry,
     parse_message,
+    segments::hi::{Hipro4, Hirmg2, Hirms2},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 

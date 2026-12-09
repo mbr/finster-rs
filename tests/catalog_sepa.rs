@@ -1,6 +1,9 @@
 //! Wire fixtures for the single-payment tables of the FinTS 3.0 GV volume.
 
-use finster::{catalog::sepa::Hkccs1, parse_message, segments::DecodeError};
+use finster::{
+    parse_message,
+    segments::{DecodeError, hk::Hkccs1},
+};
 
 /// Decodes a syntactically complete order fixture with binary framing intact.
 fn decode(wire: &[u8]) -> Result<Hkccs1, DecodeError> {
