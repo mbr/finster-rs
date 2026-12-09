@@ -1,0 +1,895 @@
+//! Bank-managed recurring single SEPA collections.
+
+use jiff::civil::Date;
+
+use super::{
+    Pages,
+    document::{Instrument, Pain008},
+    require_acceptance,
+};
+use crate::{
+    client::{Client, Error, capabilities::AccountId},
+    dialog::request::ResponseSegments,
+    field::{
+        business::transactions::{ChangedOrder, OrderReceipt},
+        schema::{
+            codes::ScheduleUnit,
+            layouts::{
+                AussetzungV3, KontoverbindungInternationalV1,
+                ParameterSepadauereinzellastschriftAussetzenV1,
+                SepadauereinzellastschriftdetailsV1, UnterstuetzteSepaPainMessagesV1,
+            },
+        },
+    },
+    segments::{SegmentPayload, hi, hk},
+    transport::Transport,
+};
+
+/// Bank confirmation together with the referenced status and corrections.
+#[derive(Debug)]
+pub struct RecurringDebitReceipt<R> {
+    /// Typed identification returned for the requested operation.
+    pub confirmation: R,
+    /// Original feedback including corrections to date or other fields.
+    pub feedback: Vec<crate::dialog::request::ResponseCode>,
+}
+
+/// One inventory state, suitable for returning the original document unchanged.
+pub struct RecurringDebit {
+    /// Account snapshot and dialog position after the complete retrieval.
+    source: (AccountId, u32),
+    /// Bank's creditor account.
+    account: KontoverbindungInternationalV1,
+    /// Verified single collection, retaining the exact original bytes.
+    document: Pain008,
+    /// Bank's order identifier, if issued.
+    order_id: Option<String>,
+    /// Dates and execution rhythm at this point in the inventory.
+    schedule: SepadauereinzellastschriftdetailsV1,
+    /// Suspension applicable to this state.
+    suspension: Option<AussetzungV3>,
+}
+
+impl RecurringDebit {
+    /// Returns the creditor account carried by the inventory segment.
+    pub fn account(&self) -> &KontoverbindungInternationalV1 {
+        &self.account
+    }
+    /// Returns the verified mandate document with the original bytes.
+    pub fn document(&self) -> &Pain008 {
+        &self.document
+    }
+    /// Returns the bank-assigned identifier when present.
+    pub fn order_id(&self) -> Option<&str> {
+        self.order_id.as_deref()
+    }
+    /// Returns the schedule for this inventory state.
+    pub fn schedule(&self) -> &SepadauereinzellastschriftdetailsV1 {
+        &self.schedule
+    }
+    /// Returns the suspension, if present.
+    pub fn suspension(&self) -> Option<&AussetzungV3> {
+        self.suspension.as_ref()
+    }
+}
+
+/// Requires a single collection on the outer FinTS creditor account.
+fn validate_collection(
+    account: &KontoverbindungInternationalV1,
+    doc: &Pain008,
+) -> Result<(), Error> {
+    let m = doc.metadata();
+    if m.instrument == Instrument::Card
+        || m.count != 1
+        || account.iban.as_ref() != Some(&m.creditor.iban)
+        || account.bic.as_ref() != Some(&m.creditor.bic)
+    {
+        return Err(Error::Protocol(
+            "recurring debit requires a single matching creditor collection",
+        ));
+    }
+    Ok(())
+}
+
+/// Decodes the one mandatory mutation confirmation.
+fn confirmation<P: SegmentPayload>(reply: &ResponseSegments) -> Result<P, Error> {
+    require_acceptance(reply)?;
+    let mut found = reply.data.iter().filter(|s| s.seg_type() == P::TYPE);
+    let segment = found
+        .next()
+        .ok_or(Error::Protocol("missing recurring debit confirmation"))?;
+    if found.next().is_some() {
+        return Err(Error::Protocol("duplicate recurring debit confirmation"));
+    }
+    segment.decode_as().map_err(Error::Decode)
+}
+
+/// Converts an inventory state while binding it to the dialog which returned it.
+trait InventoryRecord: SegmentPayload {
+    /// Validates the collection document and retains the bank's identification.
+    fn into_entry(self, source: (AccountId, u32)) -> Result<RecurringDebit, Error>;
+}
+
+/// Projects the common data carried by inventory and pending-change replies.
+macro_rules! recurring_row {
+    ($row:ty) => {
+        impl InventoryRecord for $row {
+            fn into_entry(self, source: (AccountId, u32)) -> Result<RecurringDebit, Error> {
+                let row = self;
+                let document = Pain008::parse(row.sepa_pain_message, row.sepa_descriptor)
+                    .map_err(|_| Error::Protocol("invalid recurring collection document"))?;
+                validate_collection(&row.kontoverbindung_international, &document)?;
+                Ok(RecurringDebit {
+                    source,
+                    account: row.kontoverbindung_international,
+                    document,
+                    order_id: row.auftragsidentifikation,
+                    schedule: row.sepadauereinzellastschriftdetails,
+                    suspension: row.aussetzung,
+                })
+            }
+        }
+    };
+}
+recurring_row!(hi::Hiddb1);
+recurring_row!(hi::Hidda1);
+
+/// Checks encoded fixed-width BPD choices, where zero allows all choices.
+fn contains_choice(choices: &str, width: usize, n: u64) -> bool {
+    let choices = choices.as_bytes();
+    let wanted = format!("{n:0width$}");
+    choices.len().is_multiple_of(width)
+        && choices.iter().all(u8::is_ascii_digit)
+        && ((choices.len() == width && choices.iter().all(|b| *b == b'0'))
+            || choices.chunks_exact(width).any(|s| s == wanted.as_bytes()))
+}
+
+/// Checks the schedule against the rhythms offered for this operation.
+fn supports_schedule(
+    s: &SepadauereinzellastschriftdetailsV1,
+    months: &str,
+    month_days: &str,
+    weeks: Option<&str>,
+    weekdays: Option<&str>,
+) -> bool {
+    match s.zeiteinheit {
+        ScheduleUnit::Month => {
+            (1..=12).contains(&s.turnus)
+                && matches!(s.ausfuehrungstag, 1..=30 | 97..=99)
+                && contains_choice(months, 2, s.turnus)
+                && contains_choice(month_days, 2, s.ausfuehrungstag)
+        }
+        ScheduleUnit::Week => {
+            (1..=52).contains(&s.turnus)
+                && (1..=7).contains(&s.ausfuehrungstag)
+                && weeks.is_some_and(|w| contains_choice(w, 2, s.turnus))
+                && weekdays.is_some_and(|w| contains_choice(w, 1, s.ausfuehrungstag))
+        }
+    }
+}
+
+/// Copies the international-only account selector onto the next inventory page.
+fn self_contained_kti(a: &KontoverbindungInternationalV1) -> KontoverbindungInternationalV1 {
+    KontoverbindungInternationalV1 {
+        iban: a.iban.clone(),
+        bic: a.bic.clone(),
+        konto_depotnummer: None,
+        unterkontomerkmal: None,
+        kreditinstitutskennung: None,
+    }
+}
+
+/// Builds the KTI and ties its IBAN to the account-specific UPD.
+fn creditor(
+    account: &crate::field::business::sal::International,
+) -> KontoverbindungInternationalV1 {
+    KontoverbindungInternationalV1 {
+        iban: Some(account.iban.clone()),
+        bic: Some(account.bic.clone()),
+        konto_depotnummer: None,
+        unterkontomerkmal: None,
+        kreditinstitutskennung: None,
+    }
+}
+
+impl<T: Transport> Client<T> {
+    /// Rejects foreign inventory handles and negotiates the job before exchange.
+    fn recurring_parameter<P: SegmentPayload>(
+        &self,
+        id: &AccountId,
+        account: &KontoverbindungInternationalV1,
+        job: &'static str,
+    ) -> Result<P, Error> {
+        let caps = self.capabilities();
+        caps.negotiate(id, job, P::TYPE, &[1])?;
+        if account.iban.is_none() || caps.account(id)?.iban != account.iban {
+            return Err(Error::Protocol("recurring debit account mismatch"));
+        }
+        self.debit_parameter::<P>()
+    }
+
+    /// Retrieves the bank's next execution state for all or one recurring debit.
+    pub async fn recurring_debits(
+        &mut self,
+        id: &AccountId,
+        account: &crate::field::business::sal::International,
+        order: Option<&str>,
+    ) -> Result<Vec<RecurringDebit>, Error> {
+        let account = creditor(account);
+        let p: hi::Hiddbs1 = self.recurring_parameter(id, &account, "HKDDB")?;
+        let formats = self.recurring_formats(
+            p.parameter_sepadauereinzellastschriftbestand
+                .unterstuetzte_sepadatenformate,
+        )?;
+        self.recurring_pages::<_, hi::Hiddb1, _>(*id, &account, &formats, order, |cursor| {
+            hk::Hkddb1 {
+                kontoverbindung_international: self_contained_kti(&account),
+                unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
+                    sepa_descriptor: formats.sepa_descriptor.clone(),
+                },
+                auftragsidentifikation: order.map(str::to_owned),
+                maximale_anzahl_eintraege: None,
+                aufsetzpunkt: cursor,
+            }
+        })
+        .await
+    }
+
+    /// Retrieves the next state followed by each pending amendment or suspension.
+    pub async fn recurring_debit_pending_changes(
+        &mut self,
+        id: &AccountId,
+        account: &crate::field::business::sal::International,
+        order: &str,
+    ) -> Result<Vec<RecurringDebit>, Error> {
+        let account = creditor(account);
+        let p: hi::Hiddas1 = self.recurring_parameter(id, &account, "HKDDA")?;
+        let formats = self.recurring_formats(
+            p.parameter_sepadauereinzellastschriftaenderungsvormerkungen
+                .unterstuetzte_sepadatenformate,
+        )?;
+        self.recurring_pages::<_, hi::Hidda1, _>(*id, &account, &formats, Some(order), |cursor| {
+            hk::Hkdda1 {
+                kontoverbindung_international: self_contained_kti(&account),
+                unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
+                    sepa_descriptor: formats.sepa_descriptor.clone(),
+                },
+                auftragsidentifikation: order.into(),
+                maximale_anzahl_eintraege: None,
+                aufsetzpunkt: cursor,
+            }
+        })
+        .await
+    }
+
+    /// Intersects the advertised inventory formats with the local XML decoder.
+    fn recurring_formats(
+        &self,
+        local: Vec<String>,
+    ) -> Result<UnterstuetzteSepaPainMessagesV1, Error> {
+        let formats: Vec<_> = self
+            .debit_formats(local)?
+            .into_iter()
+            .filter(|s| super::document::SUPPORTED_DESCRIPTORS.contains(&s.as_str()))
+            .collect();
+        if formats.is_empty() {
+            return Err(Error::Unsupported("no supported recurring debit schema"));
+        }
+        Ok(UnterstuetzteSepaPainMessagesV1 {
+            sepa_descriptor: formats,
+        })
+    }
+
+    /// Decodes referenced inventory rows in bank order across continuation pages.
+    async fn recurring_pages<Q: SegmentPayload, R: InventoryRecord, F: Fn(Option<String>) -> Q>(
+        &mut self,
+        id: AccountId,
+        account: &KontoverbindungInternationalV1,
+        formats: &UnterstuetzteSepaPainMessagesV1,
+        order: Option<&str>,
+        request: F,
+    ) -> Result<Vec<RecurringDebit>, Error> {
+        let mut pages = Pages::default();
+        let mut cursor = None;
+        let mut rows = Vec::new();
+        loop {
+            let response = self.exchange(request(cursor)).await?;
+            for seg in &response.data {
+                let row = seg
+                    .decode_as::<R>()
+                    .map_err(Error::Decode)?
+                    .into_entry((id, self.dialog.message_number()))?;
+                if row.account.iban != account.iban
+                    || row.account.bic != account.bic
+                    || !row.document.is_supported_by(&formats.sepa_descriptor)
+                    || matches!((order,row.order_id()),(Some(a),Some(b)) if a!=b)
+                {
+                    return Err(Error::Protocol(
+                        "unexpected recurring debit inventory entry",
+                    ));
+                }
+                rows.push(row);
+            }
+            cursor = pages.next(&response)?;
+            if cursor.is_none() {
+                for row in &mut rows {
+                    row.source.1 = self.dialog.message_number();
+                }
+                return Ok(rows);
+            }
+        }
+    }
+
+    /// Creates a bank-managed recurring collection, returning its identifier if issued.
+    pub async fn create_recurring_debit(
+        &mut self,
+        id: &AccountId,
+        document: &Pain008,
+        schedule: SepadauereinzellastschriftdetailsV1,
+    ) -> Result<RecurringDebitReceipt<OrderReceipt>, Error> {
+        let m = document.metadata();
+        let account = creditor(&m.creditor);
+        validate_collection(&account, document)?;
+        let p = self
+            .recurring_parameter::<hi::Hiddes1>(id, &account, "HKDDE")?
+            .parameter_sepadauereinzellastschrift_einrichten;
+        check_window(
+            check_dates(&schedule)?,
+            p.minimale_vorlaufzeit,
+            p.maximale_vorlaufzeit,
+        )?;
+        let instrument = match m.instrument {
+            Instrument::Core => "CORE",
+            Instrument::Cor1 => "COR1",
+            Instrument::B2b => "B2B",
+            Instrument::Card => return Err(Error::Unsupported("card recurring debit")),
+        };
+        if !p
+            .unterstuetzte_sepalastschriftarten
+            .split(';')
+            .any(|s| s == instrument)
+            || !purposes_allowed(document, p.zulaessige_purpose_codes.as_deref())
+            || !document.is_supported_by(&self.debit_formats(p.unterstuetzte_sepadatenformate)?)
+            || !supports_schedule(
+                &schedule,
+                &p.turnus_in_monaten,
+                &p.ausfuehrungstage_pro_monat,
+                p.turnus_in_wochen.as_deref(),
+                p.ausfuehrungstage_pro_woche.as_deref(),
+            )
+        {
+            return Err(Error::Unsupported(
+                "unsupported recurring collection parameters",
+            ));
+        }
+        let r = self
+            .exchange(hk::Hkdde1 {
+                kontoverbindung_international: account,
+                sepa_descriptor: m.descriptor.clone(),
+                sepa_pain_message: document.xml().to_vec(),
+                sepadauereinzellastschriftdetails: schedule,
+            })
+            .await?;
+        Ok(RecurringDebitReceipt {
+            confirmation: confirmation::<hi::Hidde1>(&r)?.0,
+            feedback: r.codes,
+        })
+    }
+
+    /// Rejects entries obtained before another exchange or under another login.
+    fn require_current_debit(&self, id: &AccountId, row: &RecurringDebit) -> Result<(), Error> {
+        if row.source != (*id, self.dialog.message_number())
+            || self.capabilities().account(id).is_err()
+        {
+            return Err(Error::Protocol(
+                "refresh recurring debit inventory before mutation",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Suspends a freshly retrieved recurring debit without rebuilding its mandate.
+    pub async fn suspend_recurring_debit(
+        &mut self,
+        id: &AccountId,
+        row: RecurringDebit,
+        effective: Option<Date>,
+        suspension: AussetzungV3,
+    ) -> Result<RecurringDebitReceipt<ChangedOrder>, Error> {
+        self.require_current_debit(id, &row)?;
+        let p = self
+            .recurring_parameter::<hi::Hiddus1>(id, &row.account, "HKDDU")?
+            .parameter_sepadauereinzellastschrift_aussetzen;
+        if let Some(day) = effective {
+            check_window(day, p.minimale_vorlaufzeit, p.maximale_vorlaufzeit)?;
+        }
+        if row.order_id.is_none()
+            || effective.is_some() && p.anzahl_terminierter_aussetzungen == 0
+            || !supports_suspension(&p, &suspension)
+            || !row
+                .document
+                .is_supported_by(&self.debit_formats(p.unterstuetzte_sepadatenformate)?)
+        {
+            return Err(Error::Unsupported("unsupported recurring debit suspension"));
+        }
+        let r = self
+            .exchange(hk::Hkddu1 {
+                kontoverbindung_international: row.account,
+                sepa_descriptor: row.document.metadata().descriptor.clone(),
+                sepa_pain_message: row.document.xml().to_vec(),
+                ausfuehrungsdatum: effective,
+                auftragsidentifikation: row.order_id.clone(),
+                sepadauereinzellastschriftdetails: row.schedule,
+                aussetzung: suspension,
+            })
+            .await?;
+        Ok(RecurringDebitReceipt {
+            confirmation: confirmation::<hi::Hiddu1>(&r)?.0,
+            feedback: r.codes,
+        })
+    }
+
+    /// Cancels an inventory state using the bank's identification policy.
+    pub async fn cancel_recurring_debit(
+        &mut self,
+        id: &AccountId,
+        row: RecurringDebit,
+        effective: Option<Date>,
+    ) -> Result<RecurringDebitReceipt<()>, Error> {
+        self.require_current_debit(id, &row)?;
+        let p = self
+            .recurring_parameter::<hi::Hiddls1>(id, &row.account, "HKDDL")?
+            .parameter_sepadauereinzellastschrift_loeschen;
+        if let Some(day) = effective {
+            check_window(day, p.minimale_vorlaufzeit, p.maximale_vorlaufzeit)?;
+            if !is_execution(&row.schedule, day) {
+                return Err(Error::Unsupported("deletion date not an execution day"));
+            }
+        }
+        if effective.is_some() && !p.loeschung_terminierbar {
+            return Err(Error::Unsupported("scheduled recurring debit deletion"));
+        }
+        let data = p.senden_der_auftragsdaten_erforderlich || row.order_id.is_none();
+        if data
+            && !row
+                .document
+                .is_supported_by(&self.debit_formats(p.unterstuetzte_sepadatenformate)?)
+        {
+            return Err(Error::Unsupported(
+                "bank does not accept inventory schema for deletion",
+            ));
+        }
+        let r = self
+            .exchange(hk::Hkddl1 {
+                kontoverbindung_international: row.account,
+                sepa_descriptor: data.then(|| row.document.metadata().descriptor.clone()),
+                sepa_pain_message: data.then(|| row.document.xml().to_vec()),
+                ausfuehrungsdatum: effective,
+                auftragsidentifikation: row.order_id.clone(),
+                sepadauereinzellastschriftdetails: row.schedule,
+            })
+            .await?;
+        require_acceptance(&r)?;
+        Ok(RecurringDebitReceipt {
+            confirmation: (),
+            feedback: r.codes,
+        })
+    }
+}
+
+/// Projects the virtual date into a comparable tuple without calendar normalization.
+fn date_key(d: &crate::field::schema::VirtualDate) -> (u16, u8, u8) {
+    (d.year, d.month, d.day)
+}
+
+impl<T: Transport> Client<T> {
+    /// Replaces the pain document and optionally changes the FinTS execution rhythm.
+    ///
+    /// Supply the applicable state from a fresh inventory or pending-change query.
+    /// Review pending changes before amending; existing future states are not rewritten.
+    pub async fn amend_recurring_debit(
+        &mut self,
+        id: &AccountId,
+        row: RecurringDebit,
+        replacement: Option<&Pain008>,
+        schedule: Option<SepadauereinzellastschriftdetailsV1>,
+        effective: Option<Date>,
+    ) -> Result<RecurringDebitReceipt<ChangedOrder>, Error> {
+        self.require_current_debit(id, &row)?;
+        let p = self
+            .recurring_parameter::<hi::Hiddns1>(id, &row.account, "HKDDN")?
+            .parameter_sepadauereinzellastschrift_aendern;
+        let replacement = replacement.unwrap_or(&row.document);
+        if let Some(day) = effective {
+            check_window(day, p.minimale_vorlaufzeit, p.maximale_vorlaufzeit)?;
+        }
+        if let Some(s) = &schedule {
+            let first = check_dates(s)?;
+            if date_key(&s.erstmals_ausfuehren_am) != date_key(&row.schedule.erstmals_ausfuehren_am)
+            {
+                check_window(first, p.minimale_vorlaufzeit, p.maximale_vorlaufzeit)?;
+            }
+        }
+        validate_collection(&row.account, replacement)?;
+        if row.order_id.is_none()
+            || effective.is_some() && p.anzahl_terminierter_aenderungen == 0
+            || row.document.metadata().instrument != replacement.metadata().instrument
+            || !purposes_allowed(replacement, p.zulaessige_purpose_codes.as_deref())
+            || row.document.metadata().descriptor != replacement.metadata().descriptor
+            || !replacement.is_supported_by(&self.debit_formats(p.unterstuetzte_sepadatenformate)?)
+        {
+            return Err(Error::Unsupported(
+                "unsupported recurring amendment date, identifier or schema",
+            ));
+        }
+        if row.document.xml() != replacement.xml()
+            && !(p.kontoverbindung_zahlungspflichtiger_aenderbar
+                && p.name_zahlungspflichtiger_aenderbar
+                && p.verwendungszweck_aenderbar
+                && p.betrag_aenderbar)
+        {
+            return Err(Error::Unsupported("restricted changes to collection XML"));
+        }
+        let original = &row.schedule;
+        if let Some(s) = &schedule
+            && ((!p.erstes_ausfuehrungsdatum_aenderbar
+                && date_key(&s.erstmals_ausfuehren_am)
+                    != date_key(&original.erstmals_ausfuehren_am))
+                || (!p.letztes_ausfuehrungsdatum_aenderbar
+                    && s.letztmals_ausfuehren_am.as_ref().map(date_key)
+                        != original.letztmals_ausfuehren_am.as_ref().map(date_key))
+                || (!p.zeiteinheit_aenderbar && s.zeiteinheit != original.zeiteinheit)
+                || (!p.turnus_aenderbar && s.turnus != original.turnus)
+                || (!p.ausfuehrungstag_aenderbar && s.ausfuehrungstag != original.ausfuehrungstag)
+                || !supports_schedule(
+                    s,
+                    &p.turnus_in_monaten,
+                    &p.ausfuehrungstage_pro_monat,
+                    p.turnus_in_wochen.as_deref(),
+                    p.ausfuehrungstage_pro_woche.as_deref(),
+                ))
+        {
+            return Err(Error::Unsupported(
+                "unsupported recurring schedule amendment",
+            ));
+        }
+        let mutable = p.erstes_ausfuehrungsdatum_aenderbar
+            || p.letztes_ausfuehrungsdatum_aenderbar
+            || p.zeiteinheit_aenderbar
+            || p.turnus_aenderbar
+            || p.ausfuehrungstag_aenderbar;
+        let schedule = schedule.or_else(|| {
+            (p.anzahl_terminierter_aenderungen <= 1 || !mutable).then_some(row.schedule)
+        });
+        let reply = self
+            .exchange(hk::Hkddn1 {
+                kontoverbindung_international: row.account,
+                sepa_descriptor: replacement.metadata().descriptor.clone(),
+                sepa_pain_message: replacement.xml().to_vec(),
+                ausfuehrungsdatum: effective,
+                auftragsidentifikation: row.order_id,
+                sepadauereinzellastschriftdetails: schedule,
+            })
+            .await?;
+        Ok(RecurringDebitReceipt {
+            confirmation: confirmation::<hi::Hiddn1>(&reply)?.0,
+            feedback: reply.codes,
+        })
+    }
+}
+
+/// Checks a real calendar date against the start, interval and terminal date.
+fn is_execution(s: &SepadauereinzellastschriftdetailsV1, day: Date) -> bool {
+    let Ok(start) = calendar(&s.erstmals_ausfuehren_am) else {
+        return false;
+    };
+    if day < start
+        || !(1..=52).contains(&s.turnus)
+        || s.letztmals_ausfuehren_am
+            .as_ref()
+            .is_some_and(|last| !calendar(last).is_ok_and(|end| day <= end))
+    {
+        return false;
+    }
+    match s.zeiteinheit {
+        ScheduleUnit::Week => {
+            u64::try_from(day.weekday().to_monday_one_offset()) == Ok(s.ausfuehrungstag)
+                && start
+                    .until(day)
+                    .is_ok_and(|span| (span.get_days() as u64).is_multiple_of(7 * s.turnus))
+        }
+        ScheduleUnit::Month => {
+            let target = match s.ausfuehrungstag {
+                d @ 1..=30 => d as i8,
+                d @ 97..=99 => day.days_in_month() - (99 - d) as i8,
+                _ => return false,
+            };
+            let months = (i32::from(day.year()) - i32::from(start.year())) * 12
+                + i32::from(day.month())
+                - i32::from(start.month());
+            target == day.day() && (months as u64).is_multiple_of(s.turnus)
+        }
+    }
+}
+
+/// Restricts date computation to actual (not virtual) calendar days.
+fn calendar(v: &crate::field::schema::VirtualDate) -> Result<Date, Error> {
+    if v.year > 9999 || v.month > 12 || v.day > 31 {
+        return Err(Error::Unsupported("invalid recurring date"));
+    }
+    Date::new(v.year as i16, v.month as i8, v.day as i8)
+        .map_err(|_| Error::Unsupported("virtual recurring debit dates"))
+}
+
+/// Tests the BPD lead window in bank-local calendar days.
+fn check_window(day: Date, min: u64, max: u64) -> Result<(), Error> {
+    let today = jiff::Zoned::now()
+        .in_tz("Europe/Berlin")
+        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
+        .date();
+    if !today
+        .until(day)
+        .ok()
+        .and_then(|s| u64::try_from(s.get_days()).ok())
+        .is_some_and(|n| (min..=max).contains(&n))
+    {
+        return Err(Error::Unsupported(
+            "recurring debit date outside bank lead window",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates the first and last execution dates in a proposed schedule.
+fn check_dates(s: &SepadauereinzellastschriftdetailsV1) -> Result<Date, Error> {
+    let start = calendar(&s.erstmals_ausfuehren_am)?;
+    if !is_execution(s, start)
+        || s.letztmals_ausfuehren_am
+            .as_ref()
+            .is_some_and(|last| !calendar(last).is_ok_and(|end| is_execution(s, end)))
+    {
+        return Err(Error::Unsupported("inconsistent recurring execution dates"));
+    }
+    Ok(start)
+}
+
+/// Checks all supplied ISO purpose codes against the job's optional allowlist.
+fn purposes_allowed(document: &Pain008, allowed: Option<&str>) -> bool {
+    allowed.is_none_or(|list| {
+        document
+            .purpose_codes()
+            .iter()
+            .all(|p| list.split(';').any(|entry| entry == p))
+    })
+}
+
+/// Enforces the alternative end conditions for a suspension.
+fn supports_suspension(
+    p: &ParameterSepadauereinzellastschriftAussetzenV1,
+    s: &AussetzungV3,
+) -> bool {
+    (!s.aussetzung_jaehrlich_wiederkehrend || p.aussetzung_jaehrlich_wiederkehrend_erlaubt)
+        && (s.abweichender_betrag.is_none() || p.abweichender_betrag_erlaubt)
+        && match (s.aussetzen_bis, s.anzahl_aussetzungen) {
+            (Some(end), None) => {
+                matches!(p.aussetzungseingabe.as_str(), "1" | "3")
+                    && s.aussetzen_von.is_none_or(|start| start <= end)
+            }
+            (None, Some(1..=99)) => matches!(p.aussetzungseingabe.as_str(), "2" | "3"),
+            _ => false,
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        convert::Infallible,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    use sec::Secret;
+
+    use super::*;
+    use crate::{dialog::DialogConfig, field::schema::VirtualDate, wire::parse_message};
+
+    /// Deterministic peer that records which business segments reach the wire.
+    #[derive(Default)]
+    struct Peer {
+        calls: AtomicUsize,
+    }
+
+    /// A synthetic mandate document in an advertised canonical profile.
+    fn xml(ns: &str) -> String {
+        let year = fixture_year();
+        format!(
+            r#"<Document xmlns="{ns}"><CstmrDrctDbtInitn><GrpHdr><NbOfTxs>1</NbOfTxs></GrpHdr><PmtInf><PmtMtd>DD</PmtMtd><PmtTpInf><LclInstrm><Cd>CORE</Cd></LclInstrm><SeqTp>RCUR</SeqTp></PmtTpInf><ReqdColltnDt>{year}-01-02</ReqdColltnDt><CdtrAcct><Id><IBAN>DE12500105170648489890</IBAN></Id></CdtrAcct><CdtrAgt><FinInstnId><BIC>INGDDEFFXXX</BIC></FinInstnId></CdtrAgt><DrctDbtTxInf><InstdAmt Ccy="EUR">11.05</InstdAmt><DrctDbtTx><MndtRltdInf><MndtId>A1</MndtId><DtOfSgntr>2024-01-01</DtOfSgntr></MndtRltdInf></DrctDbtTx><Dbtr><Nm>Example</Nm></Dbtr><DbtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></DbtrAcct></DrctDbtTxInf></PmtInf></CstmrDrctDbtInitn></Document>"#
+        )
+    }
+
+    /// Keeps the first collection inside the fixture's advertised lead window.
+    fn fixture_year() -> u16 {
+        (jiff::Zoned::now().year() + 1) as u16
+    }
+
+    impl Transport for Peer {
+        type Error = Infallible;
+        async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Self::Error> {
+            let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
+            let outer = parse_message(bytes).expect("wire request");
+            let inner =
+                parse_message(outer[2].de(0, 0).expect("signed container")).expect("signed jobs");
+            let job = &inner[1];
+            let year = fixture_year();
+            let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
+            let quoted = ns.replace(':', "?:");
+            let xml = xml(ns);
+            let mut body = String::from("HIRMG:2:2+0010::OK'");
+            if n == 1 {
+                assert_eq!(job.seg_type(), "HKIDN");
+                body += &format!(
+                    "HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:4+12345+4+1'HIUPD:5:6:4+1234567::280:10020030+DE12500105170648489890+12345+1+EUR+Holder++Giro'HIDDBS:6:1:4+1+1+1+N:{quoted}'HIDDAS:7:1:4+1+1+1+N:{quoted}'HIDDES:8:1:4+1+1+1+CORE:0:9999:00:00::::{quoted}'HIDDNS:9:1:4+1+1+1+1:0:9999:J:J:J:J:J:J:J:J:J:00:00::::{quoted}'HIDDUS:10:1:4+1+1+1+0:0:9999:2:N:N:{quoted}'HIDDLS:11:1:4+1+1+1+0:9999:N:N:{quoted}'HIPINS:12:1:4+1+1+0+:::::HKDDB:N:HKDDA:N:HKDDE:N:HKDDN:N:HKDDL:N:HKDDU:N'"
+                );
+            } else {
+                let expected = [
+                    "HKDDE", "HKDDB", "HKDDA", "HKDDN", "HKDDB", "HKDDU", "HKDDB", "HKDDL",
+                ];
+                assert_eq!(job.seg_type(), expected[n - 2]);
+                body += "HIRMS:3:2:3+0020::OK'";
+                match job.seg_type() {
+                    "HKDDE" | "HKDDU" | "HKDDN" => {
+                        assert_eq!(job.de(2, 0), Some(xml.as_bytes()));
+                        let hi = match job.seg_type() {
+                            "HKDDE" => "HIDDE",
+                            "HKDDN" => "HIDDN",
+                            _ => "HIDDU",
+                        };
+                        body += &format!("{hi}:4:1:3+ord'");
+                    }
+                    "HKDDB" | "HKDDA" => {
+                        let hi = if job.seg_type() == "HKDDB" {
+                            "HIDDB"
+                        } else {
+                            assert_eq!(job.de(2, 0), Some(b"ord".as_slice()));
+                            "HIDDA"
+                        };
+                        for i in 4..=if hi == "HIDDA" { 5 } else { 4 } {
+                            body += &format!(
+                                "{hi}:{i}:1:3+DE12500105170648489890:INGDDEFFXXX+{quoted}+@{}@{xml}+ord+{year}0102:M:1:2'",
+                                xml.len()
+                            );
+                        }
+                    }
+                    "HKDDL" => {
+                        assert!(!job.is_binary(2, 0));
+                        assert_eq!(job.de(4, 0), Some(b"ord".as_slice()));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            let trailer = parse_message(body.as_bytes())
+                .expect("reply fixtures")
+                .len()
+                + 2;
+            let tail = format!(
+                "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{trailer}:1+{n}'",
+                body.len()
+            );
+            Ok(format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes())
+        }
+    }
+
+    /// Opens an independent dialog against the synthetic bank.
+    async fn open() -> Client<Peer> {
+        let mut client = Client::new(
+            Peer::default(),
+            DialogConfig {
+                bank_code: "10020030".into(),
+                user_id: "12345".into(),
+                pin: Secret::new("test".into()),
+                system_id: Some("2".into()),
+            },
+        );
+        client.login().await.expect("synthetic login");
+        client
+    }
+
+    #[tokio::test]
+    async fn manages_recurring_debit_using_inventory_schema_and_bank_policy() {
+        let mut client = open().await;
+        let id = *client
+            .capabilities()
+            .accounts()
+            .next()
+            .expect("fixture account")
+            .0;
+        let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
+        let doc = Pain008::parse(xml(ns).into_bytes(), ns.into()).expect("fixture document");
+        let schedule = SepadauereinzellastschriftdetailsV1 {
+            erstmals_ausfuehren_am: VirtualDate {
+                year: fixture_year(),
+                month: 1,
+                day: 2,
+            },
+            zeiteinheit: ScheduleUnit::Month,
+            turnus: 1,
+            ausfuehrungstag: 2,
+            letztmals_ausfuehren_am: None,
+        };
+        assert_eq!(
+            client
+                .create_recurring_debit(&id, &doc, schedule)
+                .await
+                .expect("create")
+                .confirmation
+                .order_id
+                .as_deref(),
+            Some("ord")
+        );
+        let mut rows = client
+            .recurring_debits(&id, &doc.metadata().creditor, None)
+            .await
+            .expect("inventory");
+        let mut states = client
+            .recurring_debit_pending_changes(&id, &doc.metadata().creditor, "ord")
+            .await
+            .expect("changes");
+        assert_eq!(states.len(), 2);
+        assert_eq!(states[0].document().xml(), doc.xml());
+        let mut other = open().await;
+        let other_id = *other.accounts().next().expect("second account scope").0;
+        assert!(
+            other
+                .cancel_recurring_debit(&other_id, states.remove(1), None)
+                .await
+                .is_err()
+        );
+        let updated_schedule = SepadauereinzellastschriftdetailsV1 {
+            erstmals_ausfuehren_am: VirtualDate {
+                year: fixture_year(),
+                month: 1,
+                day: 2,
+            },
+            zeiteinheit: ScheduleUnit::Month,
+            turnus: 2,
+            ausfuehrungstag: 2,
+            letztmals_ausfuehren_am: None,
+        };
+        client
+            .amend_recurring_debit(&id, states.remove(0), None, Some(updated_schedule), None)
+            .await
+            .expect("change");
+        assert!(
+            client
+                .cancel_recurring_debit(&id, rows.remove(0), None)
+                .await
+                .is_err()
+        );
+        let mut rows = client
+            .recurring_debits(&id, &doc.metadata().creditor, Some("ord"))
+            .await
+            .expect("refresh after amendment");
+        client
+            .suspend_recurring_debit(
+                &id,
+                rows.remove(0),
+                None,
+                AussetzungV3 {
+                    aussetzung_jaehrlich_wiederkehrend: false,
+                    aussetzen_von: None,
+                    aussetzen_bis: None,
+                    anzahl_aussetzungen: Some(1),
+                    abweichender_betrag: None,
+                },
+            )
+            .await
+            .expect("suspend");
+        let mut rows = client
+            .recurring_debits(&id, &doc.metadata().creditor, Some("ord"))
+            .await
+            .expect("refresh after suspension");
+        client
+            .cancel_recurring_debit(&id, rows.remove(0), None)
+            .await
+            .expect("delete");
+    }
+}

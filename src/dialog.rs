@@ -370,6 +370,11 @@ impl Dialog {
         self.sync_reference = None;
     }
 
+    /// Returns the number that will identify the next customer message.
+    pub(crate) fn message_number(&self) -> u32 {
+        self.sequencer.message_number()
+    }
+
     /// Returns the configured bank code for validating bank parameters.
     pub(crate) fn bank_code(&self) -> &str {
         &self.bank_code
