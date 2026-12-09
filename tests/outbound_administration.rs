@@ -155,12 +155,10 @@ fn anonymous_identification() {
 #[test]
 fn identification_rejects_malformed_required_fields() {
     let valid = Hkidn::new("10020030", "u", "0");
-    for country in ["28", "28A", "0280"] {
-        rejects(Hkidn {
-            country: country.into(),
-            ..valid.clone()
-        });
-    }
+    rejects(Hkidn {
+        country: "056".parse().expect("country"),
+        ..valid.clone()
+    });
     for bank in ["", "1002003", "100200300", "0000000+"] {
         rejects(Hkidn {
             bank_code: bank.into(),

@@ -2,9 +2,10 @@
 
 use jiff::civil::Date;
 
-use super::contact::Account;
+use super::codes::{InterestMethod, Period, Reinvestment};
 use crate::{
-    business::{Error, sal::Amount, value::Value},
+    business::{Error, sal::Account},
+    field::{Amount, Decimal},
     wire::writer::WireText,
 };
 
@@ -98,7 +99,12 @@ scalar!(
     },
     |d: &Date| d.strftime("%Y%m%d").to_string()
 );
-scalar!(Rate, Value, str::parse, ToString::to_string);
+scalar!(
+    Rate,
+    Decimal,
+    |s: &str| s.parse().map_err(Error::from),
+    ToString::to_string
+);
 scalar!(
     Due,
     String,
@@ -163,37 +169,21 @@ impl<const N: usize, const M: bool> Field for Text<N, M> {
     }
 }
 
-/// Checks one enumerated GV code.
-fn code(s: &str, allowed: &str) -> Result<char, Error> {
-    if s.len() == 1 && allowed.contains(s) {
-        Ok(char::from(s.as_bytes()[0]))
-    } else {
-        Err(Error::Invalid("HIKIF code"))
-    }
-}
-scalar!(
-    Period,
-    char,
-    |s| code(s, "0123456789ABCDEF"),
-    ToString::to_string
-);
-scalar!(Method, char, |s| code(s, "ABCDEFZ"), ToString::to_string);
-scalar!(Renew, char, |s| code(s, "123"), ToString::to_string);
+scalar!(Interval, Period, str::parse, ToString::to_string);
+scalar!(Method, InterestMethod, str::parse, ToString::to_string);
+scalar!(Renew, Reinvestment, str::parse, ToString::to_string);
 
 impl Field for Amount {
     type Data = Self;
     const WIDTH: usize = 2;
     fn read(p: &[String]) -> Result<Self, Error> {
-        if p[1].len() != 3 || !p[1].bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(Error::Invalid("HIKIF currency"));
-        }
         Ok(Self {
             value: p[0].parse()?,
-            currency: p[1].clone(),
+            currency: p[1].parse()?,
         })
     }
     fn write(v: &Self) -> Vec<String> {
-        vec![v.value.to_string(), v.currency.clone()]
+        vec![v.value.to_string(), v.currency.to_string()]
     }
 }
 
@@ -204,7 +194,7 @@ impl Field for Account {
         Self::decode(p)
     }
     fn write(v: &Self) -> Vec<String> {
-        let mut p = v.encode();
+        let mut p = v.kti_fields();
         p.resize(Self::WIDTH, String::new());
         p
     }
@@ -239,14 +229,14 @@ sequence! {
         principal: Amount => Amount,
         invested_on: Day => Date,
         matures_on: Day => Date,
-        rate: Rate => Value,
-        interest_method: Method => char,
-        reinvestment: Renew => char,
-        interest_period: Period => char,
+        rate: Rate => Decimal,
+        interest_method: Method => InterestMethod,
+        reinvestment: Renew => Reinvestment,
+        interest_period: Interval => Period,
         interest_due: Due => String,
         term_months: Num<3> => u16,
         repayment_start: Day => Date,
-        repayment_period: Period => char,
+        repayment_period: Interval => Period,
         repayment_due: Due => String,
         repayment: Amount => Amount,
         current_value: Amount => Amount,
@@ -262,26 +252,26 @@ sequence! {
         available: Amount => Amount,
         total: Amount => Amount,
         collection_account: Account => Account,
-        rate: Rate => Value,
+        rate: Rate => Decimal,
         fixed_rate_end: Day => Date,
-        nominal_rate: Rate => Value,
-        effective_rate: Rate => Value,
-        repayment_rate: Rate => Value,
+        nominal_rate: Rate => Decimal,
+        effective_rate: Rate => Decimal,
+        repayment_rate: Rate => Decimal,
         arrears: Amount => Amount,
         instalment: Amount => Amount,
         monthly_instalment: Amount => Amount,
         agreed_repayment: Amount => Amount,
-        payment_period: Period => char,
+        payment_period: Interval => Period,
         payment_due: Due => String,
-        repayment_period: Period => char,
+        repayment_period: Interval => Period,
         repayment_due: Due => String,
-        interest_period: Period => char,
+        interest_period: Interval => Period,
         interest_due: Due => String,
         matures_on: Day => Date,
         term_months: Num<3> => u16,
         guarantee: Amount => Amount,
         valid_from: Day => Date,
-        commission: Rate => Value,
+        commission: Rate => Decimal,
         limited: Flag => bool,
         limited_until: Day => Date,
         creditor_account: Account => Account,
@@ -342,18 +332,18 @@ sequence! {
         payable: Amount => Amount,
         last_due: Day => Date,
         remarks: Text<2048, true> => String,
-        bonus_rate: Rate => Value,
+        bonus_rate: Rate => Decimal,
         notice_period: Num<2> => u16,
         lockout_period: Num<2> => u16,
     }
 }
 sequence! {
     /// Describes a bonus rate for an ordinal savings year.
-    BonusTier { year: Num<2> => u16, rate: Rate => Value }
+    BonusTier { year: Num<2> => u16, rate: Rate => Decimal }
 }
 sequence! {
     /// Describes the rate for a deposit amount range.
-    ConditionTier { rate: Rate => Value, from: Amount => Amount, to: Amount => Amount }
+    ConditionTier { rate: Rate => Decimal, from: Amount => Amount, to: Amount => Amount }
 }
 
 /// Reads consecutive populated occurrences, reserving every nonfinal slot.

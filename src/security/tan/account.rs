@@ -4,6 +4,7 @@ use sec::Secret;
 
 use super::{Account, SecurityError};
 use crate::{
+    field::CountryCode,
     security::{shape, text},
     wire::{
         ParsedSegment,
@@ -55,9 +56,10 @@ impl Account {
             || self.iban.is_some() != self.bic.is_some()
             || self.account.is_some() != self.country.is_some()
             || (self.account.is_none() && (self.subaccount.is_some() || self.bank.is_some()))
-            || self.country.as_ref().is_some_and(|s| {
-                s.reveal().len() != 3 || !s.reveal().bytes().all(|b| b.is_ascii_digit())
-            })
+            || self
+                .country
+                .as_ref()
+                .is_some_and(|s| s.reveal().parse::<CountryCode>().is_err())
         {
             return Err(SecurityError::Field("kti"));
         }

@@ -5,6 +5,7 @@ pub mod business;
 pub mod catalog;
 pub mod dialog;
 pub mod extensions;
+pub mod field;
 pub mod schema;
 pub mod security;
 pub mod segments;

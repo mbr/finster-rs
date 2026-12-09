@@ -2,8 +2,35 @@
 
 use jiff::civil::{Date, Time};
 
-use super::{Body, Error, VirtualDate, cursor::Cursor, scalar};
-use crate::wire::ParsedSegment;
+use super::{
+    Body, Error, VirtualDate,
+    codes::{
+        CustomerDecision, DirectDebitReturnReason, MaturityInstruction, ReceiptStatus,
+        ScheduleUnit, SepaCancellation, StatementFormat, ThirdPartyRole,
+    },
+    cursor::Cursor,
+    scalar,
+};
+use crate::{
+    field::{
+        Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Iban, NationalAccount,
+        job::SecurityClass,
+    },
+    wire::ParsedSegment,
+};
+
+/// Reads a table in its schema context without adding methods to shared types.
+trait ReadRecord: Sized {
+    fn read(c: &mut Cursor<'_>) -> Result<Self, Error>;
+}
+
+/// Encodes flattened fields with their schema-specific widths and constraints.
+trait WriteGroup {
+    fn write_group(
+        &self,
+        g: &mut super::encode::Group<'_, '_>,
+    ) -> Result<(), crate::wire::writer::WriteError>;
+}
 
 /// Declares the field types and their wire order together.
 macro_rules! record {
@@ -13,7 +40,14 @@ macro_rules! record {
             $(#[doc = concat!("Table field `", stringify!($field), "`.")]
             pub $field: $ty,)*
         }
-        impl $name {
+        reader!($name, $($field: $ty = $method($($arg),+);)*);
+    };
+}
+
+/// Implements the reader for a generated record or a shared field group.
+macro_rules! reader {
+    ($name:ident, $($field:ident: $ty:ty = $method:ident($($arg:expr),+);)*) => {
+        impl ReadRecord for $name {
             fn read(c: &mut Cursor<'_>) -> Result<Self, Error> {
                 let _ = &c;
                 Ok(Self { $($field: c.$method($($arg),+)?,)* })
@@ -30,13 +64,13 @@ record!(AdressdatenV1,
     plz: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     ort: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auslaendischer_postcode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
-    laenderkennzeichen: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 3, 3, &[])?));
+    laenderkennzeichen: Option<CountryCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     telefonnummer_dienstlich: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     telefonnummer_privat: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     telefaxnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     emailadresse: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl AdressdatenV1 {
+impl WriteGroup for AdressdatenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -65,7 +99,7 @@ impl AdressdatenV1 {
             s.skip(1);
         }
         if let Some(v) = &self.laenderkennzeichen {
-            s.put(|g| g.dig(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         } else {
             s.skip(1);
         }
@@ -98,12 +132,12 @@ record!(AdresseV2,
     strasse_postfach: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     plz: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     ort: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    land: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 3, 3, &[])?));
+    land: Option<CountryCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     telefon: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     telefaxnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     emailadresse: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl AdresseV2 {
+impl WriteGroup for AdresseV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -118,7 +152,7 @@ impl AdresseV2 {
         s.put(|g| g.an(&self.plz, 1, 10, &[]))?;
         s.put(|g| g.an(&self.ort, 1, 35, &[]))?;
         if let Some(v) = &self.land {
-            s.put(|g| g.dig(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         } else {
             s.skip(1);
         }
@@ -145,7 +179,7 @@ record!(AispabonnementV1,
     aispabodauer: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 3, &[])?, 0, 90));
     aisphistorie: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 3, &[])?, 0, 90));
 );
-impl AispabonnementV1 {
+impl WriteGroup for AispabonnementV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -168,6 +202,20 @@ impl AispabonnementV1 {
         Ok(())
     }
 }
+reader!(Amount,
+    value: Decimal = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    currency: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+);
+impl WriteGroup for Amount {
+    fn write_group(
+        &self,
+        s: &mut super::encode::Group<'_, '_>,
+    ) -> Result<(), crate::wire::writer::WriteError> {
+        s.put(|g| g.wrt(&self.value, 1, 15, &[]))?;
+        s.put(|g| g.an(self.currency.as_str(), 3, 3, &[]))?;
+        Ok(())
+    }
+}
 record!(AngabenZuEmpfaengerkontenV1,
     kontoverbindung_international_empfaenger: KontoverbindungInternationalV1 = required(6, KontoverbindungInternationalV1::read);
     name_1_empfaenger: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -175,7 +223,7 @@ record!(AngabenZuEmpfaengerkontenV1,
     kontoart: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     kontoproduktbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl AngabenZuEmpfaengerkontenV1 {
+impl WriteGroup for AngabenZuEmpfaengerkontenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -207,7 +255,7 @@ impl AngabenZuEmpfaengerkontenV1 {
 record!(AuftragsfilterV3,
     status: Vec<String> = list(1, 1, 9, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])?));
 );
-impl AuftragsfilterV3 {
+impl WriteGroup for AuftragsfilterV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -229,7 +277,7 @@ impl AuftragsfilterV3 {
 record!(AuftragsfilterV4,
     wertpapierorderstatus: Vec<String> = list(1, 1, 9, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"])?));
 );
-impl AuftragsfilterV4 {
+impl WriteGroup for AuftragsfilterV4 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -256,9 +304,9 @@ record!(AussetzungV3,
     aussetzen_von: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     aussetzen_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_aussetzungen: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
-    abweichender_betrag: Option<BetragV1> = optional(2, BetragV1::read);
+    abweichender_betrag: Option<Amount> = optional(2, Amount::read);
 );
-impl AussetzungV3 {
+impl WriteGroup for AussetzungV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -290,7 +338,7 @@ impl AussetzungV3 {
 record!(AuswahllisteMoeglicherEpaymentreferenzkontenV1,
     moegliches_epaymentreferenzkonto: Vec<MoeglichesEpaymentreferenzkontoV1> = list(10, 1, usize::MAX, MoeglichesEpaymentreferenzkontoV1::read);
 );
-impl AuswahllisteMoeglicherEpaymentreferenzkontenV1 {
+impl WriteGroup for AuswahllisteMoeglicherEpaymentreferenzkontenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -302,11 +350,29 @@ impl AuswahllisteMoeglicherEpaymentreferenzkontenV1 {
         Ok(())
     }
 }
+reader!(BankId,
+    country: CountryCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    code: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
+);
+impl WriteGroup for BankId {
+    fn write_group(
+        &self,
+        s: &mut super::encode::Group<'_, '_>,
+    ) -> Result<(), crate::wire::writer::WriteError> {
+        s.put(|g| g.an(self.country.as_str(), 3, 3, &[]))?;
+        if let Some(v) = &self.code {
+            s.put(|g| g.an(v, 1, 30, &[]))?;
+        } else {
+            s.skip(1);
+        }
+        Ok(())
+    }
+}
 record!(BerichtszeitraumV2,
     startdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     endedatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
 );
-impl BerichtszeitraumV2 {
+impl WriteGroup for BerichtszeitraumV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -324,12 +390,12 @@ record!(BestellkonditionenV2,
     konditionenversion: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     konditionenart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     auslieferungsart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
-    kommission: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    mindestkommissionsbetrag: Option<BetragV1> = optional(2, BetragV1::read);
-    bearbeitungspreis: Option<BetragV1> = optional(2, BetragV1::read);
-    versandkostenanteil: Option<BetragV1> = optional(2, BetragV1::read);
+    kommission: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    mindestkommissionsbetrag: Option<Amount> = optional(2, Amount::read);
+    bearbeitungspreis: Option<Amount> = optional(2, Amount::read);
+    versandkostenanteil: Option<Amount> = optional(2, Amount::read);
 );
-impl BestellkonditionenV2 {
+impl WriteGroup for BestellkonditionenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -361,11 +427,11 @@ impl BestellkonditionenV2 {
     }
 }
 record!(BestellungV2,
-    gesamtbestellbetrag: BetragV1 = required(2, BetragV1::read);
+    gesamtbestellbetrag: Amount = required(2, Amount::read);
     stueckelungsmoeglichkeit: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
-    stuecknennwert: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    stuecknennwert: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
 );
-impl BestellungV2 {
+impl WriteGroup for BestellungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -384,36 +450,22 @@ impl BestellungV2 {
         Ok(())
     }
 }
-record!(BetragV1,
-    wert: String = required(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    waehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-);
-impl BetragV1 {
-    fn write_group(
-        &self,
-        s: &mut super::encode::Group<'_, '_>,
-    ) -> Result<(), crate::wire::writer::WriteError> {
-        s.put(|g| g.wrt(&self.wert, 1, 15, &[]))?;
-        s.put(|g| g.cur(&self.waehrung, 3, 3, &[]))?;
-        Ok(())
-    }
-}
 record!(BoersenkursV1,
-    kurs: String = required(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    waehrung_der_kursnotierung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    kurs: Decimal = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    waehrung_der_kursnotierung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     kurszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 5, &[])?));
     datum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
     boersenplatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
 );
-impl BoersenkursV1 {
+impl WriteGroup for BoersenkursV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.wrt(&self.kurs, 1, 15, &[]))?;
         if let Some(v) = &self.waehrung_der_kursnotierung {
-            s.put(|g| g.cur(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         } else {
             s.skip(1);
         }
@@ -438,20 +490,20 @@ impl BoersenkursV1 {
 }
 record!(BoersenplatzinformationV3,
     boersenplatz: String = required(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    handelswaehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    handelswaehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     handelstyp: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
     handelstyp_xetra: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["10", "20", "30", "40", "50", "60", "70"])?));
-    kleinste_handelbare_einheit: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    kleinste_handelbare_einheit: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     marktsegment_ausland: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 80, &[])?));
     marktsegment_inland: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6", "7", "9", "D", "E", "F", "G", "H", "I", "N", "O"])?));
 );
-impl BoersenplatzinformationV3 {
+impl WriteGroup for BoersenplatzinformationV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.an(&self.boersenplatz, 4, 4, &[]))?;
-        s.put(|g| g.cur(&self.handelswaehrung, 3, 3, &[]))?;
+        s.put(|g| g.an(self.handelswaehrung.as_str(), 3, 3, &[]))?;
         if let Some(v) = &self.handelstyp {
             s.put(|g| g.an(v, 1, 2, &[]))?;
         } else {
@@ -491,7 +543,7 @@ impl BoersenplatzinformationV3 {
 }
 record!(DateiinformationV3,
     kennzeichen_dateiformat: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
-    betragssumme: BetragV1 = required(2, BetragV1::read);
+    betragssumme: Amount = required(2, Amount::read);
     kennzeichen_gutschrift_lastschrift: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["G", "L"])?));
     anzahl_zahlungssaetze: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 7, &[])?));
     ausfuehrungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -502,7 +554,7 @@ record!(DateiinformationV3,
     ausfuehrungsdatum_neu: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     zusatzinformationen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 200, &[])?));
 );
-impl DateiinformationV3 {
+impl WriteGroup for DateiinformationV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -558,7 +610,7 @@ record!(DatensatzZielmarktV1,
     produktkriteriumsauspraegung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 200, &[])?));
     negative_produktkriteriumsauspraegung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 200, &[])?));
 );
-impl DatensatzZielmarktV1 {
+impl WriteGroup for DatensatzZielmarktV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -579,18 +631,18 @@ impl DatensatzZielmarktV1 {
 }
 record!(DauerauftragdetailsV3,
     erstmals_ausfuehren_am: VirtualDate = required(1, |c| scalar::vdat(scalar::field(c, false, 8, 8, &[])?));
-    zeiteinheit: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["M", "W"])?));
+    zeiteinheit: ScheduleUnit = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["M", "W"])?));
     turnus: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
     ausfuehrungstag: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
     letztmals_ausfuehren_am: Option<VirtualDate> = optional(1, |c| scalar::vdat(scalar::field(c, false, 8, 8, &[])?));
 );
-impl DauerauftragdetailsV3 {
+impl WriteGroup for DauerauftragdetailsV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.vdat(&self.erstmals_ausfuehren_am, 8, 8, &[]))?;
-        s.put(|g| g.an(&self.zeiteinheit, 1, 1, &["M", "W"]))?;
+        s.put(|g| g.an(self.zeiteinheit.as_str(), 1, 1, &["M", "W"]))?;
         s.put(|g| g.bounded(&self.turnus, 1, 2, &[], 1..=u64::MAX))?;
         s.put(|g| g.bounded(&self.ausfuehrungstag, 1, 2, &[], 1..=u64::MAX))?;
         if let Some(v) = &self.letztmals_ausfuehren_am {
@@ -605,7 +657,7 @@ record!(EmailV1,
     art_der_erreichbarkeit: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "9"])?));
     emailadresse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl EmailV1 {
+impl WriteGroup for EmailV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -628,7 +680,7 @@ record!(EpaymentanbietermerkmaleV1,
     erlaubte_zeichen_benutzername: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     erlaubte_zeichen_passwort: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl EpaymentanbietermerkmaleV1 {
+impl WriteGroup for EpaymentanbietermerkmaleV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -658,14 +710,14 @@ impl EpaymentanbietermerkmaleV1 {
 record!(FestgeldkonditionV3,
     anlagedatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ablaufdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    zinssatz: String = required(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    zinssatz: Decimal = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     zinsmethode: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["A", "B", "C", "D", "E", "F", "Z"])?));
-    anlagebetrag_von: Option<BetragV1> = optional(2, BetragV1::read);
-    anlagebetrag_bis: Option<BetragV1> = optional(2, BetragV1::read);
+    anlagebetrag_von: Option<Amount> = optional(2, Amount::read);
+    anlagebetrag_bis: Option<Amount> = optional(2, Amount::read);
     konditionenidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     konditionenbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl FestgeldkonditionV3 {
+impl WriteGroup for FestgeldkonditionV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -707,7 +759,7 @@ impl FestgeldkonditionV3 {
 record!(FilterNeuemissionenV1,
     emissionsstatus: Vec<String> = list(1, 1, 4, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
 );
-impl FilterNeuemissionenV1 {
+impl WriteGroup for FilterNeuemissionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -724,7 +776,7 @@ record!(FormatinformationV2,
     formatbezeichnung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     formatversion: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
 );
-impl FormatinformationV2 {
+impl WriteGroup for FormatinformationV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -740,7 +792,7 @@ record!(FormatinformationV3,
     formatbezeichnung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     formatversion: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
 );
-impl FormatinformationV3 {
+impl WriteGroup for FormatinformationV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -763,7 +815,7 @@ record!(FormularV1,
     formularbezeichnung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     adressaufdruck_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl FormularV1 {
+impl WriteGroup for FormularV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -778,7 +830,7 @@ record!(FreitextinformationenV1,
     informationscode: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     freitextmeldung: String = required(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
 );
-impl FreitextinformationenV1 {
+impl WriteGroup for FreitextinformationenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -800,7 +852,7 @@ record!(InformationAispV1,
     alle_konten: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     kontoverbindung_international: Vec<KontoverbindungInternationalV1> = list(6, 0, usize::MAX, KontoverbindungInternationalV1::read);
 );
-impl InformationAispV1 {
+impl WriteGroup for InformationAispV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -861,7 +913,7 @@ record!(InformationPiispV1,
     datum_letzte_transaktion: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit_letzte_transaktion: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
 );
-impl InformationPiispV1 {
+impl WriteGroup for InformationPiispV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -901,7 +953,7 @@ record!(InformationPispV1,
     datum_letzte_transaktion: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit_letzte_transaktion: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
 );
-impl InformationPispV1 {
+impl WriteGroup for InformationPispV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -928,7 +980,7 @@ impl InformationPispV1 {
 record!(InformationenPiispV1,
     information_piisp: Vec<InformationPiispV1> = list(11, 1, usize::MAX, InformationPiispV1::read);
 );
-impl InformationenPiispV1 {
+impl WriteGroup for InformationenPiispV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -943,7 +995,7 @@ impl InformationenPiispV1 {
 record!(InformationenPispV1,
     information_pisp: Vec<InformationPispV1> = list(9, 1, usize::MAX, InformationPispV1::read);
 );
-impl InformationenPispV1 {
+impl WriteGroup for InformationenPispV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -963,7 +1015,7 @@ record!(InformationenV3,
     format_der_information: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 3, &[])?));
     erlaeuterungen: Vec<String> = list(1, 0, 5, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl InformationenV3 {
+impl WriteGroup for InformationenV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -990,17 +1042,17 @@ impl InformationenV3 {
 }
 record!(InformationenZurReferenzV1,
     referenz: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
 );
-impl InformationenZurReferenzV1 {
+impl WriteGroup for InformationenZurReferenzV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.an(&self.referenz, 1, 99, &[]))?;
         if let Some(v) = &self.sepaccode {
-            s.put(|g| g.an(v, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
         } else {
             s.skip(1);
         }
@@ -1015,7 +1067,7 @@ impl InformationenZurReferenzV1 {
 record!(InformationscodesV1,
     informationscode: Vec<String> = list(1, 1, 9, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
 );
-impl InformationscodesV1 {
+impl WriteGroup for InformationscodesV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1031,7 +1083,7 @@ record!(InstitutsmerkmaleV1,
     institutskennzeichen: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     institutsname: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 100, &[])?));
 );
-impl InstitutsmerkmaleV1 {
+impl WriteGroup for InstitutsmerkmaleV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1042,24 +1094,24 @@ impl InstitutsmerkmaleV1 {
     }
 }
 record!(KontoverbindungInternationalV1,
-    iban: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     konto_depotnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     unterkontomerkmal: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(2, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(2, BankId::read);
 );
-impl KontoverbindungInternationalV1 {
+impl WriteGroup for KontoverbindungInternationalV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         if let Some(v) = &self.iban {
-            s.put(|g| g.an(v, 1, 34, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
         } else {
             s.skip(1);
         }
         if let Some(v) = &self.bic {
-            s.put(|g| g.an(v, 1, 11, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
         } else {
             s.skip(1);
         }
@@ -1081,47 +1133,27 @@ impl KontoverbindungInternationalV1 {
         Ok(())
     }
 }
-record!(KontoverbindungV3,
-    konto_depotnummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    unterkontomerkmal: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    kreditinstitutskennung: KreditinstitutskennungV1 = required(2, KreditinstitutskennungV1::read);
-);
-impl KontoverbindungV3 {
-    fn write_group(
-        &self,
-        s: &mut super::encode::Group<'_, '_>,
-    ) -> Result<(), crate::wire::writer::WriteError> {
-        s.put(|g| g.an(&self.konto_depotnummer, 1, 30, &[]))?;
-        if let Some(v) = &self.unterkontomerkmal {
-            s.put(|g| g.an(v, 1, 30, &[]))?;
-        } else {
-            s.skip(1);
-        }
-        s.nested(|g| self.kreditinstitutskennung.write_group(g))?;
-        Ok(())
-    }
-}
 record!(KontoverbindungZvInternationalV1,
     kontoverwendung_sepa: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    iban: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     konto_depotnummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     unterkontomerkmal: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    kreditinstitutskennung: KreditinstitutskennungV1 = required(2, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: BankId = required(2, BankId::read);
 );
-impl KontoverbindungZvInternationalV1 {
+impl WriteGroup for KontoverbindungZvInternationalV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.jn(&self.kontoverwendung_sepa, 1, 1, &[]))?;
         if let Some(v) = &self.iban {
-            s.put(|g| g.an(v, 1, 34, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
         } else {
             s.skip(1);
         }
         if let Some(v) = &self.bic {
-            s.put(|g| g.an(v, 1, 11, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
         } else {
             s.skip(1);
         }
@@ -1144,7 +1176,7 @@ record!(KonversationV1,
     konversationstext: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, usize::MAX, &[])?));
     dateiname: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl KonversationV1 {
+impl WriteGroup for KonversationV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1187,24 +1219,6 @@ impl KonversationV1 {
         Ok(())
     }
 }
-record!(KreditinstitutskennungV1,
-    laenderkennzeichen: String = required(1, |c| scalar::dig(scalar::field(c, false, 3, 3, &[])?));
-    kreditinstitutscode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-);
-impl KreditinstitutskennungV1 {
-    fn write_group(
-        &self,
-        s: &mut super::encode::Group<'_, '_>,
-    ) -> Result<(), crate::wire::writer::WriteError> {
-        s.put(|g| g.dig(&self.laenderkennzeichen, 3, 3, &[]))?;
-        if let Some(v) = &self.kreditinstitutscode {
-            s.put(|g| g.an(v, 1, 30, &[]))?;
-        } else {
-            s.skip(1);
-        }
-        Ok(())
-    }
-}
 record!(LieferadresseV1,
     adresstyp: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     vorname_fuer_lieferadresse: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 100, &[])?));
@@ -1216,9 +1230,9 @@ record!(LieferadresseV1,
     plz: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     ort: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auslaendischer_postcode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
-    laenderkennzeichen: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 3, 3, &[])?));
+    laenderkennzeichen: Option<CountryCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
 );
-impl LieferadresseV1 {
+impl WriteGroup for LieferadresseV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1266,7 +1280,7 @@ impl LieferadresseV1 {
             s.skip(1);
         }
         if let Some(v) = &self.laenderkennzeichen {
-            s.put(|g| g.dig(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         } else {
             s.skip(1);
         }
@@ -1276,7 +1290,7 @@ impl LieferadresseV1 {
 record!(ListeEmailadressenV1,
     email: Vec<EmailV1> = list(2, 1, usize::MAX, EmailV1::read);
 );
-impl ListeEmailadressenV1 {
+impl WriteGroup for ListeEmailadressenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1291,7 +1305,7 @@ impl ListeEmailadressenV1 {
 record!(ListeEpaymentreferenzkontenV1,
     epaymentreferenzkonto: Vec<KontoverbindungInternationalV1> = list(6, 1, usize::MAX, KontoverbindungInternationalV1::read);
 );
-impl ListeEpaymentreferenzkontenV1 {
+impl WriteGroup for ListeEpaymentreferenzkontenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1306,7 +1320,7 @@ impl ListeEpaymentreferenzkontenV1 {
 record!(ListeTelefonnummernV1,
     telefonnummer: Vec<TelefonnummerV1> = list(3, 1, usize::MAX, TelefonnummerV1::read);
 );
-impl ListeTelefonnummernV1 {
+impl WriteGroup for ListeTelefonnummernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1319,29 +1333,29 @@ impl ListeTelefonnummernV1 {
     }
 }
 record!(MoeglichesEpaymentreferenzkontoV1,
-    iban: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     konto_depotnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     unterkontomerkmal: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    laenderkennzeichen: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 3, 3, &[])?));
+    laenderkennzeichen: Option<CountryCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     kreditinstitutscode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     name_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     name_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     kontoart: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     kontoproduktbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl MoeglichesEpaymentreferenzkontoV1 {
+impl WriteGroup for MoeglichesEpaymentreferenzkontoV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         if let Some(v) = &self.iban {
-            s.put(|g| g.an(v, 1, 34, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
         } else {
             s.skip(1);
         }
         if let Some(v) = &self.bic {
-            s.put(|g| g.an(v, 1, 11, &[]))?;
+            s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
         } else {
             s.skip(1);
         }
@@ -1356,7 +1370,7 @@ impl MoeglichesEpaymentreferenzkontoV1 {
             s.skip(1);
         }
         if let Some(v) = &self.laenderkennzeichen {
-            s.put(|g| g.dig(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         } else {
             s.skip(1);
         }
@@ -1392,7 +1406,7 @@ record!(NachrichtentypinformationV1,
     nachrichtentyp: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 3, &[])?));
     nachrichtentypbezeichnung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 60, &[])?));
 );
-impl NachrichtentypinformationV1 {
+impl WriteGroup for NachrichtentypinformationV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1402,10 +1416,30 @@ impl NachrichtentypinformationV1 {
         Ok(())
     }
 }
-record!(NennwerteV1,
-    stuecknennwert: Vec<String> = list(1, 1, 10, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+reader!(NationalAccount,
+    number: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
+    subaccount: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
+    bank: BankId = required(2, BankId::read);
 );
-impl NennwerteV1 {
+impl WriteGroup for NationalAccount {
+    fn write_group(
+        &self,
+        s: &mut super::encode::Group<'_, '_>,
+    ) -> Result<(), crate::wire::writer::WriteError> {
+        s.put(|g| g.an(&self.number, 1, 30, &[]))?;
+        if let Some(v) = &self.subaccount {
+            s.put(|g| g.an(v, 1, 30, &[]))?;
+        } else {
+            s.skip(1);
+        }
+        s.nested(|g| self.bank.write_group(g))?;
+        Ok(())
+    }
+}
+record!(NennwerteV1,
+    stuecknennwert: Vec<Decimal> = list(1, 1, 10, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+);
+impl WriteGroup for NennwerteV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1420,7 +1454,7 @@ impl NennwerteV1 {
 record!(ParameterAbfrageEpaymentstatusV1,
     epayment_anbietermerkmale: Vec<EpaymentanbietermerkmaleV1> = list(7, 1, 99, EpaymentanbietermerkmaleV1::read);
 );
-impl ParameterAbfrageEpaymentstatusV1 {
+impl WriteGroup for ParameterAbfrageEpaymentstatusV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1435,7 +1469,7 @@ impl ParameterAbfrageEpaymentstatusV1 {
 record!(ParameterAendernAusfuehrungsdatumZahlungsverkehrsdateiV1,
     maximale_vorlaufzeit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterAendernAusfuehrungsdatumZahlungsverkehrsdateiV1 {
+impl WriteGroup for ParameterAendernAusfuehrungsdatumZahlungsverkehrsdateiV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1448,7 +1482,7 @@ record!(ParameterAuftragsdetailsFuerCtransaktionenV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterAuftragsdetailsFuerCtransaktionenV1 {
+impl WriteGroup for ParameterAuftragsdetailsFuerCtransaktionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1465,7 +1499,7 @@ record!(ParameterAuslandsueberweisungOhneMeldeteilV2,
     ibanangabe_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     laenderinformation_auslandsueberweisung_ohne_meldeteil: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl ParameterAuslandsueberweisungOhneMeldeteilV2 {
+impl WriteGroup for ParameterAuslandsueberweisungOhneMeldeteilV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1486,7 +1520,7 @@ impl ParameterAuslandsueberweisungOhneMeldeteilV2 {
 record!(ParameterAuslandsueberweisungV1,
     maximale_anzahl_tsaetze: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterAuslandsueberweisungV1 {
+impl WriteGroup for ParameterAuslandsueberweisungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1498,7 +1532,7 @@ impl ParameterAuslandsueberweisungV1 {
 record!(ParameterAuslandsueberweisungV2,
     parameter_dtazvversion_auslandueberweisung: Vec<ParameterDtazvversionAuslandueberweisungV1> = list(7, 1, usize::MAX, ParameterDtazvversionAuslandueberweisungV1::read);
 );
-impl ParameterAuslandsueberweisungV2 {
+impl WriteGroup for ParameterAuslandsueberweisungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1518,7 +1552,7 @@ record!(ParameterAusloesenVonCtransaktionenV1,
     erlaubte_sepaauftragsart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     maximale_anzahl_referenzen: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 5, &[])?));
 );
-impl ParameterAusloesenVonCtransaktionenV1 {
+impl WriteGroup for ParameterAusloesenVonCtransaktionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1535,7 +1569,7 @@ impl ParameterAusloesenVonCtransaktionenV1 {
 record!(ParameterBestandDauerauftraegePrepaidkarteLadenV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterBestandDauerauftraegePrepaidkarteLadenV1 {
+impl WriteGroup for ParameterBestandDauerauftraegePrepaidkarteLadenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1549,7 +1583,7 @@ record!(ParameterBestandTerminierterSepaeinzellastschriftenV2,
     zeitraum_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterBestandTerminierterSepaeinzellastschriftenV2 {
+impl WriteGroup for ParameterBestandTerminierterSepaeinzellastschriftenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1568,7 +1602,7 @@ record!(ParameterBestandTerminierterSepafirmeneinzellastschriftenV2,
     zeitraum_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterBestandTerminierterSepafirmeneinzellastschriftenV2 {
+impl WriteGroup for ParameterBestandTerminierterSepafirmeneinzellastschriftenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1587,7 +1621,7 @@ record!(ParameterBestandTerminierterSepaueberweisungenV2,
     zeitraum_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterBestandTerminierterSepaueberweisungenV2 {
+impl WriteGroup for ParameterBestandTerminierterSepaueberweisungenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1610,7 +1644,7 @@ record!(ParameterDauerauftragPrepaidkarteLadenEinrichtenV1,
     ausfuehrungstage_pro_woche: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 1, 7, &[])?));
     providermerkmale: Vec<ProvidermerkmaleV1> = list(7, 1, 99, ProvidermerkmaleV1::read);
 );
-impl ParameterDauerauftragPrepaidkarteLadenEinrichtenV1 {
+impl WriteGroup for ParameterDauerauftragPrepaidkarteLadenEinrichtenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1641,7 +1675,7 @@ record!(ParameterDepotaufstellungV2,
     waehrung_der_depotaufstellung_waehlbar: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     kursqualitaet_waehlbar: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterDepotaufstellungV2 {
+impl WriteGroup for ParameterDepotaufstellungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1656,7 +1690,7 @@ record!(ParameterDevisenkurseV1,
     abrechnungswaehrung_landeswaehrung_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     abrechnungswaehrung_euro_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterDevisenkurseV1 {
+impl WriteGroup for ParameterDevisenkurseV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1669,7 +1703,7 @@ impl ParameterDevisenkurseV1 {
 record!(ParameterDokumentAnfordernV1,
     formatinformation_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl ParameterDokumentAnfordernV1 {
+impl WriteGroup for ParameterDokumentAnfordernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1684,7 +1718,7 @@ impl ParameterDokumentAnfordernV1 {
 record!(ParameterDokumentSendenV1,
     formatinformation_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl ParameterDokumentSendenV1 {
+impl WriteGroup for ParameterDokumentSendenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1699,13 +1733,13 @@ impl ParameterDokumentSendenV1 {
 record!(ParameterDtazvversionAuslandueberweisungV1,
     dtazv_handbuch: u64 = required(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     maximale_anzahl_tsaetze: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
-    meldepflichtgrenzbetrag: String = required(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    meldepflichtgrenzbetrag: Decimal = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     unterstuetzte_meldesaetze: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 16, &[])?));
     zugelassene_weisungsschluessel: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
     maximale_anzahl_der_zugelassenen_weisungschluessel: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 1, &[])?));
     erlaubte_zahlungsarten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
 );
-impl ParameterDtazvversionAuslandueberweisungV1 {
+impl WriteGroup for ParameterDtazvversionAuslandueberweisungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1740,7 +1774,7 @@ record!(ParameterEilzahlungV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterEilzahlungV1 {
+impl WriteGroup for ParameterEilzahlungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1761,7 +1795,7 @@ record!(ParameterEintraegeEinerPsd2WhitelistAbrufenV1,
     eigene_kontoverbindung_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterEintraegeEinerPsd2WhitelistAbrufenV1 {
+impl WriteGroup for ParameterEintraegeEinerPsd2WhitelistAbrufenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1776,7 +1810,7 @@ record!(ParameterEintragAusEinerPsd2WhitelistLoeschenV1,
     senden_der_whitelistdaten_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     alle_eintraege_loeschen_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterEintragAusEinerPsd2WhitelistLoeschenV1 {
+impl WriteGroup for ParameterEintragAusEinerPsd2WhitelistLoeschenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1791,7 +1825,7 @@ record!(ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1,
     eigene_kontoverbindung_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nur_abonnement_widerrufen_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1 {
+impl WriteGroup for ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1804,7 +1838,7 @@ impl ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1 {
 record!(ParameterEintragInEinerPsd2WhitelistAendernV1,
     eigene_kontoverbindung_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterEintragInEinerPsd2WhitelistAendernV1 {
+impl WriteGroup for ParameterEintragInEinerPsd2WhitelistAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1816,7 +1850,7 @@ impl ParameterEintragInEinerPsd2WhitelistAendernV1 {
 record!(ParameterEintragInEinerPsd2WhitelistAnlegenV1,
     eigene_kontoverbindung_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterEintragInEinerPsd2WhitelistAnlegenV1 {
+impl WriteGroup for ParameterEintragInEinerPsd2WhitelistAnlegenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1830,7 +1864,7 @@ record!(ParameterEpaymentvertragAenderungPasswortV1,
     maximale_laenge_passwort: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     erlaubte_zeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl ParameterEpaymentvertragAenderungPasswortV1 {
+impl WriteGroup for ParameterEpaymentvertragAenderungPasswortV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1848,7 +1882,7 @@ impl ParameterEpaymentvertragAenderungPasswortV1 {
 record!(ParameterEpaymentvertragEntsperrenStatusAendernV1,
     erlaubte_codierung_entsperren_status_aendern: Vec<String> = list(1, 1, 3, |c| scalar::an(scalar::field(c, false, 1, 1, &["D", "E", "S"])?));
 );
-impl ParameterEpaymentvertragEntsperrenStatusAendernV1 {
+impl WriteGroup for ParameterEpaymentvertragEntsperrenStatusAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1871,7 +1905,7 @@ record!(ParameterEpaymentvertragRegistrierungV1,
     urlteilnahmebedingungen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2000, &[])?));
     linktext_zu_urlteilnahmebedingungen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterEpaymentvertragRegistrierungV1 {
+impl WriteGroup for ParameterEpaymentvertragRegistrierungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1893,16 +1927,16 @@ impl ParameterEpaymentvertragRegistrierungV1 {
     }
 }
 record!(ParameterFestgeldkonditionenV1,
-    waehrung_der_konditionen: Vec<String> = list(1, 1, 99, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    waehrung_der_konditionen: Vec<CurrencyCode> = list(1, 1, 99, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
 );
-impl ParameterFestgeldkonditionenV1 {
+impl WriteGroup for ParameterFestgeldkonditionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::count(self.waehrung_der_konditionen.len(), 1, 99)?;
         for v in &self.waehrung_der_konditionen {
-            s.put(|g| g.cur(v, 3, 3, &[]))?;
+            s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
         }
         Ok(())
     }
@@ -1913,7 +1947,7 @@ record!(ParameterFestgeldneuanlageV3,
     abweichendes_zinsgutschriftkonto_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     kontoauszugskennzeichen: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
 );
-impl ParameterFestgeldneuanlageV3 {
+impl WriteGroup for ParameterFestgeldneuanlageV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1931,7 +1965,7 @@ impl ParameterFestgeldneuanlageV3 {
 record!(ParameterFestpreisangeboteV3,
     zulaessige_wertpapiergruppe: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl ParameterFestpreisangeboteV3 {
+impl WriteGroup for ParameterFestpreisangeboteV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1948,9 +1982,9 @@ record!(ParameterFestpreisorderV2,
     abweichendes_verrechnungskonto_erlaubt: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4", "5", "6", "7", "8"])?));
     verrechnungskonto_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
 );
-impl ParameterFestpreisorderV2 {
+impl WriteGroup for ParameterFestpreisorderV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -1979,11 +2013,11 @@ record!(ParameterFestpreisorderV3,
     abweichendes_verrechnungskonto_erlaubt: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4", "5", "6", "7", "8"])?));
     verrechnungskonto_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     base64_kodiert: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterFestpreisorderV3 {
+impl WriteGroup for ParameterFestpreisorderV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2016,10 +2050,10 @@ record!(ParameterFondsorderV2,
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     wiederanlagerabatt_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zulaessige_emittenten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 200, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     zulaessige_limitarten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl ParameterFondsorderV2 {
+impl WriteGroup for ParameterFondsorderV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2061,12 +2095,12 @@ record!(ParameterFondsorderV3,
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     wiederanlagerabatt_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zulaessige_emittenten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 200, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     zulaessige_limitarten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     base64_kodiert: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterFondsorderV3 {
+impl WriteGroup for ParameterFondsorderV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2106,7 +2140,7 @@ impl ParameterFondsorderV3 {
 record!(ParameterFreistellungsdatenV1,
     konto_depotnummer_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterFreistellungsdatenV1 {
+impl WriteGroup for ParameterFreistellungsdatenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2121,7 +2155,7 @@ record!(ParameterFreistellungsdatenV2,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     institutsmerkmale: Vec<InstitutsmerkmaleV1> = list(2, 0, 99, InstitutsmerkmaleV1::read);
 );
-impl ParameterFreistellungsdatenV2 {
+impl WriteGroup for ParameterFreistellungsdatenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2139,7 +2173,7 @@ impl ParameterFreistellungsdatenV2 {
 record!(ParameterGastmeldungV1,
     maximale_laenge: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
 );
-impl ParameterGastmeldungV1 {
+impl WriteGroup for ParameterGastmeldungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2151,7 +2185,7 @@ impl ParameterGastmeldungV1 {
 record!(ParameterKartensperreV2,
     zulaessige_karte: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 40, &[])?));
 );
-impl ParameterKartensperreV2 {
+impl WriteGroup for ParameterKartensperreV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2169,7 +2203,7 @@ record!(ParameterKontoauszugCamtV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_camtdatenformate: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterKontoauszugCamtV1 {
+impl WriteGroup for ParameterKontoauszugCamtV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2188,9 +2222,9 @@ record!(ParameterKontoauszugV2,
     kontoauszugsnummer_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     quittierung_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    unterstuetzte_kontoauszugsformate: Vec<String> = list(1, 1, 9, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    unterstuetzte_kontoauszugsformate: Vec<StatementFormat> = list(1, 1, 9, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
 );
-impl ParameterKontoauszugV2 {
+impl WriteGroup for ParameterKontoauszugV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2200,7 +2234,7 @@ impl ParameterKontoauszugV2 {
         s.put(|g| g.jn(&self.eingabe_anzahl_eintraege_erlaubt, 1, 1, &[]))?;
         super::encode::count(self.unterstuetzte_kontoauszugsformate.len(), 1, 9)?;
         for v in &self.unterstuetzte_kontoauszugsformate {
-            s.put(|g| g.an(v, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
         }
         Ok(())
     }
@@ -2211,7 +2245,7 @@ record!(ParameterKontoumsaetzeNeuCamtV1,
     alle_konten_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_camtdatenformate: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterKontoumsaetzeNeuCamtV1 {
+impl WriteGroup for ParameterKontoumsaetzeNeuCamtV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2229,7 +2263,7 @@ impl ParameterKontoumsaetzeNeuCamtV1 {
 record!(ParameterKundenmeldungV1,
     maximale_laenge: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
 );
-impl ParameterKundenmeldungV1 {
+impl WriteGroup for ParameterKundenmeldungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2241,7 +2275,7 @@ impl ParameterKundenmeldungV1 {
 record!(ParameterListeNeuemissionenV1,
     zulaessige_emissionsfilter: Vec<u64> = list(1, 1, 9, |c| scalar::num(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterListeNeuemissionenV1 {
+impl WriteGroup for ParameterListeNeuemissionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2256,7 +2290,7 @@ impl ParameterListeNeuemissionenV1 {
 record!(ParameterLoeschungTerminierterSepafirmeneinzellastschriftV1,
     senden_der_auftragsdaten_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterLoeschungTerminierterSepafirmeneinzellastschriftV1 {
+impl WriteGroup for ParameterLoeschungTerminierterSepafirmeneinzellastschriftV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2271,9 +2305,9 @@ record!(ParameterNeuemissionZeichnenV2,
     abweichendes_verrechnungskonto_erlaubt: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4", "5", "6", "7", "8"])?));
     verrechnungskonto_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
 );
-impl ParameterNeuemissionZeichnenV2 {
+impl WriteGroup for ParameterNeuemissionZeichnenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2304,11 +2338,11 @@ record!(ParameterNeuemissionZeichnenV3,
     abweichendes_verrechnungskonto_erlaubt: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4", "5", "6", "7", "8"])?));
     verrechnungskonto_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     base64_kodiert: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterNeuemissionZeichnenV3 {
+impl WriteGroup for ParameterNeuemissionZeichnenV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2342,7 +2376,7 @@ record!(ParameterPostfachnachrichtAbrufenV1,
     alle_dokumente_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     formatinformation_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 23, &[])?));
 );
-impl ParameterPostfachnachrichtAbrufenV1 {
+impl WriteGroup for ParameterPostfachnachrichtAbrufenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2366,7 +2400,7 @@ record!(ParameterPostfachnachrichtAbrufenV2,
     konversation_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     formatinformation_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 23, &[])?));
 );
-impl ParameterPostfachnachrichtAbrufenV2 {
+impl WriteGroup for ParameterPostfachnachrichtAbrufenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2388,7 +2422,7 @@ record!(ParameterPostfachnachrichtenlisteAnfordernV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nachrichtentyp_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
 );
-impl ParameterPostfachnachrichtenlisteAnfordernV1 {
+impl WriteGroup for ParameterPostfachnachrichtenlisteAnfordernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2410,7 +2444,7 @@ record!(ParameterPostfachnachrichtenlisteAnfordernV2,
     zeitraum_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nachrichtentyp_codiert: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
 );
-impl ParameterPostfachnachrichtenlisteAnfordernV2 {
+impl WriteGroup for ParameterPostfachnachrichtenlisteAnfordernV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2430,7 +2464,7 @@ impl ParameterPostfachnachrichtenlisteAnfordernV2 {
 record!(ParameterPrepaidkarteLadenV1,
     providermerkmale: Vec<ProvidermerkmaleV1> = list(7, 1, 99, ProvidermerkmaleV1::read);
 );
-impl ParameterPrepaidkarteLadenV1 {
+impl WriteGroup for ParameterPrepaidkarteLadenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2448,7 +2482,7 @@ record!(ParameterRegistrierteDrittdienstleisterAnzeigenV1,
     alle_konten_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zaehlerintervall: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
 );
-impl ParameterRegistrierteDrittdienstleisterAnzeigenV1 {
+impl WriteGroup for ParameterRegistrierteDrittdienstleisterAnzeigenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2467,7 +2501,7 @@ record!(ParameterRegistrierteDrittdienstleisterAnzeigenV2,
     tpprolle_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zaehlerintervall: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
 );
-impl ParameterRegistrierteDrittdienstleisterAnzeigenV2 {
+impl WriteGroup for ParameterRegistrierteDrittdienstleisterAnzeigenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2486,7 +2520,7 @@ record!(ParameterRegistrierteFintskundenprodukteAnzeigenV1,
     alle_konten_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zaehlerintervall: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
 );
-impl ParameterRegistrierteFintskundenprodukteAnzeigenV1 {
+impl WriteGroup for ParameterRegistrierteFintskundenprodukteAnzeigenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2505,7 +2539,7 @@ record!(ParameterSammeleilzahlungV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSammeleilzahlungV1 {
+impl WriteGroup for ParameterSammeleilzahlungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2537,7 +2571,7 @@ record!(ParameterSepaCardClearingNachrichtEinreichenV1,
     cutoffzeit: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepaCardClearingNachrichtEinreichenV1 {
+impl WriteGroup for ParameterSepaCardClearingNachrichtEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2573,7 +2607,7 @@ record!(ParameterSepadauerauftragAendernV1,
     turnus_in_wochen: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 1, 104, &[])?));
     ausfuehrungstage_pro_woche: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 1, 7, &[])?));
 );
-impl ParameterSepadauerauftragAendernV1 {
+impl WriteGroup for ParameterSepadauerauftragAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2613,7 +2647,7 @@ record!(ParameterSepadauerauftragAussetzenV1,
     aussetzung_jaehrlich_wiederkehrend_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     abweichender_betrag_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterSepadauerauftragAussetzenV1 {
+impl WriteGroup for ParameterSepadauerauftragAussetzenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2636,7 +2670,7 @@ record!(ParameterSepadauerauftragEinrichtenV1,
     turnus_in_wochen: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 1, 104, &[])?));
     ausfuehrungstage_pro_woche: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 1, 7, &[])?));
 );
-impl ParameterSepadauerauftragEinrichtenV1 {
+impl WriteGroup for ParameterSepadauerauftragEinrichtenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2662,7 +2696,7 @@ impl ParameterSepadauerauftragEinrichtenV1 {
 record!(ParameterSepadauerauftragsaenderungsvormerkungenV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterSepadauerauftragsaenderungsvormerkungenV1 {
+impl WriteGroup for ParameterSepadauerauftragsaenderungsvormerkungenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2674,7 +2708,7 @@ impl ParameterSepadauerauftragsaenderungsvormerkungenV1 {
 record!(ParameterSepadauerauftragsbestandV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterSepadauerauftragsbestandV1 {
+impl WriteGroup for ParameterSepadauerauftragsbestandV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2703,7 +2737,7 @@ record!(ParameterSepadauereinzellastschriftAendernV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftAendernV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2760,7 +2794,7 @@ record!(ParameterSepadauereinzellastschriftAussetzenV1,
     abweichender_betrag_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftAussetzenV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftAussetzenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2789,7 +2823,7 @@ record!(ParameterSepadauereinzellastschriftEinrichtenV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftEinrichtenV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftEinrichtenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2828,7 +2862,7 @@ record!(ParameterSepadauereinzellastschriftLoeschenV1,
     senden_der_auftragsdaten_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftLoeschenV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftLoeschenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2848,7 +2882,7 @@ record!(ParameterSepadauereinzellastschriftaenderungsvormerkungenAbrufenV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftaenderungsvormerkungenAbrufenV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftaenderungsvormerkungenAbrufenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2865,7 +2899,7 @@ record!(ParameterSepadauereinzellastschriftbestandAbrufenV1,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepadauereinzellastschriftbestandAbrufenV1 {
+impl WriteGroup for ParameterSepadauereinzellastschriftbestandAbrufenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2883,7 +2917,7 @@ record!(ParameterSepainstantPaymentSammelzahlungStatusV1,
     unterstuetze_payment_status_report_datenformate: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1024, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentSammelzahlungStatusV1 {
+impl WriteGroup for ParameterSepainstantPaymentSammelzahlungStatusV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2910,7 +2944,7 @@ record!(ParameterSepainstantPaymentSammelzahlungV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentSammelzahlungV1 {
+impl WriteGroup for ParameterSepainstantPaymentSammelzahlungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2943,7 +2977,7 @@ record!(ParameterSepainstantPaymentSammelzahlungV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentSammelzahlungV2 {
+impl WriteGroup for ParameterSepainstantPaymentSammelzahlungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2981,7 +3015,7 @@ record!(ParameterSepainstantPaymentStatusV1,
     mindestwartezeit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentStatusV1 {
+impl WriteGroup for ParameterSepainstantPaymentStatusV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -2998,7 +3032,7 @@ record!(ParameterSepainstantPaymentZahlungV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentZahlungV1 {
+impl WriteGroup for ParameterSepainstantPaymentZahlungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3020,7 +3054,7 @@ record!(ParameterSepainstantPaymentZahlungV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepainstantPaymentZahlungV2 {
+impl WriteGroup for ParameterSepainstantPaymentZahlungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3051,7 +3085,7 @@ record!(ParameterSepakontoverbindungAnfordernV1,
     strukturierter_verwendungszweck_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepakontoverbindungAnfordernV1 {
+impl WriteGroup for ParameterSepakontoverbindungAnfordernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3073,7 +3107,7 @@ record!(ParameterSepakontoverbindungAnfordernV2,
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepakontoverbindungAnfordernV2 {
+impl WriteGroup for ParameterSepakontoverbindungAnfordernV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3097,7 +3131,7 @@ record!(ParameterSepakontoverbindungAnfordernV3,
     anzahl_reservierter_verwendungszweckstellen: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepakontoverbindungAnfordernV3 {
+impl WriteGroup for ParameterSepakontoverbindungAnfordernV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3116,9 +3150,9 @@ impl ParameterSepakontoverbindungAnfordernV3 {
 }
 record!(ParameterSepalastschriftwiderspruchV1,
     senden_der_auftragsdaten_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    rueckgabepreis: Option<BetragV1> = optional(2, BetragV1::read);
+    rueckgabepreis: Option<Amount> = optional(2, Amount::read);
 );
-impl ParameterSepalastschriftwiderspruchV1 {
+impl WriteGroup for ParameterSepalastschriftwiderspruchV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3137,7 +3171,7 @@ record!(ParameterSepasammelueberweisungV1,
     summenfeld_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     einzelbuchung_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterSepasammelueberweisungV1 {
+impl WriteGroup for ParameterSepasammelueberweisungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3160,7 +3194,7 @@ record!(ParameterSepastatusreportV1,
     zeitraum_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepastatusreportV1 {
+impl WriteGroup for ParameterSepastatusreportV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3178,7 +3212,7 @@ record!(ParameterSepaueberweisungAufEinEmpfaengerkontoV1,
     zulaessige_purpose_codes: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepa_datenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterSepaueberweisungAufEinEmpfaengerkontoV1 {
+impl WriteGroup for ParameterSepaueberweisungAufEinEmpfaengerkontoV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3198,7 +3232,7 @@ record!(ParameterSortenUndReisescheckbestellungV1,
     bestellkonditionen_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     erlaubte_bestellung: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 20, &[])?));
 );
-impl ParameterSortenUndReisescheckbestellungV1 {
+impl WriteGroup for ParameterSortenUndReisescheckbestellungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3219,7 +3253,7 @@ record!(ParameterSortenUndReisescheckkonditionenV2,
     abrechnungswaehrung_euro_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     produktart_sorten_reiseschecks: Vec<String> = list(1, 1, 3, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
 );
-impl ParameterSortenUndReisescheckkonditionenV2 {
+impl WriteGroup for ParameterSortenUndReisescheckkonditionenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3244,7 +3278,7 @@ record!(ParameterTerminierteSepacor1sammellastschriftV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepacor1sammellastschriftV1 {
+impl WriteGroup for ParameterTerminierteSepacor1sammellastschriftV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3297,7 +3331,7 @@ record!(ParameterTerminierteSepaeinzellastschriftAendernV1,
     minimale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     maximale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterTerminierteSepaeinzellastschriftAendernV1 {
+impl WriteGroup for ParameterTerminierteSepaeinzellastschriftAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3331,7 +3365,7 @@ record!(ParameterTerminierteSepaeinzellastschriftEinreichenV1,
     minimale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     maximale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterTerminierteSepaeinzellastschriftEinreichenV1 {
+impl WriteGroup for ParameterTerminierteSepaeinzellastschriftEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3365,7 +3399,7 @@ record!(ParameterTerminierteSepafirmeneinzellastschriftAendernV1,
     minimale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     maximale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterTerminierteSepafirmeneinzellastschriftAendernV1 {
+impl WriteGroup for ParameterTerminierteSepafirmeneinzellastschriftAendernV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3399,7 +3433,7 @@ record!(ParameterTerminierteSepafirmeneinzellastschriftEinreichenV1,
     minimale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     maximale_vorlaufzeit_frst_ooff: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterTerminierteSepafirmeneinzellastschriftEinreichenV1 {
+impl WriteGroup for ParameterTerminierteSepafirmeneinzellastschriftEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3433,7 +3467,7 @@ record!(ParameterTerminierteSepafirmeneinzellastschriftEinreichenV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepafirmeneinzellastschriftEinreichenV2 {
+impl WriteGroup for ParameterTerminierteSepafirmeneinzellastschriftEinreichenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3461,7 +3495,7 @@ record!(ParameterTerminierteSepafirmensammellastschriftEinreichenV1,
     summenfeld_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     einzelbuchung_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterTerminierteSepafirmensammellastschriftEinreichenV1 {
+impl WriteGroup for ParameterTerminierteSepafirmensammellastschriftEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3508,7 +3542,7 @@ record!(ParameterTerminierteSepafirmensammellastschriftEinreichenV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepafirmensammellastschriftEinreichenV2 {
+impl WriteGroup for ParameterTerminierteSepafirmensammellastschriftEinreichenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3546,7 +3580,7 @@ record!(ParameterTerminierteSepainstantPaymentSammelzahlungV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepainstantPaymentSammelzahlungV1 {
+impl WriteGroup for ParameterTerminierteSepainstantPaymentSammelzahlungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3589,7 +3623,7 @@ record!(ParameterTerminierteSepainstantPaymentSammelzahlungV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepainstantPaymentSammelzahlungV2 {
+impl WriteGroup for ParameterTerminierteSepainstantPaymentSammelzahlungV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3639,7 +3673,7 @@ record!(ParameterTerminierteSepasammellastschriftEinreichenV1,
     summenfeld_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     einzelbuchung_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterTerminierteSepasammellastschriftEinreichenV1 {
+impl WriteGroup for ParameterTerminierteSepasammellastschriftEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3686,7 +3720,7 @@ record!(ParameterTerminierteSepasammellastschriftEinreichenV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierteSepasammellastschriftEinreichenV2 {
+impl WriteGroup for ParameterTerminierteSepasammellastschriftEinreichenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3722,7 +3756,7 @@ record!(ParameterTerminierteSepasammelueberweisungEinreichenV1,
     summenfeld_benoetigt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     einzelbuchung_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterTerminierteSepasammelueberweisungEinreichenV1 {
+impl WriteGroup for ParameterTerminierteSepasammelueberweisungEinreichenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3750,7 +3784,7 @@ record!(ParameterTerminierterSepacor1einzellastschriftV1,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierterSepacor1einzellastschriftV1 {
+impl WriteGroup for ParameterTerminierterSepacor1einzellastschriftV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3793,7 +3827,7 @@ record!(ParameterTerminierterSepaeinzellastschriftEinreichenV2,
     zulaessige_purpose_codes: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterTerminierterSepaeinzellastschriftEinreichenV2 {
+impl WriteGroup for ParameterTerminierterSepaeinzellastschriftEinreichenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3817,7 +3851,7 @@ record!(ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2,
     alle_konten_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     unterstuetzte_sepadatenformate: Vec<String> = list(1, 0, 9, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2 {
+impl WriteGroup for ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3834,7 +3868,7 @@ impl ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2 {
 record!(ParameterVordruckbestellungV1,
     formular: Vec<FormularV1> = list(3, 1, 99, FormularV1::read);
 );
-impl ParameterVordruckbestellungV1 {
+impl WriteGroup for ParameterVordruckbestellungV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3852,7 +3886,7 @@ record!(ParameterWertpapierkurseV2,
     zulaessige_boersenplaetze: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     kurspaket: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl ParameterWertpapierkurseV2 {
+impl WriteGroup for ParameterWertpapierkurseV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3880,12 +3914,12 @@ record!(ParameterWertpapierorderV3,
     zulaessige_boersenplaetze: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     gueltigkeitsdauer_xetra: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     gueltigkeitsdauer_parkett: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     zulaessige_limitarten: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     zulaessige_orderarten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     zulaessige_zeitlimits: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl ParameterWertpapierorderV3 {
+impl WriteGroup for ParameterWertpapierorderV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -3941,14 +3975,14 @@ record!(ParameterWertpapierorderV4,
     zulaessige_boersenplaetze: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     gueltigkeitsdauer_xetra: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     gueltigkeitsdauer_parkett: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
     zulaessige_limitarten: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     zulaessige_orderarten: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     zulaessige_zeitlimits: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     eingabe_anzahl_eintraege_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     base64_kodiert: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
-impl ParameterWertpapierorderV4 {
+impl WriteGroup for ParameterWertpapierorderV4 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4008,9 +4042,9 @@ record!(ParameterWertpapierorderaenderungV3,
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nominale_aenderbar: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     wichtige_informationen_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
 );
-impl ParameterWertpapierorderaenderungV3 {
+impl WriteGroup for ParameterWertpapierorderaenderungV3 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4055,9 +4089,9 @@ record!(ParameterWertpapierorderaenderungV4,
     telefonnummer_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nominale_aenderbar: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     wichtige_informationen_verpflichtend: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    maximal_zulaessiger_auftragswert: Option<BetragV1> = optional(2, BetragV1::read);
+    maximal_zulaessiger_auftragswert: Option<Amount> = optional(2, Amount::read);
 );
-impl ParameterWertpapierorderaenderungV4 {
+impl WriteGroup for ParameterWertpapierorderaenderungV4 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4099,7 +4133,7 @@ record!(ParameterWertpapierreferenznummernV2,
     zulaessige_boersenplaetze: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 4096, &[])?));
     zulaessige_wertpapiergruppe: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl ParameterWertpapierreferenznummernV2 {
+impl WriteGroup for ParameterWertpapierreferenznummernV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4124,7 +4158,7 @@ record!(ParameterWertpapierstammdatenV1,
     depot_erforderlich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     risikoklasse_des_wertpapiers_bedeutung: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 38, &[])?));
 );
-impl ParameterWertpapierstammdatenV1 {
+impl WriteGroup for ParameterWertpapierstammdatenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4142,7 +4176,7 @@ record!(ParameterWichtigeInformationenV2,
     ordernummer_erlaubt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zulaessige_kategorien: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl ParameterWichtigeInformationenV2 {
+impl WriteGroup for ParameterWichtigeInformationenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4159,7 +4193,7 @@ impl ParameterWichtigeInformationenV2 {
 record!(ParameterZahlungsverkehrsdateiFreigebenV1,
     maximale_vorlaufzeit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &[])?));
 );
-impl ParameterZahlungsverkehrsdateiFreigebenV1 {
+impl WriteGroup for ParameterZahlungsverkehrsdateiFreigebenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4177,7 +4211,7 @@ record!(PersonendatenV2,
     geburtsname: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     familienstand: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
 );
-impl PersonendatenV2 {
+impl WriteGroup for PersonendatenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4213,25 +4247,25 @@ impl PersonendatenV2 {
     }
 }
 record!(PositiverBetragV1,
-    wert: String = required(1, |c| scalar::positive(scalar::field(c, false, 1, 15, &[])?));
-    waehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    wert: Decimal = required(1, |c| scalar::positive(scalar::field(c, false, 1, 15, &[])?));
+    waehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
 );
-impl PositiverBetragV1 {
+impl WriteGroup for PositiverBetragV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.positive(&self.wert, 1, 15, &[]))?;
-        s.put(|g| g.cur(&self.waehrung, 3, 3, &[]))?;
+        s.put(|g| g.an(self.waehrung.as_str(), 3, 3, &[]))?;
         Ok(())
     }
 }
 record!(ProlongationV2,
     prolongationslaufzeit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
-    anlagebetrag_neu: BetragV1 = required(2, BetragV1::read);
-    wiederanlagekennzeichen_bei_prolongation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    anlagebetrag_neu: Amount = required(2, Amount::read);
+    wiederanlagekennzeichen_bei_prolongation: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
 );
-impl ProlongationV2 {
+impl WriteGroup for ProlongationV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4240,7 +4274,7 @@ impl ProlongationV2 {
         s.nested(|g| self.anlagebetrag_neu.write_group(g))?;
         s.put(|g| {
             g.an(
-                &self.wiederanlagekennzeichen_bei_prolongation,
+                self.wiederanlagekennzeichen_bei_prolongation.as_str(),
                 1,
                 1,
                 &["1", "2"],
@@ -4258,7 +4292,7 @@ record!(ProvidermerkmaleV1,
     maximaler_ladebetrag_prepaid: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     moegliche_ladebetraege: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
-impl ProvidermerkmaleV1 {
+impl WriteGroup for ProvidermerkmaleV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4291,7 +4325,7 @@ record!(ReferenzAufWichtigeInformationenV2,
     datum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     versionsnummer: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
 );
-impl ReferenzAufWichtigeInformationenV2 {
+impl WriteGroup for ReferenzAufWichtigeInformationenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4309,18 +4343,18 @@ impl ReferenzAufWichtigeInformationenV2 {
 }
 record!(SepadauereinzellastschriftdetailsV1,
     erstmals_ausfuehren_am: VirtualDate = required(1, |c| scalar::vdat(scalar::field(c, false, 8, 8, &[])?));
-    zeiteinheit: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["M", "W"])?));
+    zeiteinheit: ScheduleUnit = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["M", "W"])?));
     turnus: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
     ausfuehrungstag: u64 = required(1, |c| scalar::bounded(scalar::field(c, false, 1, 2, &[])?, 1, u64::MAX));
     letztmals_ausfuehren_am: Option<VirtualDate> = optional(1, |c| scalar::vdat(scalar::field(c, false, 8, 8, &[])?));
 );
-impl SepadauereinzellastschriftdetailsV1 {
+impl WriteGroup for SepadauereinzellastschriftdetailsV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         s.put(|g| g.vdat(&self.erstmals_ausfuehren_am, 8, 8, &[]))?;
-        s.put(|g| g.an(&self.zeiteinheit, 1, 1, &["M", "W"]))?;
+        s.put(|g| g.an(self.zeiteinheit.as_str(), 1, 1, &["M", "W"]))?;
         s.put(|g| g.bounded(&self.turnus, 1, 2, &[], 1..=u64::MAX))?;
         s.put(|g| g.bounded(&self.ausfuehrungstag, 1, 2, &[], 1..=u64::MAX))?;
         if let Some(v) = &self.letztmals_ausfuehren_am {
@@ -4333,13 +4367,13 @@ impl SepadauereinzellastschriftdetailsV1 {
 }
 record!(StammdatenAktienV2,
     heimatboerse: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    nennwert_wert: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    nennwert_wert: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     kapitalveraenderungen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    nominalwert_der_kapitalveraenderung: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    dividende: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    nominalwert_der_kapitalveraenderung: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    dividende: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     hvtermin: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
 );
-impl StammdatenAktienV2 {
+impl WriteGroup for StammdatenAktienV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4381,13 +4415,13 @@ record!(StammdatenFondsV1,
     faelligkeit: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     wiederanlagerabatt_von: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     wiederanlagerabatt_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    wiederanlagerabatt_hoehe: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    ausgabeaufschlag: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    verwaltungsgebuehr: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    depotbankgebuehr: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    wiederanlagerabatt_hoehe: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    ausgabeaufschlag: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    verwaltungsgebuehr: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    depotbankgebuehr: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     bemerkungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
 );
-impl StammdatenFondsV1 {
+impl WriteGroup for StammdatenFondsV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4439,14 +4473,14 @@ record!(StammdatenFondsV2,
     faelligkeit: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     wiederanlagerabatt_von: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     wiederanlagerabatt_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    wiederanlagerabatt_hoehe: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    ausgabeaufschlag: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    verwaltungsgebuehr: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    depotbankgebuehr: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    wiederanlagerabatt_hoehe: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    ausgabeaufschlag: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    verwaltungsgebuehr: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    depotbankgebuehr: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     bemerkungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
     link_verkaufsunterlagen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
 );
-impl StammdatenFondsV2 {
+impl WriteGroup for StammdatenFondsV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4505,7 +4539,7 @@ record!(StammdatenOptionsscheineV1,
     underlying: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     bezugsverhaeltnis: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl StammdatenOptionsscheineV1 {
+impl WriteGroup for StammdatenOptionsscheineV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4535,15 +4569,15 @@ impl StammdatenOptionsscheineV1 {
 }
 record!(StammdatenRentenV2,
     heimatboerse: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    nominalzinssatz: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    nominalzinssatz: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     emissionsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     faelligkeit: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     erster_zinstermin: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     zinsperiode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"])?));
-    einloesungskurs: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    einloesungskurs: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     einloesungsart: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F", "G", "H", "J"])?));
 );
-impl StammdatenRentenV2 {
+impl WriteGroup for StammdatenRentenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4614,7 +4648,7 @@ impl StammdatenRentenV2 {
 record!(StueckelungsmoeglichkeitenV1,
     stueckelungsmoeglichkeit: Vec<String> = list(1, 1, 3, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
 );
-impl StueckelungsmoeglichkeitenV1 {
+impl WriteGroup for StueckelungsmoeglichkeitenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4632,7 +4666,7 @@ record!(TanmediumlisteV4,
     kartennummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     kartenfolgenummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     kartenart: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
-    kontoverbindung_auftraggeber: Option<KontoverbindungV3> = optional(4, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: Option<NationalAccount> = optional(4, NationalAccount::read);
     gueltig_ab: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     tanlistennummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 20, &[])?));
@@ -4644,7 +4678,7 @@ record!(TanmediumlisteV4,
     letzte_benutzung: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     freigeschaltet_am: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
 );
-impl TanmediumlisteV4 {
+impl WriteGroup for TanmediumlisteV4 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4729,7 +4763,7 @@ record!(TelefonnummerV1,
     anschlussart: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
     telefon: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl TelefonnummerV1 {
+impl WriteGroup for TelefonnummerV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4758,7 +4792,7 @@ record!(TransaktionsinformationenFintskundenproduktV1,
     bezugsmonat: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     bezugsjahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
 );
-impl TransaktionsinformationenFintskundenproduktV1 {
+impl WriteGroup for TransaktionsinformationenFintskundenproduktV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4816,7 +4850,7 @@ record!(TransaktionsinformationenV1,
     datum_der_letzten_sca: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit_der_letzten_sca: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
 );
-impl TransaktionsinformationenV1 {
+impl WriteGroup for TransaktionsinformationenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4867,7 +4901,7 @@ impl TransaktionsinformationenV1 {
 record!(UnterstuetzePaymentStatusReportsV1,
     payment_status_report_descriptor: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl UnterstuetzePaymentStatusReportsV1 {
+impl WriteGroup for UnterstuetzePaymentStatusReportsV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4882,7 +4916,7 @@ impl UnterstuetzePaymentStatusReportsV1 {
 record!(UnterstuetzteCamtmessagesV1,
     camtdescriptor: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl UnterstuetzteCamtmessagesV1 {
+impl WriteGroup for UnterstuetzteCamtmessagesV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4897,7 +4931,7 @@ impl UnterstuetzteCamtmessagesV1 {
 record!(UnterstuetzteSepaPainMessagesV1,
     sepa_descriptor: Vec<String> = list(1, 1, 99, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
 );
-impl UnterstuetzteSepaPainMessagesV1 {
+impl WriteGroup for UnterstuetzteSepaPainMessagesV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4914,10 +4948,10 @@ record!(VerfuegungsberechtigteV2,
     name_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     verfuegungsberechtigter: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     verfuegungsberechtigung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    verfuegungsbetrag: Option<BetragV1> = optional(2, BetragV1::read);
+    verfuegungsbetrag: Option<Amount> = optional(2, Amount::read);
     risikoklasse_des_benutzers: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
 );
-impl VerfuegungsberechtigteV2 {
+impl WriteGroup for VerfuegungsberechtigteV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4956,7 +4990,7 @@ record!(VersionDerKonditionenV1,
     datum_der_uebermittlung: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit_der_uebermittlung: Time = required(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
 );
-impl VersionDerKonditionenV1 {
+impl WriteGroup for VersionDerKonditionenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4970,7 +5004,7 @@ impl VersionDerKonditionenV1 {
 record!(WertpapiergruppenV1,
     wertpapiergruppe_text: Vec<String> = list(1, 0, 99, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
-impl WertpapiergruppenV1 {
+impl WriteGroup for WertpapiergruppenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -4986,7 +5020,7 @@ record!(WertpapierreferenzV2,
     referenzart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
     wertpapiercode: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
-impl WertpapierreferenzV2 {
+impl WriteGroup for WertpapierreferenzV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -5003,7 +5037,7 @@ record!(WichtigeInformationenV2,
     versionsnummer: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     wertpapierhinweis: String = required(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
 );
-impl WichtigeInformationenV2 {
+impl WriteGroup for WichtigeInformationenV2 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -5024,7 +5058,7 @@ record!(ZeitstempelV1,
     datum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     uhrzeit: Option<Time> = optional(1, |c| scalar::tim(scalar::field(c, false, 6, 6, &[])?));
 );
-impl ZeitstempelV1 {
+impl WriteGroup for ZeitstempelV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -5041,7 +5075,7 @@ impl ZeitstempelV1 {
 record!(ZielmarktdatenV1,
     datensatz_zielmarkt: Vec<DatensatzZielmarktV1> = list(3, 1, 30, DatensatzZielmarktV1::read);
 );
-impl ZielmarktdatenV1 {
+impl WriteGroup for ZielmarktdatenV1 {
     fn write_group(
         &self,
         s: &mut super::encode::Group<'_, '_>,
@@ -5056,7 +5090,7 @@ impl ZielmarktdatenV1 {
 record!(HiaomsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auslandsueberweisung_ohne_meldeteil: ParameterAuslandsueberweisungOhneMeldeteilV2 = required(1, ParameterAuslandsueberweisungOhneMeldeteilV2::read);
 );
 impl super::Layout for HiaomsV2 {
@@ -5076,7 +5110,14 @@ impl super::Layout for HiaomsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_auslandsueberweisung_ohne_meldeteil
                     .write_group(g)
@@ -5136,7 +5177,7 @@ impl super::Layout for HiapnV1 {
 record!(HiaubsV6,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auslandsueberweisung: ParameterAuslandsueberweisungV1 = required(1, ParameterAuslandsueberweisungV1::read);
 );
 impl super::Layout for HiaubsV6 {
@@ -5156,7 +5197,14 @@ impl super::Layout for HiaubsV6 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_auslandsueberweisung.write_group(g))?;
             Ok(())
         })
@@ -5165,7 +5213,7 @@ impl super::Layout for HiaubsV6 {
 record!(HiaubsV7,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auslandsueberweisung: ParameterAuslandsueberweisungV1 = required(1, ParameterAuslandsueberweisungV1::read);
 );
 impl super::Layout for HiaubsV7 {
@@ -5185,7 +5233,14 @@ impl super::Layout for HiaubsV7 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_auslandsueberweisung.write_group(g))?;
             Ok(())
         })
@@ -5194,7 +5249,7 @@ impl super::Layout for HiaubsV7 {
 record!(HiaubsV8,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auslandsueberweisung: ParameterAuslandsueberweisungV2 = required(1, ParameterAuslandsueberweisungV2::read);
 );
 impl super::Layout for HiaubsV8 {
@@ -5214,7 +5269,14 @@ impl super::Layout for HiaubsV8 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_auslandsueberweisung.write_group(g))?;
             Ok(())
         })
@@ -5223,7 +5285,7 @@ impl super::Layout for HiaubsV8 {
 record!(HiaubsV9,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auslandsueberweisung: ParameterAuslandsueberweisungV2 = required(1, ParameterAuslandsueberweisungV2::read);
 );
 impl super::Layout for HiaubsV9 {
@@ -5243,7 +5305,14 @@ impl super::Layout for HiaubsV9 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_auslandsueberweisung.write_group(g))?;
             Ok(())
         })
@@ -5257,7 +5326,7 @@ record!(HiazkV2,
     name_karteninhaber: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     gueltig_ab: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    kartenlimit: Option<BetragV1> = optional(1, BetragV1::read);
+    kartenlimit: Option<Amount> = optional(1, Amount::read);
     bemerkungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
 );
 impl super::Layout for HiazkV2 {
@@ -5348,7 +5417,7 @@ record!(HibbsV2,
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     auftrag_aenderbar: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
 );
@@ -5369,7 +5438,7 @@ impl super::Layout for HibbsV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["1", "2", "3"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -5390,7 +5459,7 @@ impl super::Layout for HibbsV2 {
 record!(HibbssV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_bestand_terminierter_sepafirmeneinzellastschriften: ParameterBestandTerminierterSepafirmeneinzellastschriftenV2 = required(1, ParameterBestandTerminierterSepafirmeneinzellastschriftenV2::read);
 );
 impl super::Layout for HibbssV2 {
@@ -5410,7 +5479,14 @@ impl super::Layout for HibbssV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_bestand_terminierter_sepafirmeneinzellastschriften
                     .write_group(g)
@@ -5425,7 +5501,7 @@ record!(HibmbV1,
     einreichungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: BetragV1 = required(1, BetragV1::read);
+    summe_der_betraege: Amount = required(1, Amount::read);
 );
 impl super::Layout for HibmbV1 {
     fn encode(
@@ -5448,7 +5524,7 @@ impl super::Layout for HibmbV1 {
 record!(HibmesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepafirmensammellastschrift_einreichen: ParameterTerminierteSepafirmensammellastschriftEinreichenV1 = required(1, ParameterTerminierteSepafirmensammellastschriftEinreichenV1::read);
 );
 impl super::Layout for HibmesV1 {
@@ -5468,7 +5544,14 @@ impl super::Layout for HibmesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepafirmensammellastschrift_einreichen
                     .write_group(g)
@@ -5480,7 +5563,7 @@ impl super::Layout for HibmesV1 {
 record!(HibmesV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepafirmensammellastschrift_einreichen: ParameterTerminierteSepafirmensammellastschriftEinreichenV2 = required(1, ParameterTerminierteSepafirmensammellastschriftEinreichenV2::read);
 );
 impl super::Layout for HibmesV2 {
@@ -5500,7 +5583,14 @@ impl super::Layout for HibmesV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepafirmensammellastschrift_einreichen
                     .write_group(g)
@@ -5512,7 +5602,7 @@ impl super::Layout for HibmesV2 {
 record!(HibsasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepafirmeneinzellastschrift_aendern: ParameterTerminierteSepafirmeneinzellastschriftAendernV1 = required(1, ParameterTerminierteSepafirmeneinzellastschriftAendernV1::read);
 );
 impl super::Layout for HibsasV1 {
@@ -5532,7 +5622,14 @@ impl super::Layout for HibsasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepafirmeneinzellastschrift_aendern
                     .write_group(g)
@@ -5544,7 +5641,7 @@ impl super::Layout for HibsasV1 {
 record!(HibsesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepafirmeneinzellastschrift_einreichen: ParameterTerminierteSepafirmeneinzellastschriftEinreichenV1 = required(1, ParameterTerminierteSepafirmeneinzellastschriftEinreichenV1::read);
 );
 impl super::Layout for HibsesV1 {
@@ -5564,7 +5661,14 @@ impl super::Layout for HibsesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepafirmeneinzellastschrift_einreichen
                     .write_group(g)
@@ -5576,7 +5680,7 @@ impl super::Layout for HibsesV1 {
 record!(HibsesV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepafirmeneinzellastschrift_einreichen: ParameterTerminierteSepafirmeneinzellastschriftEinreichenV2 = required(1, ParameterTerminierteSepafirmeneinzellastschriftEinreichenV2::read);
 );
 impl super::Layout for HibsesV2 {
@@ -5596,7 +5700,14 @@ impl super::Layout for HibsesV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepafirmeneinzellastschrift_einreichen
                     .write_group(g)
@@ -5608,7 +5719,7 @@ impl super::Layout for HibsesV2 {
 record!(HibslsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_loeschung_terminierter_sepafirmeneinzellastschriften: ParameterLoeschungTerminierterSepafirmeneinzellastschriftV1 = required(1, ParameterLoeschungTerminierterSepafirmeneinzellastschriftV1::read);
 );
 impl super::Layout for HibslsV1 {
@@ -5628,7 +5739,14 @@ impl super::Layout for HibslsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_loeschung_terminierter_sepafirmeneinzellastschriften
                     .write_group(g)
@@ -5660,7 +5778,7 @@ impl super::Layout for HibvbV1 {
 record!(HibvesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_epaymentvertrag_entsperren_status_aendern: ParameterEpaymentvertragEntsperrenStatusAendernV1 = required(1, ParameterEpaymentvertragEntsperrenStatusAendernV1::read);
 );
 impl super::Layout for HibvesV1 {
@@ -5680,7 +5798,14 @@ impl super::Layout for HibvesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_epaymentvertrag_entsperren_status_aendern
                     .write_group(g)
@@ -5712,7 +5837,7 @@ impl super::Layout for HibvpV1 {
 record!(HibvpsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_epaymentvertrag_aenderung_passwort: ParameterEpaymentvertragAenderungPasswortV1 = required(1, ParameterEpaymentvertragAenderungPasswortV1::read);
 );
 impl super::Layout for HibvpsV1 {
@@ -5732,7 +5857,14 @@ impl super::Layout for HibvpsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_epaymentvertrag_aenderung_passwort
                     .write_group(g)
@@ -5782,7 +5914,7 @@ impl super::Layout for HibvrV1 {
 record!(HibvrsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_epaymentvertrag_registrierung: ParameterEpaymentvertragRegistrierungV1 = required(1, ParameterEpaymentvertragRegistrierungV1::read);
 );
 impl super::Layout for HibvrsV1 {
@@ -5802,7 +5934,14 @@ impl super::Layout for HibvrsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_epaymentvertrag_registrierung.write_group(g))?;
             Ok(())
         })
@@ -5830,7 +5969,7 @@ record!(HibvsV1,
     epayment_zwei_faktor_authentifizierung_immer_nutzen: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zeitpunkt_der_anlage: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     datum_der_schliessung: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    offline_autorisierungslimit: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    offline_autorisierungslimit: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     epaymentpasswort: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 48, &[])?));
     tanmediumliste: Vec<TanmediumlisteV4> = list(1, 0, 99, TanmediumlisteV4::read);
 );
@@ -5968,7 +6107,7 @@ impl super::Layout for HibvsV1 {
 record!(HibvssV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_abfrage_epaymentstatus: ParameterAbfrageEpaymentstatusV1 = required(1, ParameterAbfrageEpaymentstatusV1::read);
 );
 impl super::Layout for HibvssV1 {
@@ -5988,7 +6127,14 @@ impl super::Layout for HibvssV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_abfrage_epaymentstatus.write_group(g))?;
             Ok(())
         })
@@ -5997,7 +6143,7 @@ impl super::Layout for HibvssV1 {
 record!(HicansV7,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoumsaetze_neu_camt: ParameterKontoumsaetzeNeuCamtV1 = required(1, ParameterKontoumsaetzeNeuCamtV1::read);
 );
 impl super::Layout for HicansV7 {
@@ -6017,7 +6163,14 @@ impl super::Layout for HicansV7 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoumsaetze_neu_camt.write_group(g))?;
             Ok(())
         })
@@ -6026,7 +6179,7 @@ impl super::Layout for HicansV7 {
 record!(HiccmsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepasammelueberweisung: ParameterSepasammelueberweisungV1 = required(1, ParameterSepasammelueberweisungV1::read);
 );
 impl super::Layout for HiccmsV1 {
@@ -6046,7 +6199,14 @@ impl super::Layout for HiccmsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepasammelueberweisung.write_group(g))?;
             Ok(())
         })
@@ -6089,7 +6249,7 @@ impl super::Layout for HicdaV1 {
 record!(HicdasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauerauftragsaenderungsvormerkungen: ParameterSepadauerauftragsaenderungsvormerkungenV1 = required(1, ParameterSepadauerauftragsaenderungsvormerkungenV1::read);
 );
 impl super::Layout for HicdasV1 {
@@ -6109,7 +6269,14 @@ impl super::Layout for HicdasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauerauftragsaenderungsvormerkungen
                     .write_group(g)
@@ -6173,7 +6340,7 @@ impl super::Layout for HicdbV1 {
 record!(HicdbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauerauftragsbestand: ParameterSepadauerauftragsbestandV1 = required(1, ParameterSepadauerauftragsbestandV1::read);
 );
 impl super::Layout for HicdbsV1 {
@@ -6193,7 +6360,14 @@ impl super::Layout for HicdbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepadauerauftragsbestand.write_group(g))?;
             Ok(())
         })
@@ -6222,7 +6396,7 @@ impl super::Layout for HicdeV1 {
 record!(HicdesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauerauftrag_einrichten: ParameterSepadauerauftragEinrichtenV1 = required(1, ParameterSepadauerauftragEinrichtenV1::read);
 );
 impl super::Layout for HicdesV1 {
@@ -6242,7 +6416,14 @@ impl super::Layout for HicdesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepadauerauftrag_einrichten.write_group(g))?;
             Ok(())
         })
@@ -6251,7 +6432,7 @@ impl super::Layout for HicdesV1 {
 record!(HicdnsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauerauftrag_aendern: ParameterSepadauerauftragAendernV1 = required(1, ParameterSepadauerauftragAendernV1::read);
 );
 impl super::Layout for HicdnsV1 {
@@ -6271,7 +6452,14 @@ impl super::Layout for HicdnsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepadauerauftrag_aendern.write_group(g))?;
             Ok(())
         })
@@ -6280,7 +6468,7 @@ impl super::Layout for HicdnsV1 {
 record!(HicdusV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauerauftrag_aussetzen: ParameterSepadauerauftragAussetzenV1 = required(1, ParameterSepadauerauftragAussetzenV1::read);
 );
 impl super::Layout for HicdusV1 {
@@ -6300,7 +6488,14 @@ impl super::Layout for HicdusV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepadauerauftrag_aussetzen.write_group(g))?;
             Ok(())
         })
@@ -6312,7 +6507,7 @@ record!(HicmbV1,
     einreichungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: BetragV1 = required(1, BetragV1::read);
+    summe_der_betraege: Amount = required(1, Amount::read);
 );
 impl super::Layout for HicmbV1 {
     fn encode(
@@ -6335,7 +6530,7 @@ impl super::Layout for HicmbV1 {
 record!(HicmesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepasammelueberweisung_einreichen: ParameterTerminierteSepasammelueberweisungEinreichenV1 = required(1, ParameterTerminierteSepasammelueberweisungEinreichenV1::read);
 );
 impl super::Layout for HicmesV1 {
@@ -6355,7 +6550,14 @@ impl super::Layout for HicmesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepasammelueberweisung_einreichen
                     .write_group(g)
@@ -6367,7 +6569,7 @@ impl super::Layout for HicmesV1 {
 record!(HicmusV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sammeleilzahlung: ParameterSammeleilzahlungV1 = required(1, ParameterSammeleilzahlungV1::read);
 );
 impl super::Layout for HicmusV1 {
@@ -6387,7 +6589,14 @@ impl super::Layout for HicmusV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sammeleilzahlung.write_group(g))?;
             Ok(())
         })
@@ -6436,7 +6645,7 @@ record!(HicsbV2,
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     auftrag_aenderbar: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
 );
@@ -6457,7 +6666,7 @@ impl super::Layout for HicsbV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["1", "2", "3"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -6478,7 +6687,7 @@ impl super::Layout for HicsbV2 {
 record!(HicsbsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_bestand_terminierter_sepaueberweisungen: ParameterBestandTerminierterSepaueberweisungenV2 = required(1, ParameterBestandTerminierterSepaueberweisungenV2::read);
 );
 impl super::Layout for HicsbsV2 {
@@ -6498,7 +6707,14 @@ impl super::Layout for HicsbsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_bestand_terminierter_sepaueberweisungen
                     .write_group(g)
@@ -6510,7 +6726,7 @@ impl super::Layout for HicsbsV2 {
 record!(HicsusV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eilzahlung: ParameterEilzahlungV1 = required(1, ParameterEilzahlungV1::read);
 );
 impl super::Layout for HicsusV1 {
@@ -6530,7 +6746,14 @@ impl super::Layout for HicsusV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_eilzahlung.write_group(g))?;
             Ok(())
         })
@@ -6539,7 +6762,7 @@ impl super::Layout for HicsusV1 {
 record!(HictasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_ausloesen_von_ctransaktionen: ParameterAusloesenVonCtransaktionenV1 = required(1, ParameterAusloesenVonCtransaktionenV1::read);
 );
 impl super::Layout for HictasV1 {
@@ -6559,7 +6782,14 @@ impl super::Layout for HictasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_ausloesen_von_ctransaktionen.write_group(g))?;
             Ok(())
         })
@@ -6595,7 +6825,7 @@ impl super::Layout for HictdV1 {
 record!(HictdsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_auftragsdetails_fuer_ctransaktionen: ParameterAuftragsdetailsFuerCtransaktionenV1 = required(1, ParameterAuftragsdetailsFuerCtransaktionenV1::read);
 );
 impl super::Layout for HictdsV1 {
@@ -6615,7 +6845,14 @@ impl super::Layout for HictdsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_auftragsdetails_fuer_ctransaktionen
                     .write_group(g)
@@ -6648,7 +6885,7 @@ impl super::Layout for HicubV1 {
 record!(HicumsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepaueberweisung_auf_ein_empfaengerkonto: ParameterSepaueberweisungAufEinEmpfaengerkontoV1 = required(1, ParameterSepaueberweisungAufEinEmpfaengerkontoV1::read);
 );
 impl super::Layout for HicumsV1 {
@@ -6668,7 +6905,14 @@ impl super::Layout for HicumsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepaueberweisung_auf_ein_empfaengerkonto
                     .write_group(g)
@@ -6742,7 +6986,7 @@ record!(HidbsV2,
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     auftrag_aenderbar: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5"])?));
 );
@@ -6763,7 +7007,7 @@ impl super::Layout for HidbsV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["1", "2", "3"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -6784,7 +7028,7 @@ impl super::Layout for HidbsV2 {
 record!(HidbssV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_bestand_terminierter_sepaeinzellastschriften: ParameterBestandTerminierterSepaeinzellastschriftenV2 = required(1, ParameterBestandTerminierterSepaeinzellastschriftenV2::read);
 );
 impl super::Layout for HidbssV2 {
@@ -6804,7 +7048,14 @@ impl super::Layout for HidbssV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_bestand_terminierter_sepaeinzellastschriften
                     .write_group(g)
@@ -6850,7 +7101,7 @@ impl super::Layout for HiddaV1 {
 record!(HiddasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschriftaenderungsvormerkungen: ParameterSepadauereinzellastschriftaenderungsvormerkungenAbrufenV1 = required(1, ParameterSepadauereinzellastschriftaenderungsvormerkungenAbrufenV1::read);
 );
 impl super::Layout for HiddasV1 {
@@ -6870,7 +7121,14 @@ impl super::Layout for HiddasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschriftaenderungsvormerkungen
                     .write_group(g)
@@ -6916,7 +7174,7 @@ impl super::Layout for HiddbV1 {
 record!(HiddbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschriftbestand: ParameterSepadauereinzellastschriftbestandAbrufenV1 = required(1, ParameterSepadauereinzellastschriftbestandAbrufenV1::read);
 );
 impl super::Layout for HiddbsV1 {
@@ -6936,7 +7194,14 @@ impl super::Layout for HiddbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschriftbestand
                     .write_group(g)
@@ -6948,7 +7213,7 @@ impl super::Layout for HiddbsV1 {
 record!(HiddesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschrift_einrichten: ParameterSepadauereinzellastschriftEinrichtenV1 = required(1, ParameterSepadauereinzellastschriftEinrichtenV1::read);
 );
 impl super::Layout for HiddesV1 {
@@ -6968,7 +7233,14 @@ impl super::Layout for HiddesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschrift_einrichten
                     .write_group(g)
@@ -6980,7 +7252,7 @@ impl super::Layout for HiddesV1 {
 record!(HiddlsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschrift_loeschen: ParameterSepadauereinzellastschriftLoeschenV1 = required(1, ParameterSepadauereinzellastschriftLoeschenV1::read);
 );
 impl super::Layout for HiddlsV1 {
@@ -7000,7 +7272,14 @@ impl super::Layout for HiddlsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschrift_loeschen
                     .write_group(g)
@@ -7012,7 +7291,7 @@ impl super::Layout for HiddlsV1 {
 record!(HiddnsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschrift_aendern: ParameterSepadauereinzellastschriftAendernV1 = required(1, ParameterSepadauereinzellastschriftAendernV1::read);
 );
 impl super::Layout for HiddnsV1 {
@@ -7032,7 +7311,14 @@ impl super::Layout for HiddnsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschrift_aendern
                     .write_group(g)
@@ -7044,7 +7330,7 @@ impl super::Layout for HiddnsV1 {
 record!(HiddusV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepadauereinzellastschrift_aussetzen: ParameterSepadauereinzellastschriftAussetzenV1 = required(1, ParameterSepadauereinzellastschriftAussetzenV1::read);
 );
 impl super::Layout for HiddusV1 {
@@ -7064,7 +7350,14 @@ impl super::Layout for HiddusV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepadauereinzellastschrift_aussetzen
                     .write_group(g)
@@ -7079,7 +7372,7 @@ record!(HidmbV1,
     einreichungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: BetragV1 = required(1, BetragV1::read);
+    summe_der_betraege: Amount = required(1, Amount::read);
 );
 impl super::Layout for HidmbV1 {
     fn encode(
@@ -7102,7 +7395,7 @@ impl super::Layout for HidmbV1 {
 record!(HidmcsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepacor1sammellastschrift: ParameterTerminierteSepacor1sammellastschriftV1 = required(1, ParameterTerminierteSepacor1sammellastschriftV1::read);
 );
 impl super::Layout for HidmcsV1 {
@@ -7122,7 +7415,14 @@ impl super::Layout for HidmcsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepacor1sammellastschrift
                     .write_group(g)
@@ -7134,7 +7434,7 @@ impl super::Layout for HidmcsV1 {
 record!(HidmesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepasammellastschrift_einreichen: ParameterTerminierteSepasammellastschriftEinreichenV1 = required(1, ParameterTerminierteSepasammellastschriftEinreichenV1::read);
 );
 impl super::Layout for HidmesV1 {
@@ -7154,7 +7454,14 @@ impl super::Layout for HidmesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepasammellastschrift_einreichen
                     .write_group(g)
@@ -7166,7 +7473,7 @@ impl super::Layout for HidmesV1 {
 record!(HidmesV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepasammellastschrift_einreichen: ParameterTerminierteSepasammellastschriftEinreichenV2 = required(1, ParameterTerminierteSepasammellastschriftEinreichenV2::read);
 );
 impl super::Layout for HidmesV2 {
@@ -7186,7 +7493,14 @@ impl super::Layout for HidmesV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepasammellastschrift_einreichen
                     .write_group(g)
@@ -7198,7 +7512,7 @@ impl super::Layout for HidmesV2 {
 record!(HidsasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepaeinzellastschrift_aendern: ParameterTerminierteSepaeinzellastschriftAendernV1 = required(1, ParameterTerminierteSepaeinzellastschriftAendernV1::read);
 );
 impl super::Layout for HidsasV1 {
@@ -7218,7 +7532,14 @@ impl super::Layout for HidsasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepaeinzellastschrift_aendern
                     .write_group(g)
@@ -7307,7 +7628,7 @@ impl super::Layout for HidsbV1 {
 record!(HidscsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepacor1einzellastschrift: ParameterTerminierterSepacor1einzellastschriftV1 = required(1, ParameterTerminierterSepacor1einzellastschriftV1::read);
 );
 impl super::Layout for HidscsV1 {
@@ -7327,7 +7648,14 @@ impl super::Layout for HidscsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepacor1einzellastschrift
                     .write_group(g)
@@ -7339,7 +7667,7 @@ impl super::Layout for HidscsV1 {
 record!(HidsesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepaeinzellastschrift_einreichen: ParameterTerminierteSepaeinzellastschriftEinreichenV1 = required(1, ParameterTerminierteSepaeinzellastschriftEinreichenV1::read);
 );
 impl super::Layout for HidsesV1 {
@@ -7359,7 +7687,14 @@ impl super::Layout for HidsesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepaeinzellastschrift_einreichen
                     .write_group(g)
@@ -7371,7 +7706,7 @@ impl super::Layout for HidsesV1 {
 record!(HidsesV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepaeinzellastschrift_einreichen: ParameterTerminierterSepaeinzellastschriftEinreichenV2 = required(1, ParameterTerminierterSepaeinzellastschriftEinreichenV2::read);
 );
 impl super::Layout for HidsesV2 {
@@ -7391,7 +7726,14 @@ impl super::Layout for HidsesV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepaeinzellastschrift_einreichen
                     .write_group(g)
@@ -7403,7 +7745,7 @@ impl super::Layout for HidsesV2 {
 record!(HidswsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepalastschriftwiderspruch: ParameterSepalastschriftwiderspruchV1 = required(1, ParameterSepalastschriftwiderspruchV1::read);
 );
 impl super::Layout for HidswsV1 {
@@ -7423,14 +7765,21 @@ impl super::Layout for HidswsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepalastschriftwiderspruch.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HidvkV2,
-    fremdwaehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    fremdwaehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     waehrungsbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     standardeinheit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &["1", "100", "1000"])?));
     kursnotierungsart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
@@ -7445,7 +7794,7 @@ impl super::Layout for HidvkV2 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIDVK", 2, number, reference, |s| {
-            s.put(|g| g.cur(&self.fremdwaehrung, 3, 3, &[]))?;
+            s.put(|g| g.an(self.fremdwaehrung.as_str(), 3, 3, &[]))?;
             if let Some(v) = &self.waehrungsbezeichnung {
                 s.put(|g| g.an(v, 1, 35, &[]))?;
             } else {
@@ -7466,7 +7815,7 @@ impl super::Layout for HidvkV2 {
 record!(HidvksV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_devisenkurse: ParameterDevisenkurseV1 = required(1, ParameterDevisenkurseV1::read);
 );
 impl super::Layout for HidvksV2 {
@@ -7486,7 +7835,14 @@ impl super::Layout for HidvksV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_devisenkurse.write_group(g))?;
             Ok(())
         })
@@ -7502,8 +7858,8 @@ record!(HiecaV1,
     informationen_zum_rechnungsabschluss: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     informationen_zu_kundenbedingungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     werbetext: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -7551,12 +7907,12 @@ impl super::Layout for HiecaV1 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -7587,7 +7943,7 @@ impl super::Layout for HiecaV1 {
 record!(HiecasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoauszug_camt: ParameterKontoauszugCamtV1 = required(1, ParameterKontoauszugCamtV1::read);
 );
 impl super::Layout for HiecasV1 {
@@ -7607,21 +7963,28 @@ impl super::Layout for HiecasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoauszug_camt.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HiekaV3,
-    kontoauszugsformat: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    kontoauszugsformat: StatementFormat = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     berichtszeitraum: BerichtszeitraumV2 = required(1, BerichtszeitraumV2::read);
     gebuchte_umsaetze: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     informationen_zum_rechnungsabschluss: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     informationen_zu_kundenbedingungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     werbetext: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -7635,7 +7998,7 @@ impl super::Layout for HiekaV3 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIEKA", 3, number, reference, |s| {
-            s.put(|g| g.an(&self.kontoauszugsformat, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(self.kontoauszugsformat.as_str(), 1, 1, &["1", "2", "3"]))?;
             s.put(|g| self.berichtszeitraum.write_group(g))?;
             s.put(|g| g.bin(&self.gebuchte_umsaetze, 0, usize::MAX, &[]))?;
             if let Some(v) = &self.informationen_zum_rechnungsabschluss {
@@ -7654,12 +8017,12 @@ impl super::Layout for HiekaV3 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -7688,14 +8051,14 @@ impl super::Layout for HiekaV3 {
     }
 }
 record!(HiekaV4,
-    kontoauszugsformat: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    kontoauszugsformat: StatementFormat = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     berichtszeitraum: BerichtszeitraumV2 = required(1, BerichtszeitraumV2::read);
     gebuchte_umsaetze: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     informationen_zum_rechnungsabschluss: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     informationen_zu_kundenbedingungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     werbetext: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -7709,7 +8072,7 @@ impl super::Layout for HiekaV4 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIEKA", 4, number, reference, |s| {
-            s.put(|g| g.an(&self.kontoauszugsformat, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(self.kontoauszugsformat.as_str(), 1, 1, &["1", "2", "3"]))?;
             s.put(|g| self.berichtszeitraum.write_group(g))?;
             s.put(|g| g.bin(&self.gebuchte_umsaetze, 0, usize::MAX, &[]))?;
             if let Some(v) = &self.informationen_zum_rechnungsabschluss {
@@ -7728,12 +8091,12 @@ impl super::Layout for HiekaV4 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -7762,7 +8125,7 @@ impl super::Layout for HiekaV4 {
     }
 }
 record!(HiekaV5,
-    kontoauszugsformat: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    kontoauszugsformat: StatementFormat = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     berichtszeitraum: BerichtszeitraumV2 = required(1, BerichtszeitraumV2::read);
     erstellungsdatum_kontoauszug: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
@@ -7771,8 +8134,8 @@ record!(HiekaV5,
     informationen_zum_rechnungsabschluss: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     informationen_zu_kundenbedingungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     werbetext: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -7786,7 +8149,7 @@ impl super::Layout for HiekaV5 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIEKA", 5, number, reference, |s| {
-            s.put(|g| g.an(&self.kontoauszugsformat, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(self.kontoauszugsformat.as_str(), 1, 1, &["1", "2", "3"]))?;
             s.put(|g| self.berichtszeitraum.write_group(g))?;
             if let Some(v) = &self.erstellungsdatum_kontoauszug {
                 s.put(|g| g.dat(v, 8, 8, &[]))?;
@@ -7820,12 +8183,12 @@ impl super::Layout for HiekaV5 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -7854,7 +8217,7 @@ impl super::Layout for HiekaV5 {
     }
 }
 record!(HiekaV6,
-    kontoauszugsformat: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    kontoauszugsformat: StatementFormat = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     berichtszeitraum: BerichtszeitraumV2 = required(1, BerichtszeitraumV2::read);
     erstellungsdatum_kontoauszug: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
@@ -7863,8 +8226,8 @@ record!(HiekaV6,
     informationen_zum_rechnungsabschluss: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     informationen_zu_kundenbedingungen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
     werbetext: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 65536, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -7879,7 +8242,7 @@ impl super::Layout for HiekaV6 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIEKA", 6, number, reference, |s| {
-            s.put(|g| g.an(&self.kontoauszugsformat, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| g.an(self.kontoauszugsformat.as_str(), 1, 1, &["1", "2", "3"]))?;
             s.put(|g| self.berichtszeitraum.write_group(g))?;
             if let Some(v) = &self.erstellungsdatum_kontoauszug {
                 s.put(|g| g.dat(v, 8, 8, &[]))?;
@@ -7913,12 +8276,12 @@ impl super::Layout for HiekaV6 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -7954,7 +8317,7 @@ impl super::Layout for HiekaV6 {
 record!(HiekasV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoauszug: ParameterKontoauszugV2 = required(1, ParameterKontoauszugV2::read);
 );
 impl super::Layout for HiekasV3 {
@@ -7974,7 +8337,14 @@ impl super::Layout for HiekasV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoauszug.write_group(g))?;
             Ok(())
         })
@@ -7983,7 +8353,7 @@ impl super::Layout for HiekasV3 {
 record!(HiekasV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoauszug: ParameterKontoauszugV2 = required(1, ParameterKontoauszugV2::read);
 );
 impl super::Layout for HiekasV4 {
@@ -8003,7 +8373,14 @@ impl super::Layout for HiekasV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoauszug.write_group(g))?;
             Ok(())
         })
@@ -8012,7 +8389,7 @@ impl super::Layout for HiekasV4 {
 record!(HiekasV5,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoauszug: ParameterKontoauszugV2 = required(1, ParameterKontoauszugV2::read);
 );
 impl super::Layout for HiekasV5 {
@@ -8032,7 +8409,14 @@ impl super::Layout for HiekasV5 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoauszug.write_group(g))?;
             Ok(())
         })
@@ -8041,7 +8425,7 @@ impl super::Layout for HiekasV5 {
 record!(HiekasV6,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kontoauszug: ParameterKontoauszugV2 = required(1, ParameterKontoauszugV2::read);
 );
 impl super::Layout for HiekasV6 {
@@ -8061,7 +8445,14 @@ impl super::Layout for HiekasV6 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kontoauszug.write_group(g))?;
             Ok(())
         })
@@ -8123,8 +8514,8 @@ record!(HiekpV2,
     erstellungsdatum_kontoauszug: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 5, &[])?));
-    iban_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
-    bic_konto: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 11, &[])?));
+    iban_konto: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
+    bic_konto: Option<Bic> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 11, &[])?));
     auszugsname_1: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     auszugsname_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     namenszusatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -8157,12 +8548,12 @@ impl super::Layout for HiekpV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_konto {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.bic_konto {
-                s.put(|g| g.an(v, 1, 11, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 11, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -8224,7 +8615,7 @@ impl super::Layout for HifdaV3 {
 record!(HifdasV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_dokument_anfordern: ParameterDokumentAnfordernV1 = required(1, ParameterDokumentAnfordernV1::read);
 );
 impl super::Layout for HifdasV3 {
@@ -8244,7 +8635,14 @@ impl super::Layout for HifdasV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_dokument_anfordern.write_group(g))?;
             Ok(())
         })
@@ -8347,7 +8745,7 @@ impl super::Layout for HifdsV3 {
 record!(HifdssV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_dokument_senden: ParameterDokumentSendenV1 = required(1, ParameterDokumentSendenV1::read);
 );
 impl super::Layout for HifdssV3 {
@@ -8367,16 +8765,23 @@ impl super::Layout for HifdssV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_dokument_senden.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HifgaV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagekonto_alt: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto_alt: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz_alt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
 impl super::Layout for HifgaV4 {
@@ -8408,18 +8813,18 @@ impl super::Layout for HifgaV4 {
     }
 }
 record!(HifgbV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    belastungskonto: NationalAccount = required(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     version_der_konditionen: Option<VersionDerKonditionenV1> = optional(1, VersionDerKonditionenV1::read);
-    zinsertrag_voraussichtlich: Option<BetragV1> = optional(1, BetragV1::read);
+    zinsertrag_voraussichtlich: Option<Amount> = optional(1, Amount::read);
     festgeldstatus: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
     prolongation: Option<ProlongationV2> = optional(1, ProlongationV2::read);
 );
@@ -8441,7 +8846,7 @@ impl super::Layout for HifgbV4 {
             s.put(|g| self.festgeldkondition.write_group(g))?;
             s.put(|g| self.belastungskonto.write_group(g))?;
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
-            s.put(|g| g.an(&self.wiederanlagekennzeichen, 1, 1, &["1", "2"]))?;
+            s.put(|g| g.an(self.wiederanlagekennzeichen.as_str(), 1, 1, &["1", "2"]))?;
             if let Some(v) = &self.kontoauszugskennzeichen {
                 s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
             } else {
@@ -8501,7 +8906,7 @@ impl super::Layout for HifgkV3 {
 record!(HifgksV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_festgeldkonditionen: ParameterFestgeldkonditionenV1 = required(1, ParameterFestgeldkonditionenV1::read);
 );
 impl super::Layout for HifgksV3 {
@@ -8521,14 +8926,21 @@ impl super::Layout for HifgksV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_festgeldkonditionen.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HifgnV4,
-    anlagekonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
 );
 impl super::Layout for HifgnV4 {
@@ -8556,7 +8968,7 @@ impl super::Layout for HifgnV4 {
 record!(HifgnsV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_festgeldneuanlage: ParameterFestgeldneuanlageV3 = required(1, ParameterFestgeldneuanlageV3::read);
 );
 impl super::Layout for HifgnsV4 {
@@ -8576,16 +8988,23 @@ impl super::Layout for HifgnsV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_festgeldneuanlage.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HifgpV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagekonto_alt: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto_alt: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz_alt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     festgeldkondition: Option<FestgeldkonditionV3> = optional(1, FestgeldkonditionV3::read);
 );
@@ -8690,7 +9109,7 @@ impl super::Layout for HifpbV2 {
 record!(HifpbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_registrierte_fintskundenprodukte_anzeigen: ParameterRegistrierteFintskundenprodukteAnzeigenV1 = required(1, ParameterRegistrierteFintskundenprodukteAnzeigenV1::read);
 );
 impl super::Layout for HifpbsV1 {
@@ -8710,7 +9129,14 @@ impl super::Layout for HifpbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_registrierte_fintskundenprodukte_anzeigen
                     .write_group(g)
@@ -8874,7 +9300,7 @@ impl super::Layout for HifpoV3 {
 record!(HifposV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_festpreisorder: ParameterFestpreisorderV2 = required(1, ParameterFestpreisorderV2::read);
 );
 impl super::Layout for HifposV2 {
@@ -8894,7 +9320,14 @@ impl super::Layout for HifposV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_festpreisorder.write_group(g))?;
             Ok(())
         })
@@ -8903,7 +9336,7 @@ impl super::Layout for HifposV2 {
 record!(HifposV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_festpreisorder: ParameterFestpreisorderV3 = required(1, ParameterFestpreisorderV3::read);
 );
 impl super::Layout for HifposV3 {
@@ -8923,7 +9356,14 @@ impl super::Layout for HifposV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_festpreisorder.write_group(g))?;
             Ok(())
         })
@@ -8931,8 +9371,8 @@ impl super::Layout for HifposV3 {
 }
 record!(HifraV1,
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    freistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
-    kontoverbindung: Vec<KontoverbindungV3> = list(1, 0, usize::MAX, KontoverbindungV3::read);
+    freistellungsbetrag: Option<Amount> = optional(1, Amount::read);
+    kontoverbindung: Vec<NationalAccount> = list(1, 0, usize::MAX, NationalAccount::read);
 );
 impl super::Layout for HifraV1 {
     fn encode(
@@ -8961,13 +9401,13 @@ impl super::Layout for HifraV1 {
     }
 }
 record!(HifrdV2,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     gueltig_ab: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: BetragV1 = required(1, BetragV1::read);
-    restfreistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
+    freistellungsbetrag: Amount = required(1, Amount::read);
+    restfreistellungsbetrag: Option<Amount> = optional(1, Amount::read);
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    kontoverbindung: Vec<KontoverbindungV3> = list(1, 0, 99, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = list(1, 0, 99, NationalAccount::read);
 );
 impl super::Layout for HifrdV2 {
     fn encode(
@@ -9004,16 +9444,16 @@ impl super::Layout for HifrdV2 {
     }
 }
 record!(HifrdV3,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     gueltig_ab: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: BetragV1 = required(1, BetragV1::read);
+    freistellungsbetrag: Amount = required(1, Amount::read);
     familienstand_freistellungsauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
-    restfreistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
-    inanspruchnahme: Option<BetragV1> = optional(1, BetragV1::read);
+    restfreistellungsbetrag: Option<Amount> = optional(1, Amount::read);
+    inanspruchnahme: Option<Amount> = optional(1, Amount::read);
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    kontoverbindung: Vec<KontoverbindungV3> = list(1, 0, usize::MAX, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = list(1, 0, usize::MAX, NationalAccount::read);
 );
 impl super::Layout for HifrdV3 {
     fn encode(
@@ -9069,19 +9509,19 @@ impl super::Layout for HifrdV3 {
     }
 }
 record!(HifrdV4,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     institutskennzeichen: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     kennzeichen_fsa_nv: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["F", "N"])?));
     gueltig_ab: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
+    freistellungsbetrag: Option<Amount> = optional(1, Amount::read);
     familienstand_freistellungsauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
-    restfreistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
-    inanspruchnahme: Option<BetragV1> = optional(1, BetragV1::read);
+    restfreistellungsbetrag: Option<Amount> = optional(1, Amount::read);
+    inanspruchnahme: Option<Amount> = optional(1, Amount::read);
     ordnungsnummer_finanzamt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 16, &[])?));
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    kontoverbindung: Vec<KontoverbindungV3> = list(1, 0, usize::MAX, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = list(1, 0, usize::MAX, NationalAccount::read);
 );
 impl super::Layout for HifrdV4 {
     fn encode(
@@ -9154,7 +9594,7 @@ impl super::Layout for HifrdV4 {
 record!(HifrdsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_freistellungsdaten: ParameterFreistellungsdatenV1 = required(1, ParameterFreistellungsdatenV1::read);
 );
 impl super::Layout for HifrdsV3 {
@@ -9174,7 +9614,14 @@ impl super::Layout for HifrdsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_freistellungsdaten.write_group(g))?;
             Ok(())
         })
@@ -9183,7 +9630,7 @@ impl super::Layout for HifrdsV3 {
 record!(HifrdsV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_freistellungsdaten: ParameterFreistellungsdatenV2 = required(1, ParameterFreistellungsdatenV2::read);
 );
 impl super::Layout for HifrdsV4 {
@@ -9203,7 +9650,14 @@ impl super::Layout for HifrdsV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_freistellungsdaten.write_group(g))?;
             Ok(())
         })
@@ -9212,7 +9666,7 @@ impl super::Layout for HifrdsV4 {
 record!(HigamsV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_gastmeldung: ParameterGastmeldungV1 = required(1, ParameterGastmeldungV1::read);
 );
 impl super::Layout for HigamsV4 {
@@ -9232,7 +9686,14 @@ impl super::Layout for HigamsV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_gastmeldung.write_group(g))?;
             Ok(())
         })
@@ -9259,7 +9720,7 @@ impl super::Layout for HiinfV4 {
 }
 record!(HiipeV1,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
 );
 impl super::Layout for HiipeV1 {
     fn encode(
@@ -9271,7 +9732,7 @@ impl super::Layout for HiipeV1 {
         super::encode::segment(out, "HIIPE", 1, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9281,7 +9742,7 @@ impl super::Layout for HiipeV1 {
 }
 record!(HiipeV2,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
 );
 impl super::Layout for HiipeV2 {
     fn encode(
@@ -9293,7 +9754,7 @@ impl super::Layout for HiipeV2 {
         super::encode::segment(out, "HIIPE", 2, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9304,7 +9765,7 @@ impl super::Layout for HiipeV2 {
 record!(HiipesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepainstant_payment_sammelzahlung: ParameterTerminierteSepainstantPaymentSammelzahlungV1 = required(1, ParameterTerminierteSepainstantPaymentSammelzahlungV1::read);
 );
 impl super::Layout for HiipesV1 {
@@ -9324,7 +9785,14 @@ impl super::Layout for HiipesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepainstant_payment_sammelzahlung
                     .write_group(g)
@@ -9336,7 +9804,7 @@ impl super::Layout for HiipesV1 {
 record!(HiipesV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_terminierte_sepainstant_payment_sammelzahlung: ParameterTerminierteSepainstantPaymentSammelzahlungV2 = required(1, ParameterTerminierteSepainstantPaymentSammelzahlungV2::read);
 );
 impl super::Layout for HiipesV2 {
@@ -9356,7 +9824,14 @@ impl super::Layout for HiipesV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_terminierte_sepainstant_payment_sammelzahlung
                     .write_group(g)
@@ -9367,7 +9842,7 @@ impl super::Layout for HiipesV2 {
 }
 record!(HiipmV1,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
 );
 impl super::Layout for HiipmV1 {
     fn encode(
@@ -9379,7 +9854,7 @@ impl super::Layout for HiipmV1 {
         super::encode::segment(out, "HIIPM", 1, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9389,7 +9864,7 @@ impl super::Layout for HiipmV1 {
 }
 record!(HiipmV2,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
 );
 impl super::Layout for HiipmV2 {
     fn encode(
@@ -9401,7 +9876,7 @@ impl super::Layout for HiipmV2 {
         super::encode::segment(out, "HIIPM", 2, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9412,7 +9887,7 @@ impl super::Layout for HiipmV2 {
 record!(HiipmsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_sammelzahlung: ParameterSepainstantPaymentSammelzahlungV1 = required(1, ParameterSepainstantPaymentSammelzahlungV1::read);
 );
 impl super::Layout for HiipmsV1 {
@@ -9432,7 +9907,14 @@ impl super::Layout for HiipmsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepainstant_payment_sammelzahlung
                     .write_group(g)
@@ -9444,7 +9926,7 @@ impl super::Layout for HiipmsV1 {
 record!(HiipmsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_sammelzahlung: ParameterSepainstantPaymentSammelzahlungV2 = required(1, ParameterSepainstantPaymentSammelzahlungV2::read);
 );
 impl super::Layout for HiipmsV2 {
@@ -9464,7 +9946,14 @@ impl super::Layout for HiipmsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepainstant_payment_sammelzahlung
                     .write_group(g)
@@ -9478,7 +9967,7 @@ record!(HiipsV1,
     sepa_descriptor: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6", "7", "8", "9"])?));
 );
 impl super::Layout for HiipsV1 {
@@ -9502,7 +9991,7 @@ impl super::Layout for HiipsV1 {
             }
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["1", "2", "3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9518,7 +10007,7 @@ impl super::Layout for HiipsV1 {
 record!(HiipssV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_status: ParameterSepainstantPaymentStatusV1 = required(1, ParameterSepainstantPaymentStatusV1::read);
 );
 impl super::Layout for HiipssV1 {
@@ -9538,7 +10027,14 @@ impl super::Layout for HiipssV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepainstant_payment_status.write_group(g))?;
             Ok(())
         })
@@ -9546,7 +10042,7 @@ impl super::Layout for HiipssV1 {
 }
 record!(HiipzV1,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6", "7", "8", "9"])?));
 );
 impl super::Layout for HiipzV1 {
@@ -9559,7 +10055,7 @@ impl super::Layout for HiipzV1 {
         super::encode::segment(out, "HIIPZ", 1, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["1", "2", "3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9574,7 +10070,7 @@ impl super::Layout for HiipzV1 {
 }
 record!(HiipzV2,
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
     status_sepaauftrag: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6", "7", "8", "9"])?));
 );
 impl super::Layout for HiipzV2 {
@@ -9587,7 +10083,7 @@ impl super::Layout for HiipzV2 {
         super::encode::segment(out, "HIIPZ", 2, number, reference, |s| {
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9603,7 +10099,7 @@ impl super::Layout for HiipzV2 {
 record!(HiipzsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_zahlung: ParameterSepainstantPaymentZahlungV1 = required(1, ParameterSepainstantPaymentZahlungV1::read);
 );
 impl super::Layout for HiipzsV1 {
@@ -9623,7 +10119,14 @@ impl super::Layout for HiipzsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepainstant_payment_zahlung.write_group(g))?;
             Ok(())
         })
@@ -9632,7 +10135,7 @@ impl super::Layout for HiipzsV1 {
 record!(HiipzsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_zahlung: ParameterSepainstantPaymentZahlungV2 = required(1, ParameterSepainstantPaymentZahlungV2::read);
 );
 impl super::Layout for HiipzsV2 {
@@ -9652,7 +10155,14 @@ impl super::Layout for HiipzsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepainstant_payment_zahlung.write_group(g))?;
             Ok(())
         })
@@ -9665,7 +10175,7 @@ record!(HiissV1,
     sepa_descriptor: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    sepaccode: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["3", "4"])?));
+    sepaccode: Option<SepaCancellation> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["3", "4"])?));
 );
 impl super::Layout for HiissV1 {
     fn encode(
@@ -9698,7 +10208,7 @@ impl super::Layout for HiissV1 {
             }
             s.put(|g| g.an(&self.auftragsidentifikation, 1, 99, &[]))?;
             if let Some(v) = &self.sepaccode {
-                s.put(|g| g.an(v, 1, 1, &["3", "4"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["3", "4"]))?;
             } else {
                 s.skip(1);
             }
@@ -9709,7 +10219,7 @@ impl super::Layout for HiissV1 {
 record!(HiisssV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepainstant_payment_sammelzahlung_status: ParameterSepainstantPaymentSammelzahlungStatusV1 = required(1, ParameterSepainstantPaymentSammelzahlungStatusV1::read);
 );
 impl super::Layout for HiisssV1 {
@@ -9729,7 +10239,14 @@ impl super::Layout for HiisssV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepainstant_payment_sammelzahlung_status
                     .write_group(g)
@@ -9855,7 +10372,7 @@ impl super::Layout for HikaaV2 {
 record!(HikaasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_postfachnachricht_abrufen: ParameterPostfachnachrichtAbrufenV1 = required(1, ParameterPostfachnachrichtAbrufenV1::read);
 );
 impl super::Layout for HikaasV1 {
@@ -9875,7 +10392,14 @@ impl super::Layout for HikaasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_postfachnachricht_abrufen.write_group(g))?;
             Ok(())
         })
@@ -9884,7 +10408,7 @@ impl super::Layout for HikaasV1 {
 record!(HikaasV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_postfachnachricht_abrufen: ParameterPostfachnachrichtAbrufenV2 = required(1, ParameterPostfachnachrichtAbrufenV2::read);
 );
 impl super::Layout for HikaasV2 {
@@ -9904,7 +10428,14 @@ impl super::Layout for HikaasV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_postfachnachricht_abrufen.write_group(g))?;
             Ok(())
         })
@@ -9913,7 +10444,7 @@ impl super::Layout for HikaasV2 {
 record!(HikassV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kartensperre: ParameterKartensperreV2 = required(1, ParameterKartensperreV2::read);
 );
 impl super::Layout for HikassV2 {
@@ -9933,7 +10464,14 @@ impl super::Layout for HikassV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kartensperre.write_group(g))?;
             Ok(())
         })
@@ -9941,7 +10479,7 @@ impl super::Layout for HikassV2 {
 }
 record!(HikauV1,
     kontoauszugsnummer: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 5, &[])?));
-    quittierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
+    quittierung: ReceiptStatus = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
     abholung_moeglich_j_n: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     jahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     datum_der_erstellung: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -9957,7 +10495,7 @@ impl super::Layout for HikauV1 {
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIKAU", 1, number, reference, |s| {
             s.put(|g| g.num(&self.kontoauszugsnummer, 1, 5, &[]))?;
-            s.put(|g| g.an(&self.quittierung, 1, 1, &["0", "1", "2"]))?;
+            s.put(|g| g.an(self.quittierung.as_str(), 1, 1, &["0", "1", "2"]))?;
             s.put(|g| g.jn(&self.abholung_moeglich_j_n, 1, 1, &[]))?;
             if let Some(v) = &self.jahr {
                 s.put(|g| g.num(v, 4, 4, &[]))?;
@@ -9985,7 +10523,7 @@ impl super::Layout for HikauV1 {
 }
 record!(HikauV2,
     kontoauszugsnummer: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 5, &[])?));
-    quittierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
+    quittierung: ReceiptStatus = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
     abholung_moeglich_j_n: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     jahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     datum_der_erstellung: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -10001,7 +10539,7 @@ impl super::Layout for HikauV2 {
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HIKAU", 2, number, reference, |s| {
             s.put(|g| g.num(&self.kontoauszugsnummer, 1, 5, &[]))?;
-            s.put(|g| g.an(&self.quittierung, 1, 1, &["0", "1", "2"]))?;
+            s.put(|g| g.an(self.quittierung.as_str(), 1, 1, &["0", "1", "2"]))?;
             s.put(|g| g.jn(&self.abholung_moeglich_j_n, 1, 1, &[]))?;
             if let Some(v) = &self.jahr {
                 s.put(|g| g.num(v, 4, 4, &[]))?;
@@ -10029,7 +10567,7 @@ impl super::Layout for HikauV2 {
 }
 record!(HikauV3,
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 5, &[])?));
-    quittierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
+    quittierung: ReceiptStatus = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
     abholung_moeglich_j_n: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     jahr: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     datum_der_erstellung: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -10050,7 +10588,7 @@ impl super::Layout for HikauV3 {
             } else {
                 s.skip(1);
             }
-            s.put(|g| g.an(&self.quittierung, 1, 1, &["0", "1", "2"]))?;
+            s.put(|g| g.an(self.quittierung.as_str(), 1, 1, &["0", "1", "2"]))?;
             s.put(|g| g.jn(&self.abholung_moeglich_j_n, 1, 1, &[]))?;
             if let Some(v) = &self.jahr {
                 s.put(|g| g.num(v, 4, 4, &[]))?;
@@ -10115,7 +10653,7 @@ impl super::Layout for HikddV1 {
 record!(HikdmsV5,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_kundenmeldung: ParameterKundenmeldungV1 = required(1, ParameterKundenmeldungV1::read);
 );
 impl super::Layout for HikdmsV5 {
@@ -10135,7 +10673,14 @@ impl super::Layout for HikdmsV5 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_kundenmeldung.write_group(g))?;
             Ok(())
         })
@@ -10161,18 +10706,18 @@ impl super::Layout for HikiaV4 {
     }
 }
 record!(HikifV2,
-    kontoverbindung: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung: NationalAccount = required(1, NationalAccount::read);
     kontoart: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     name_kontoinhaber_1: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     name_kontoinhaber_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     kontoproduktbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    kontowaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    kontowaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     eroeffnungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    sollzins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    habenzins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    ueberziehungszins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    kreditlinie: Option<BetragV1> = optional(1, BetragV1::read);
-    referenzkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    sollzins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    habenzins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    ueberziehungszins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    kreditlinie: Option<Amount> = optional(1, Amount::read);
+    referenzkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     briefanschrift: Option<AdresseV2> = optional(1, AdresseV2::read);
     versandart_kontoauszug: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     turnus_kontoauszug: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
@@ -10201,7 +10746,7 @@ impl super::Layout for HikifV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.kontowaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -10269,13 +10814,13 @@ record!(HikifV3,
     name_kontoinhaber_1: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     name_kontoinhaber_2: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     kontoproduktbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    kontowaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    kontowaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     eroeffnungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    sollzins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    habenzins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    ueberziehungszins: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    kreditlinie: Option<BetragV1> = optional(1, BetragV1::read);
-    referenzkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    sollzins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    habenzins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    ueberziehungszins: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    kreditlinie: Option<Amount> = optional(1, Amount::read);
+    referenzkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     briefanschrift: Option<AdresseV2> = optional(1, AdresseV2::read);
     versandart_kontoauszug: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     turnus_kontoauszug: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
@@ -10304,7 +10849,7 @@ impl super::Layout for HikifV3 {
                 s.skip(1);
             }
             if let Some(v) = &self.kontowaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -10371,13 +10916,13 @@ record!(HineaV2,
     wertpapierbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     emissionsstatus: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
     zeichnung_moeglich: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    emissionswaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    emissionswaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     zeichnungsverfahren: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     incentivemerkmal_zulaessig: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     zeichnungserlaeuterung: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 200, &[])?));
     branche: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     risikoklasse_des_wertpapiers: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
-    emissionspreis: Option<BetragV1> = optional(1, BetragV1::read);
+    emissionspreis: Option<Amount> = optional(1, Amount::read);
     emissionspreis_erlaeuterung: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 80, &[])?));
     wertpapierart_text: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     zeichnungsfrist_von: Option<ZeitstempelV1> = optional(1, ZeitstempelV1::read);
@@ -10390,12 +10935,12 @@ record!(HineaV2,
     emissionsvolumen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 50, &[])?));
     greenshoe: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 50, &[])?));
     einheit_der_effektennotiz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "9"])?));
-    preisspanne_von: Option<BetragV1> = optional(1, BetragV1::read);
-    preisspanne_bis: Option<BetragV1> = optional(1, BetragV1::read);
+    preisspanne_von: Option<Amount> = optional(1, Amount::read);
+    preisspanne_bis: Option<Amount> = optional(1, Amount::read);
     preisspanne_erlaeuterung: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 80, &[])?));
-    mindestzeichnung_stueck: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    mindestzeichnung_betrag: Option<BetragV1> = optional(1, BetragV1::read);
-    zulaessige_limitschritte: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    mindestzeichnung_stueck: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    mindestzeichnung_betrag: Option<Amount> = optional(1, Amount::read);
+    zulaessige_limitschritte: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     konsortialfuehrer: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 200, &[])?));
     angaben_zur_wertstellung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     weitere_zeichnungsinformationen: Option<String> = optional(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
@@ -10428,7 +10973,7 @@ impl super::Layout for HineaV2 {
             }
             s.put(|g| g.jn(&self.zeichnung_moeglich, 1, 1, &[]))?;
             if let Some(v) = &self.emissionswaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -10584,7 +11129,7 @@ impl super::Layout for HineaV2 {
 record!(HineasV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_liste_neuemissionen: ParameterListeNeuemissionenV1 = required(1, ParameterListeNeuemissionenV1::read);
 );
 impl super::Layout for HineasV2 {
@@ -10604,7 +11149,14 @@ impl super::Layout for HineasV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_liste_neuemissionen.write_group(g))?;
             Ok(())
         })
@@ -10741,7 +11293,7 @@ impl super::Layout for HinezV3 {
 record!(HinezsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_neuemission_zeichnen: ParameterNeuemissionZeichnenV2 = required(1, ParameterNeuemissionZeichnenV2::read);
 );
 impl super::Layout for HinezsV2 {
@@ -10761,7 +11313,14 @@ impl super::Layout for HinezsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_neuemission_zeichnen.write_group(g))?;
             Ok(())
         })
@@ -10770,7 +11329,7 @@ impl super::Layout for HinezsV2 {
 record!(HinezsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_neuemission_zeichnen: ParameterNeuemissionZeichnenV3 = required(1, ParameterNeuemissionZeichnenV3::read);
 );
 impl super::Layout for HinezsV3 {
@@ -10790,14 +11349,21 @@ impl super::Layout for HinezsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_neuemission_zeichnen.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HioanV2,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     wertpapierorder: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     wertpapierorderstatus: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])?));
     ordersplitt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -10854,7 +11420,7 @@ impl super::Layout for HioanV2 {
     }
 }
 record!(HioanV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     wertpapierorder: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     wertpapierorderstatus: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])?));
     ordersplitt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -10911,7 +11477,7 @@ impl super::Layout for HioanV3 {
     }
 }
 record!(HioanV4,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     wertpapierorder: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     wertpapierorderstatus: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])?));
     ordersplitt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -11201,7 +11767,7 @@ record!(HipofV1,
     bereitstellungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     nachricht_abgerufen: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nachricht_abgerufen_am: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    quittierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
+    quittierung: ReceiptStatus = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2"])?));
     quittierung_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     quittierung_am: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     eka_kontoverbindung: Option<KontoverbindungInternationalV1> = optional(1, KontoverbindungInternationalV1::read);
@@ -11230,7 +11796,7 @@ impl super::Layout for HipofV1 {
             } else {
                 s.skip(1);
             }
-            s.put(|g| g.an(&self.quittierung, 1, 1, &["0", "1", "2"]))?;
+            s.put(|g| g.an(self.quittierung.as_str(), 1, 1, &["0", "1", "2"]))?;
             if let Some(v) = &self.quittierung_bis {
                 s.put(|g| g.dat(v, 8, 8, &[]))?;
             } else {
@@ -11262,7 +11828,7 @@ impl super::Layout for HipofV1 {
 record!(HipofsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_postfach_nachrichtenliste_anfordern: ParameterPostfachnachrichtenlisteAnfordernV1 = required(1, ParameterPostfachnachrichtenlisteAnfordernV1::read);
 );
 impl super::Layout for HipofsV1 {
@@ -11282,7 +11848,14 @@ impl super::Layout for HipofsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_postfach_nachrichtenliste_anfordern
                     .write_group(g)
@@ -11294,7 +11867,7 @@ impl super::Layout for HipofsV1 {
 record!(HipofsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_postfach_nachrichtenliste_anfordern: ParameterPostfachnachrichtenlisteAnfordernV2 = required(1, ParameterPostfachnachrichtenlisteAnfordernV2::read);
 );
 impl super::Layout for HipofsV2 {
@@ -11314,7 +11887,14 @@ impl super::Layout for HipofsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_postfach_nachrichtenliste_anfordern
                     .write_group(g)
@@ -11326,7 +11906,7 @@ impl super::Layout for HipofsV2 {
 record!(HippbV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
     mobilfunknummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    ladebetrag_prepaid: BetragV1 = required(1, BetragV1::read);
+    ladebetrag_prepaid: Amount = required(1, Amount::read);
     auftragsidentifikation: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     dauerauftragdetails: DauerauftragdetailsV3 = required(1, DauerauftragdetailsV3::read);
     auftrag_loeschbar: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -11361,7 +11941,7 @@ impl super::Layout for HippbV1 {
 record!(HippbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_bestand_dauerauftraege_prepaidkarte_laden: ParameterBestandDauerauftraegePrepaidkarteLadenV1 = required(1, ParameterBestandDauerauftraegePrepaidkarteLadenV1::read);
 );
 impl super::Layout for HippbsV1 {
@@ -11381,7 +11961,14 @@ impl super::Layout for HippbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_bestand_dauerauftraege_prepaidkarte_laden
                     .write_group(g)
@@ -11393,7 +11980,7 @@ impl super::Layout for HippbsV1 {
 record!(HippdsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_prepaidkarte_laden: ParameterPrepaidkarteLadenV1 = required(1, ParameterPrepaidkarteLadenV1::read);
 );
 impl super::Layout for HippdsV1 {
@@ -11413,7 +12000,14 @@ impl super::Layout for HippdsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_prepaidkarte_laden.write_group(g))?;
             Ok(())
         })
@@ -11422,7 +12016,7 @@ impl super::Layout for HippdsV1 {
 record!(HippdsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_prepaidkarte_laden: ParameterPrepaidkarteLadenV1 = required(1, ParameterPrepaidkarteLadenV1::read);
 );
 impl super::Layout for HippdsV2 {
@@ -11442,7 +12036,14 @@ impl super::Layout for HippdsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_prepaidkarte_laden.write_group(g))?;
             Ok(())
         })
@@ -11451,7 +12052,7 @@ impl super::Layout for HippdsV2 {
 record!(HippesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_dauerauftrag_prepaidkarte_laden_einrichten: ParameterDauerauftragPrepaidkarteLadenEinrichtenV1 = required(1, ParameterDauerauftragPrepaidkarteLadenEinrichtenV1::read);
 );
 impl super::Layout for HippesV1 {
@@ -11471,7 +12072,14 @@ impl super::Layout for HippesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_dauerauftrag_prepaidkarte_laden_einrichten
                     .write_group(g)
@@ -11483,7 +12091,7 @@ impl super::Layout for HippesV1 {
 record!(HipvbV1,
     tpp_name: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     eidasregistrierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
-    tpprolle: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
+    tpprolle: ThirdPartyRole = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
     technische_kennung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     transaktionsinformationen: Option<TransaktionsinformationenV1> = optional(1, TransaktionsinformationenV1::read);
     aispabonnement_vorhanden: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -11501,7 +12109,7 @@ impl super::Layout for HipvbV1 {
         super::encode::segment(out, "HIPVB", 1, number, reference, |s| {
             s.put(|g| g.an(&self.tpp_name, 1, 35, &[]))?;
             s.put(|g| g.an(&self.eidasregistrierung, 1, 256, &[]))?;
-            s.put(|g| g.an(&self.tpprolle, 1, 2, &["1", "2", "3", "9"]))?;
+            s.put(|g| g.an(self.tpprolle.as_str(), 1, 2, &["1", "2", "3", "9"]))?;
             if let Some(v) = &self.technische_kennung {
                 s.put(|g| g.an(v, 1, 99, &[]))?;
             } else {
@@ -11539,7 +12147,7 @@ impl super::Layout for HipvbV1 {
 record!(HipvbV2,
     tpp_name: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
     eidasregistrierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
-    tpprolle: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
+    tpprolle: ThirdPartyRole = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
     technische_kennung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     informationen_pisp: Option<InformationenPispV1> = optional(1, InformationenPispV1::read);
     informationen_piisp: Option<InformationenPiispV1> = optional(1, InformationenPiispV1::read);
@@ -11555,7 +12163,7 @@ impl super::Layout for HipvbV2 {
         super::encode::segment(out, "HIPVB", 2, number, reference, |s| {
             s.put(|g| g.an(&self.tpp_name, 1, 64, &[]))?;
             s.put(|g| g.an(&self.eidasregistrierung, 1, 256, &[]))?;
-            s.put(|g| g.an(&self.tpprolle, 1, 2, &["1", "2", "3", "9"]))?;
+            s.put(|g| g.an(self.tpprolle.as_str(), 1, 2, &["1", "2", "3", "9"]))?;
             if let Some(v) = &self.technische_kennung {
                 s.put(|g| g.an(v, 1, 99, &[]))?;
             } else {
@@ -11582,7 +12190,7 @@ impl super::Layout for HipvbV2 {
 record!(HipvbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_registrierte_drittdienstleister_anzeigen: ParameterRegistrierteDrittdienstleisterAnzeigenV1 = required(1, ParameterRegistrierteDrittdienstleisterAnzeigenV1::read);
 );
 impl super::Layout for HipvbsV1 {
@@ -11602,7 +12210,14 @@ impl super::Layout for HipvbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_registrierte_drittdienstleister_anzeigen
                     .write_group(g)
@@ -11614,7 +12229,7 @@ impl super::Layout for HipvbsV1 {
 record!(HipvbsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_registrierte_drittdienstleister_anzeigen: ParameterRegistrierteDrittdienstleisterAnzeigenV2 = required(1, ParameterRegistrierteDrittdienstleisterAnzeigenV2::read);
 );
 impl super::Layout for HipvbsV2 {
@@ -11634,7 +12249,14 @@ impl super::Layout for HipvbsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_registrierte_drittdienstleister_anzeigen
                     .write_group(g)
@@ -11646,7 +12268,7 @@ impl super::Layout for HipvbsV2 {
 record!(HipvlsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintrag_eines_registrierten_dienstleisters_widerrufen: ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1 = required(1, ParameterEintragEinesRegistriertenDrittdienstleistersWiderrufenV1::read);
 );
 impl super::Layout for HipvlsV1 {
@@ -11666,7 +12288,14 @@ impl super::Layout for HipvlsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_eintrag_eines_registrierten_dienstleisters_widerrufen
                     .write_group(g)
@@ -11678,7 +12307,7 @@ impl super::Layout for HipvlsV1 {
 record!(HipwasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintrag_in_einer_psd2_whitelist_aendern: Option<ParameterEintragInEinerPsd2WhitelistAendernV1> = optional(1, ParameterEintragInEinerPsd2WhitelistAendernV1::read);
 );
 impl super::Layout for HipwasV1 {
@@ -11698,7 +12327,14 @@ impl super::Layout for HipwasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             if let Some(v) = &self.parameter_eintrag_in_einer_psd2_whitelist_aendern {
                 s.put(|g| v.write_group(g))?;
             } else {
@@ -11770,7 +12406,7 @@ impl super::Layout for HipwbV2 {
 record!(HipwbsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintraege_einer_whitelist_abrufen: ParameterEintraegeEinerPsd2WhitelistAbrufenV1 = required(1, ParameterEintraegeEinerPsd2WhitelistAbrufenV1::read);
 );
 impl super::Layout for HipwbsV1 {
@@ -11790,7 +12426,14 @@ impl super::Layout for HipwbsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_eintraege_einer_whitelist_abrufen
                     .write_group(g)
@@ -11802,7 +12445,7 @@ impl super::Layout for HipwbsV1 {
 record!(HipwbsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintraege_einer_whitelist_abrufen: ParameterEintraegeEinerPsd2WhitelistAbrufenV1 = required(1, ParameterEintraegeEinerPsd2WhitelistAbrufenV1::read);
 );
 impl super::Layout for HipwbsV2 {
@@ -11822,7 +12465,14 @@ impl super::Layout for HipwbsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_eintraege_einer_whitelist_abrufen
                     .write_group(g)
@@ -11874,7 +12524,7 @@ impl super::Layout for HipweV2 {
 record!(HipwesV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintrag_in_einer_psd2_whitelist_anlegen: Option<ParameterEintragInEinerPsd2WhitelistAnlegenV1> = optional(1, ParameterEintragInEinerPsd2WhitelistAnlegenV1::read);
 );
 impl super::Layout for HipwesV1 {
@@ -11894,7 +12544,14 @@ impl super::Layout for HipwesV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             if let Some(v) = &self.parameter_eintrag_in_einer_psd2_whitelist_anlegen {
                 s.put(|g| v.write_group(g))?;
             } else {
@@ -11907,7 +12564,7 @@ impl super::Layout for HipwesV1 {
 record!(HipwlsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_eintrag_aus_einer_psd2_whitelist_loeschen: ParameterEintragAusEinerPsd2WhitelistLoeschenV1 = required(1, ParameterEintragAusEinerPsd2WhitelistLoeschenV1::read);
 );
 impl super::Layout for HipwlsV1 {
@@ -11927,7 +12584,14 @@ impl super::Layout for HipwlsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_eintrag_aus_einer_psd2_whitelist_loeschen
                     .write_group(g)
@@ -11939,7 +12603,7 @@ impl super::Layout for HipwlsV1 {
 record!(HisccsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepa_card_clearing_nachricht_einreichen: ParameterSepaCardClearingNachrichtEinreichenV1 = required(1, ParameterSepaCardClearingNachrichtEinreichenV1::read);
 );
 impl super::Layout for HisccsV1 {
@@ -11959,7 +12623,14 @@ impl super::Layout for HisccsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sepa_card_clearing_nachricht_einreichen
                     .write_group(g)
@@ -11990,7 +12661,7 @@ impl super::Layout for HispaV1 {
 record!(HispasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepakontoverbindung_anfordern: ParameterSepakontoverbindungAnfordernV1 = required(1, ParameterSepakontoverbindungAnfordernV1::read);
 );
 impl super::Layout for HispasV1 {
@@ -12010,7 +12681,14 @@ impl super::Layout for HispasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepakontoverbindung_anfordern.write_group(g))?;
             Ok(())
         })
@@ -12019,7 +12697,7 @@ impl super::Layout for HispasV1 {
 record!(HispasV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepakontoverbindung_anfordern: ParameterSepakontoverbindungAnfordernV2 = required(1, ParameterSepakontoverbindungAnfordernV2::read);
 );
 impl super::Layout for HispasV2 {
@@ -12039,7 +12717,14 @@ impl super::Layout for HispasV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepakontoverbindung_anfordern.write_group(g))?;
             Ok(())
         })
@@ -12048,7 +12733,7 @@ impl super::Layout for HispasV2 {
 record!(HispasV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepakontoverbindung_anfordern: ParameterSepakontoverbindungAnfordernV3 = required(1, ParameterSepakontoverbindungAnfordernV3::read);
 );
 impl super::Layout for HispasV3 {
@@ -12068,7 +12753,14 @@ impl super::Layout for HispasV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepakontoverbindung_anfordern.write_group(g))?;
             Ok(())
         })
@@ -12077,7 +12769,7 @@ impl super::Layout for HispasV3 {
 record!(HisrbsV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sortenund_reisescheckbestellung: ParameterSortenUndReisescheckbestellungV1 = required(1, ParameterSortenUndReisescheckbestellungV1::read);
 );
 impl super::Layout for HisrbsV2 {
@@ -12097,7 +12789,14 @@ impl super::Layout for HisrbsV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sortenund_reisescheckbestellung
                     .write_group(g)
@@ -12108,19 +12807,19 @@ impl super::Layout for HisrbsV2 {
 }
 record!(HisrkV2,
     produktart_sorten_reiseschecks: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
-    fremdwaehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    fremdwaehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     waehrungsbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     standardeinheit: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 4, &["1", "100", "1000"])?));
     kursnotierungsart: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
     geldkurs: Option<BoersenkursV1> = optional(1, BoersenkursV1::read);
     briefkurs: BoersenkursV1 = required(1, BoersenkursV1::read);
     erlaubte_stueckelungsart: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
-    kleinster_betrag: Option<BetragV1> = optional(1, BetragV1::read);
-    kleinster_schritt: Option<BetragV1> = optional(1, BetragV1::read);
+    kleinster_betrag: Option<Amount> = optional(1, Amount::read);
+    kleinster_schritt: Option<Amount> = optional(1, Amount::read);
     art_des_einfuhrlimits: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    einfuhrlimit: Option<BetragV1> = optional(1, BetragV1::read);
+    einfuhrlimit: Option<Amount> = optional(1, Amount::read);
     art_des_ausfuhrlimits: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    ausfuhrlimit: Option<BetragV1> = optional(1, BetragV1::read);
+    ausfuhrlimit: Option<Amount> = optional(1, Amount::read);
     seltene_waehrung: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nennwerte: Option<NennwerteV1> = optional(1, NennwerteV1::read);
     stueckelungsmoeglichkeiten: Option<StueckelungsmoeglichkeitenV1> = optional(1, StueckelungsmoeglichkeitenV1::read);
@@ -12135,7 +12834,7 @@ impl super::Layout for HisrkV2 {
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HISRK", 2, number, reference, |s| {
             s.put(|g| g.an(&self.produktart_sorten_reiseschecks, 1, 1, &["1", "2", "3"]))?;
-            s.put(|g| g.cur(&self.fremdwaehrung, 3, 3, &[]))?;
+            s.put(|g| g.an(self.fremdwaehrung.as_str(), 3, 3, &[]))?;
             if let Some(v) = &self.waehrungsbezeichnung {
                 s.put(|g| g.an(v, 1, 35, &[]))?;
             } else {
@@ -12210,7 +12909,7 @@ impl super::Layout for HisrkV2 {
 record!(HisrksV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sortenund_reisescheckkonditionen: ParameterSortenUndReisescheckkonditionenV2 = required(1, ParameterSortenUndReisescheckkonditionenV2::read);
 );
 impl super::Layout for HisrksV2 {
@@ -12230,7 +12929,14 @@ impl super::Layout for HisrksV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_sortenund_reisescheckkonditionen
                     .write_group(g)
@@ -12268,7 +12974,7 @@ impl super::Layout for HissrV1 {
 record!(HissrsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_sepastatusreport: ParameterSepastatusreportV1 = required(1, ParameterSepastatusreportV1::read);
 );
 impl super::Layout for HissrsV1 {
@@ -12288,7 +12994,14 @@ impl super::Layout for HissrsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_sepastatusreport.write_group(g))?;
             Ok(())
         })
@@ -12315,7 +13028,7 @@ impl super::Layout for HisztV1 {
 record!(HiutasV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_uebersicht_institutsverwalteter_auftraege_anfordern: ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2 = required(1, ParameterUebersichtInstitutsverwalteterAuftraegeAnfordernV2::read);
 );
 impl super::Layout for HiutasV2 {
@@ -12335,7 +13048,14 @@ impl super::Layout for HiutasV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_uebersicht_institutsverwalteter_auftraege_anfordern
                     .write_group(g)
@@ -12347,7 +13067,7 @@ impl super::Layout for HiutasV2 {
 record!(HivdbsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_vordruckbestellung: ParameterVordruckbestellungV1 = required(1, ParameterVordruckbestellungV1::read);
 );
 impl super::Layout for HivdbsV3 {
@@ -12367,7 +13087,14 @@ impl super::Layout for HivdbsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_vordruckbestellung.write_group(g))?;
             Ok(())
         })
@@ -12520,7 +13247,7 @@ impl super::Layout for HiwfoV3 {
 record!(HiwfosV2,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_fondsorder: ParameterFondsorderV2 = required(1, ParameterFondsorderV2::read);
 );
 impl super::Layout for HiwfosV2 {
@@ -12540,7 +13267,14 @@ impl super::Layout for HiwfosV2 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_fondsorder.write_group(g))?;
             Ok(())
         })
@@ -12549,7 +13283,7 @@ impl super::Layout for HiwfosV2 {
 record!(HiwfosV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_fondsorder: ParameterFondsorderV3 = required(1, ParameterFondsorderV3::read);
 );
 impl super::Layout for HiwfosV3 {
@@ -12569,7 +13303,14 @@ impl super::Layout for HiwfosV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_fondsorder.write_group(g))?;
             Ok(())
         })
@@ -12580,15 +13321,15 @@ record!(HiwfpV3,
     wertpapierreferenz: WertpapierreferenzV2 = required(1, WertpapierreferenzV2::read);
     wertpapierbezeichnung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapiergruppe_text: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    nominalzinssatz: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    nennwert: Option<BetragV1> = optional(1, BetragV1::read);
+    nominalzinssatz: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    nennwert: Option<Amount> = optional(1, Amount::read);
     zinstermin: Option<String> = optional(1, |c| scalar::dig(scalar::field(c, false, 4, 4, &[])?));
-    mindestabnahmebetrag: Option<BetragV1> = optional(1, BetragV1::read);
+    mindestabnahmebetrag: Option<Amount> = optional(1, Amount::read);
     einheit_der_effektennotiz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "9"])?));
-    kurs: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    kurs: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     ende_der_laufzeit: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    einloesungskurs: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
-    rendite: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    einloesungskurs: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
+    rendite: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     kontingentinformation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 15, &[])?));
 );
 impl super::Layout for HiwfpV3 {
@@ -12668,7 +13409,7 @@ impl super::Layout for HiwfpV3 {
 record!(HiwfpsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_festpreisangebote: ParameterFestpreisangeboteV3 = required(1, ParameterFestpreisangeboteV3::read);
 );
 impl super::Layout for HiwfpsV3 {
@@ -12688,7 +13429,14 @@ impl super::Layout for HiwfpsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_festpreisangebote.write_group(g))?;
             Ok(())
         })
@@ -12825,7 +13573,7 @@ impl super::Layout for HiwoaV4 {
 record!(HiwoasV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierorderaenderung: ParameterWertpapierorderaenderungV3 = required(1, ParameterWertpapierorderaenderungV3::read);
 );
 impl super::Layout for HiwoasV3 {
@@ -12845,7 +13593,14 @@ impl super::Layout for HiwoasV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierorderaenderung.write_group(g))?;
             Ok(())
         })
@@ -12854,7 +13609,7 @@ impl super::Layout for HiwoasV3 {
 record!(HiwoasV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierorderaenderung: ParameterWertpapierorderaenderungV4 = required(1, ParameterWertpapierorderaenderungV4::read);
 );
 impl super::Layout for HiwoasV4 {
@@ -12874,7 +13629,14 @@ impl super::Layout for HiwoasV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierorderaenderung.write_group(g))?;
             Ok(())
         })
@@ -12944,7 +13706,7 @@ impl super::Layout for HiwpdV6 {
 record!(HiwpdsV6,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_depotaufstellung: ParameterDepotaufstellungV2 = required(1, ParameterDepotaufstellungV2::read);
 );
 impl super::Layout for HiwpdsV6 {
@@ -12964,7 +13726,14 @@ impl super::Layout for HiwpdsV6 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_depotaufstellung.write_group(g))?;
             Ok(())
         })
@@ -12992,7 +13761,7 @@ impl super::Layout for HiwphV3 {
 record!(HiwphsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wichtige_informationen: ParameterWichtigeInformationenV2 = required(1, ParameterWichtigeInformationenV2::read);
 );
 impl super::Layout for HiwphsV3 {
@@ -13012,7 +13781,14 @@ impl super::Layout for HiwphsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wichtige_informationen.write_group(g))?;
             Ok(())
         })
@@ -13070,7 +13846,7 @@ record!(HiwpkV3,
     boersenplatz: String = required(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
     einheit_der_effektennotiz: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "9"])?));
     zeitbezug: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    wertpapierumsatz: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    wertpapierumsatz: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     kassakurs: Option<BoersenkursV1> = optional(1, BoersenkursV1::read);
     vorboerse: Option<BoersenkursV1> = optional(1, BoersenkursV1::read);
     eroeffnungskurs: Option<BoersenkursV1> = optional(1, BoersenkursV1::read);
@@ -13168,7 +13944,7 @@ impl super::Layout for HiwpkV3 {
 record!(HiwpksV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierkurse: ParameterWertpapierkurseV2 = required(1, ParameterWertpapierkurseV2::read);
 );
 impl super::Layout for HiwpksV3 {
@@ -13188,7 +13964,14 @@ impl super::Layout for HiwpksV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierkurse.write_group(g))?;
             Ok(())
         })
@@ -13419,7 +14202,7 @@ impl super::Layout for HiwpoV5 {
 record!(HiwposV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierorder: ParameterWertpapierorderV3 = required(1, ParameterWertpapierorderV3::read);
 );
 impl super::Layout for HiwposV3 {
@@ -13439,7 +14222,14 @@ impl super::Layout for HiwposV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierorder.write_group(g))?;
             Ok(())
         })
@@ -13448,7 +14238,7 @@ impl super::Layout for HiwposV3 {
 record!(HiwposV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierorder: ParameterWertpapierorderV3 = required(1, ParameterWertpapierorderV3::read);
 );
 impl super::Layout for HiwposV4 {
@@ -13468,7 +14258,14 @@ impl super::Layout for HiwposV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierorder.write_group(g))?;
             Ok(())
         })
@@ -13477,7 +14274,7 @@ impl super::Layout for HiwposV4 {
 record!(HiwposV5,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierorder: ParameterWertpapierorderV4 = required(1, ParameterWertpapierorderV4::read);
 );
 impl super::Layout for HiwposV5 {
@@ -13497,7 +14294,14 @@ impl super::Layout for HiwposV5 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierorder.write_group(g))?;
             Ok(())
         })
@@ -13533,7 +14337,7 @@ impl super::Layout for HiwprV3 {
 record!(HiwprsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierreferenznummern: ParameterWertpapierreferenznummernV2 = required(1, ParameterWertpapierreferenznummernV2::read);
 );
 impl super::Layout for HiwprsV3 {
@@ -13553,7 +14357,14 @@ impl super::Layout for HiwprsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierreferenznummern.write_group(g))?;
             Ok(())
         })
@@ -13619,8 +14430,8 @@ record!(HiwsdV3,
     wertpapierart: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     wertpapiergruppe: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
     wertpapierart_text: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
-    depotwaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-    abrechnungswaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    depotwaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    abrechnungswaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     ordern_moeglich: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     risikoklasse_des_wertpapiers: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
     emittent: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 6, 6, &[])?));
@@ -13666,12 +14477,12 @@ impl super::Layout for HiwsdV3 {
                 s.skip(1);
             }
             if let Some(v) = &self.depotwaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.abrechnungswaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -13733,11 +14544,11 @@ record!(HiwsdV4,
     wertpapierart_text: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     kennzeichen_komplexes_finanzinstrument: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["J", "K", "N"])?));
     bestexecutionboersenplatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     kennzeichen_executiononlydepot: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     direkthandeldepot: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    depotwaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-    abrechnungswaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    depotwaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    abrechnungswaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     ordern_moeglich: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     risikoklasse_des_wertpapiers: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
     emittent: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 6, 6, &[])?));
@@ -13808,12 +14619,12 @@ impl super::Layout for HiwsdV4 {
                 s.skip(1);
             }
             if let Some(v) = &self.depotwaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.abrechnungswaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -13875,11 +14686,11 @@ record!(HiwsdV5,
     wertpapierart_text: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     kennzeichen_komplexes_finanzinstrument: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["J", "K", "N"])?));
     bestexecutionboersenplatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     kennzeichen_executiononlydepot: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     direkthandeldepot: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    depotwaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-    abrechnungswaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    depotwaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    abrechnungswaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     ordern_moeglich: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     risikoklasse_des_wertpapiers: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &[])?));
     emittent: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 6, 6, &[])?));
@@ -13955,12 +14766,12 @@ impl super::Layout for HiwsdV5 {
                 s.skip(1);
             }
             if let Some(v) = &self.depotwaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
             if let Some(v) = &self.abrechnungswaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -14036,7 +14847,7 @@ impl super::Layout for HiwsdV5 {
 record!(HiwsdsV3,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierstammdaten: ParameterWertpapierstammdatenV1 = required(1, ParameterWertpapierstammdatenV1::read);
 );
 impl super::Layout for HiwsdsV3 {
@@ -14056,7 +14867,14 @@ impl super::Layout for HiwsdsV3 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierstammdaten.write_group(g))?;
             Ok(())
         })
@@ -14065,7 +14883,7 @@ impl super::Layout for HiwsdsV3 {
 record!(HiwsdsV4,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierstammdaten: ParameterWertpapierstammdatenV1 = required(1, ParameterWertpapierstammdatenV1::read);
 );
 impl super::Layout for HiwsdsV4 {
@@ -14085,7 +14903,14 @@ impl super::Layout for HiwsdsV4 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierstammdaten.write_group(g))?;
             Ok(())
         })
@@ -14094,7 +14919,7 @@ impl super::Layout for HiwsdsV4 {
 record!(HiwsdsV5,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_wertpapierstammdaten: ParameterWertpapierstammdatenV1 = required(1, ParameterWertpapierstammdatenV1::read);
 );
 impl super::Layout for HiwsdsV5 {
@@ -14114,14 +14939,21 @@ impl super::Layout for HiwsdsV5 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| self.parameter_wertpapierstammdaten.write_group(g))?;
             Ok(())
         })
     }
 }
 record!(HiwsoV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     wertpapierorderstatus: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])?));
     ordersplitt: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     order_aenderbar: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -14188,7 +15020,7 @@ impl super::Layout for HiwsoV3 {
 record!(HizdasV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_aendern_ausfuehrungsdatum_zahlungsverkehrsdatei: ParameterAendernAusfuehrungsdatumZahlungsverkehrsdateiV1 = required(1, ParameterAendernAusfuehrungsdatumZahlungsverkehrsdateiV1::read);
 );
 impl super::Layout for HizdasV1 {
@@ -14208,7 +15040,14 @@ impl super::Layout for HizdasV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_aendern_ausfuehrungsdatum_zahlungsverkehrsdatei
                     .write_group(g)
@@ -14220,7 +15059,7 @@ impl super::Layout for HizdasV1 {
 record!(HizdfsV1,
     maximale_anzahl_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 3, &[])?));
     anzahl_signaturen_mindestens: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 1, &["0", "1", "2", "3"])?));
-    sicherheitsklasse: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
+    sicherheitsklasse: SecurityClass = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["0", "1", "2", "3", "4"])?));
     parameter_zahlungsverkehrsdatei_freigeben: ParameterZahlungsverkehrsdateiFreigebenV1 = required(1, ParameterZahlungsverkehrsdateiFreigebenV1::read);
 );
 impl super::Layout for HizdfsV1 {
@@ -14240,7 +15079,14 @@ impl super::Layout for HizdfsV1 {
                     &["0", "1", "2", "3"],
                 )
             })?;
-            s.put(|g| g.an(&self.sicherheitsklasse, 1, 1, &["0", "1", "2", "3", "4"]))?;
+            s.put(|g| {
+                g.an(
+                    self.sicherheitsklasse.as_str(),
+                    1,
+                    1,
+                    &["0", "1", "2", "3", "4"],
+                )
+            })?;
             s.put(|g| {
                 self.parameter_zahlungsverkehrsdatei_freigeben
                     .write_group(g)
@@ -14250,7 +15096,7 @@ impl super::Layout for HizdfsV1 {
     }
 }
 record!(HkadrV1,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     adressdaten: AdressdatenV1 = required(1, AdressdatenV1::read);
 );
 impl super::Layout for HkadrV1 {
@@ -14268,13 +15114,13 @@ impl super::Layout for HkadrV1 {
     }
 }
 record!(HkaomV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     auftraggebername_azv: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 140, &[])?));
-    kontoverbindung_empfaenger: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    iban_empfaenger: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 34, &[])?));
+    kontoverbindung_empfaenger: Option<NationalAccount> = optional(1, NationalAccount::read);
+    iban_empfaenger: Option<Iban> = optional(1, |c| scalar::parsed_an(scalar::field(c, false, 1, 34, &[])?));
     institutsname_empfaenger_azv: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 140, &[])?));
     empfaengername_azv: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 140, &[])?));
-    betrag: BetragV1 = required(1, BetragV1::read);
+    betrag: Amount = required(1, Amount::read);
     kostentraeger: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     verwendungszweck_azv: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 140, &[])?));
 );
@@ -14294,7 +15140,7 @@ impl super::Layout for HkaomV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.iban_empfaenger {
-                s.put(|g| g.an(v, 1, 34, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 34, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -14355,7 +15201,7 @@ impl super::Layout for HkapnV1 {
     }
 }
 record!(HkaubV6,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     dtazvdatensatz: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
 impl super::Layout for HkaubV6 {
@@ -14373,7 +15219,7 @@ impl super::Layout for HkaubV6 {
     }
 }
 record!(HkaubV7,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     dtazvdatensatz: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
 impl super::Layout for HkaubV7 {
@@ -14391,7 +15237,7 @@ impl super::Layout for HkaubV7 {
     }
 }
 record!(HkaubV8,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     dtazvhandbuch: u64 = required(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     dtazvdatensatz: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -14432,7 +15278,7 @@ impl super::Layout for HkaubV9 {
 }
 record!(HkaupV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     azv_pain_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     azv_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -14457,7 +15303,7 @@ impl super::Layout for HkaupV1 {
     }
 }
 record!(HkazkV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
 );
 impl super::Layout for HkazkV2 {
     fn encode(
@@ -14644,7 +15490,7 @@ impl super::Layout for HkbmbV1 {
 }
 record!(HkbmeV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -14676,7 +15522,7 @@ impl super::Layout for HkbmeV1 {
 }
 record!(HkbmeV2,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -14712,7 +15558,7 @@ record!(HkbmlV1,
     einreichungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: BetragV1 = required(1, BetragV1::read);
+    summe_der_betraege: Amount = required(1, Amount::read);
 );
 impl super::Layout for HkbmlV1 {
     fn encode(
@@ -14787,7 +15633,7 @@ impl super::Layout for HkbslV1 {
 record!(HkbvaV1,
     epaymentanbieter: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     epaymentreferenzkonto: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    offline_autorisierungslimit: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    offline_autorisierungslimit: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
 );
 impl super::Layout for HkbvaV1 {
     fn encode(
@@ -14914,7 +15760,7 @@ record!(HkbvrV1,
     epaymenttoken: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2000, &[])?));
     epayment_zwei_faktor_authentifizierung_immer_nutzen: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     bezeichnung_des_tanmediums: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 32, &[])?));
-    offline_autorisierungslimit: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    offline_autorisierungslimit: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
 );
 impl super::Layout for HkbvrV1 {
     fn encode(
@@ -15064,7 +15910,7 @@ impl super::Layout for HkcazV1 {
 }
 record!(HkccmV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -15346,7 +16192,7 @@ impl super::Layout for HkcmbV1 {
 }
 record!(HkcmeV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -15382,7 +16228,7 @@ record!(HkcmlV1,
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: Option<u64> = optional(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: Option<BetragV1> = optional(1, BetragV1::read);
+    summe_der_betraege: Option<Amount> = optional(1, Amount::read);
 );
 impl super::Layout for HkcmlV1 {
     fn encode(
@@ -15424,7 +16270,7 @@ impl super::Layout for HkcmlV1 {
 }
 record!(HkcmuV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -16147,7 +16993,7 @@ impl super::Layout for HkdmbV1 {
 }
 record!(HkdmcV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -16179,7 +17025,7 @@ impl super::Layout for HkdmcV1 {
 }
 record!(HkdmeV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -16211,7 +17057,7 @@ impl super::Layout for HkdmeV1 {
 }
 record!(HkdmeV2,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     einzelbuchung_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -16247,7 +17093,7 @@ record!(HkdmlV1,
     einreichungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     ausfuehrungsdatum: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     anzahl_der_auftraege: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 6, &[])?));
-    summe_der_betraege: BetragV1 = required(1, BetragV1::read);
+    summe_der_betraege: Amount = required(1, Amount::read);
 );
 impl super::Layout for HkdmlV1 {
     fn encode(
@@ -16369,7 +17215,7 @@ record!(HkdswV1,
     endezuendeidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     mandatsreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     glaeubigerid: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    rueckgabegrund: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &["MD01", "MD06"])?));
+    rueckgabegrund: Option<DirectDebitReturnReason> = optional(1, |c| scalar::parsed(scalar::field(c, false, 4, 4, &["MD01", "MD06"])?));
     verwendungszweck_sepa: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 140, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
 );
@@ -16427,7 +17273,7 @@ impl super::Layout for HkdswV1 {
                 s.skip(1);
             }
             if let Some(v) = &self.rueckgabegrund {
-                s.put(|g| g.an(v, 4, 4, &["MD01", "MD06"]))?;
+                s.put(|g| g.an(v.as_str(), 4, 4, &["MD01", "MD06"]))?;
             } else {
                 s.skip(1);
             }
@@ -16446,8 +17292,8 @@ impl super::Layout for HkdswV1 {
     }
 }
 record!(HkdvkV2,
-    fremdwaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-    abrechnungswaehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    fremdwaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    abrechnungswaehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -16460,11 +17306,11 @@ impl super::Layout for HkdvkV2 {
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HKDVK", 2, number, reference, |s| {
             if let Some(v) = &self.fremdwaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
-            s.put(|g| g.cur(&self.abrechnungswaehrung, 3, 3, &[]))?;
+            s.put(|g| g.an(self.abrechnungswaehrung.as_str(), 3, 3, &[]))?;
             if let Some(v) = &self.maximale_anzahl_eintraege {
                 s.put(|g| g.bounded(v, 1, 4, &[], 1..=u64::MAX))?;
             } else {
@@ -16522,8 +17368,8 @@ impl super::Layout for HkecaV1 {
     }
 }
 record!(HkekaV3,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
-    kontoauszugsformat: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &[])?));
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
+    kontoauszugsformat: Option<StatementFormat> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 5, &[])?, 1, u64::MAX));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 4, 4, &[])?, 1, u64::MAX));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
@@ -16539,7 +17385,7 @@ impl super::Layout for HkekaV3 {
         super::encode::segment(out, "HKEKA", 3, number, reference, |s| {
             s.put(|g| self.kontoverbindung_auftraggeber.write_group(g))?;
             if let Some(v) = &self.kontoauszugsformat {
-                s.put(|g| g.an(v, 1, 1, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -16569,7 +17415,7 @@ impl super::Layout for HkekaV3 {
 }
 record!(HkekaV4,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    kontoauszugsformat: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &[])?));
+    kontoauszugsformat: Option<StatementFormat> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 5, &[])?, 1, u64::MAX));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 4, 4, &[])?, 1, u64::MAX));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
@@ -16585,7 +17431,7 @@ impl super::Layout for HkekaV4 {
         super::encode::segment(out, "HKEKA", 4, number, reference, |s| {
             s.put(|g| self.kontoverbindung_international.write_group(g))?;
             if let Some(v) = &self.kontoauszugsformat {
-                s.put(|g| g.an(v, 1, 1, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -16615,7 +17461,7 @@ impl super::Layout for HkekaV4 {
 }
 record!(HkekaV5,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    kontoauszugsformat: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &[])?));
+    kontoauszugsformat: Option<StatementFormat> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 5, &[])?, 1, u64::MAX));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 4, 4, &[])?, 1, u64::MAX));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
@@ -16631,7 +17477,7 @@ impl super::Layout for HkekaV5 {
         super::encode::segment(out, "HKEKA", 5, number, reference, |s| {
             s.put(|g| self.kontoverbindung_international.write_group(g))?;
             if let Some(v) = &self.kontoauszugsformat {
-                s.put(|g| g.an(v, 1, 1, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -16661,7 +17507,7 @@ impl super::Layout for HkekaV5 {
 }
 record!(HkekaV6,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    kontoauszugsformat: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &[])?));
+    kontoauszugsformat: Option<StatementFormat> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     kontoauszugsnummer: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 5, &[])?, 1, u64::MAX));
     kontoauszugsjahr: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 4, 4, &[])?, 1, u64::MAX));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
@@ -16678,7 +17524,7 @@ impl super::Layout for HkekaV6 {
         super::encode::segment(out, "HKEKA", 6, number, reference, |s| {
             s.put(|g| self.kontoverbindung_international.write_group(g))?;
             if let Some(v) = &self.kontoauszugsformat {
-                s.put(|g| g.an(v, 1, 1, &[]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2", "3"]))?;
             } else {
                 s.skip(1);
             }
@@ -16808,7 +17654,7 @@ impl super::Layout for HkekpV2 {
     }
 }
 record!(HkeueV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     dtazvhandbuch: u64 = required(1, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
     dtazvdatensatz: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -16828,7 +17674,7 @@ impl super::Layout for HkeueV2 {
     }
 }
 record!(HkfdaV3,
-    kontoverbindung: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung: NationalAccount = required(1, NationalAccount::read);
     dokumentid: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -16862,7 +17708,7 @@ impl super::Layout for HkfdaV3 {
     }
 }
 record!(HkfdbV3,
-    kontoverbindung: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung: NationalAccount = required(1, NationalAccount::read);
     dokumentid: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -16896,7 +17742,7 @@ impl super::Layout for HkfdbV3 {
     }
 }
 record!(HkfdlV3,
-    kontoverbindung: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung: NationalAccount = required(1, NationalAccount::read);
     von_datum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     bis_datum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     dokumentenart: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
@@ -16948,7 +17794,7 @@ impl super::Layout for HkfdlV3 {
     }
 }
 record!(HkfdsV3,
-    kontoverbindung: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung: NationalAccount = required(1, NationalAccount::read);
     formatinformation: FormatinformationV2 = required(1, FormatinformationV2::read);
     dokument: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     bezugszeitpunkt: Option<ZeitstempelV1> = optional(1, ZeitstempelV1::read);
@@ -16974,16 +17820,16 @@ impl super::Layout for HkfdsV3 {
     }
 }
 record!(HkfgaV4,
-    anlagekonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    belastungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: Option<MaturityInstruction> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
 );
 impl super::Layout for HkfgaV4 {
     fn encode(
@@ -17012,7 +17858,7 @@ impl super::Layout for HkfgaV4 {
             }
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
             if let Some(v) = &self.wiederanlagekennzeichen {
-                s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 1, &["1", "2"]))?;
             } else {
                 s.skip(1);
             }
@@ -17036,7 +17882,7 @@ impl super::Layout for HkfgaV4 {
     }
 }
 record!(HkfgbV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     alle_konten: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
@@ -17072,7 +17918,7 @@ impl super::Layout for HkfgbV4 {
     }
 }
 record!(HkfgkV3,
-    waehrung_der_konditionen: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    waehrung_der_konditionen: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -17084,7 +17930,7 @@ impl super::Layout for HkfgkV3 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HKFGK", 3, number, reference, |s| {
-            s.put(|g| g.cur(&self.waehrung_der_konditionen, 3, 3, &[]))?;
+            s.put(|g| g.an(self.waehrung_der_konditionen.as_str(), 3, 3, &[]))?;
             if let Some(v) = &self.maximale_anzahl_eintraege {
                 s.put(|g| g.bounded(v, 1, 4, &[], 1..=u64::MAX))?;
             } else {
@@ -17100,16 +17946,16 @@ impl super::Layout for HkfgkV3 {
     }
 }
 record!(HkfgnV4,
-    anlagekonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    belastungskonto: NationalAccount = required(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     version_der_konditionen: VersionDerKonditionenV1 = required(1, VersionDerKonditionenV1::read);
 );
 impl super::Layout for HkfgnV4 {
@@ -17134,7 +17980,7 @@ impl super::Layout for HkfgnV4 {
             s.put(|g| self.festgeldkondition.write_group(g))?;
             s.put(|g| self.belastungskonto.write_group(g))?;
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
-            s.put(|g| g.an(&self.wiederanlagekennzeichen, 1, 1, &["1", "2"]))?;
+            s.put(|g| g.an(self.wiederanlagekennzeichen.as_str(), 1, 1, &["1", "2"]))?;
             if let Some(v) = &self.kontoauszugskennzeichen {
                 s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
             } else {
@@ -17156,16 +18002,16 @@ impl super::Layout for HkfgnV4 {
     }
 }
 record!(HkfgpV4,
-    anlagekonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    anlagekonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    belastungskonto: NationalAccount = required(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     version_der_konditionen: Option<VersionDerKonditionenV1> = optional(1, VersionDerKonditionenV1::read);
     prolongation: ProlongationV2 = required(1, ProlongationV2::read);
 );
@@ -17191,7 +18037,7 @@ impl super::Layout for HkfgpV4 {
             s.put(|g| self.festgeldkondition.write_group(g))?;
             s.put(|g| self.belastungskonto.write_group(g))?;
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
-            s.put(|g| g.an(&self.wiederanlagekennzeichen, 1, 1, &["1", "2"]))?;
+            s.put(|g| g.an(self.wiederanlagekennzeichen.as_str(), 1, 1, &["1", "2"]))?;
             if let Some(v) = &self.kontoauszugskennzeichen {
                 s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
             } else {
@@ -17218,16 +18064,16 @@ impl super::Layout for HkfgpV4 {
     }
 }
 record!(HkfgwV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    belastungskonto: NationalAccount = required(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     version_der_konditionen: Option<VersionDerKonditionenV1> = optional(1, VersionDerKonditionenV1::read);
 );
 impl super::Layout for HkfgwV4 {
@@ -17248,7 +18094,7 @@ impl super::Layout for HkfgwV4 {
             s.put(|g| self.festgeldkondition.write_group(g))?;
             s.put(|g| self.belastungskonto.write_group(g))?;
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
-            s.put(|g| g.an(&self.wiederanlagekennzeichen, 1, 1, &["1", "2"]))?;
+            s.put(|g| g.an(self.wiederanlagekennzeichen.as_str(), 1, 1, &["1", "2"]))?;
             if let Some(v) = &self.kontoauszugskennzeichen {
                 s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
             } else {
@@ -17350,12 +18196,12 @@ impl super::Layout for HkfpbV2 {
     }
 }
 record!(HkfpoV2,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     festpreisangebotsnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    verrechnungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    verrechnungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
 );
 impl super::Layout for HkfpoV2 {
@@ -17401,7 +18247,7 @@ impl super::Layout for HkfpoV2 {
     }
 }
 record!(HkfpoV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -17482,16 +18328,16 @@ impl super::Layout for HkfpoV3 {
     }
 }
 record!(HkfpwV4,
-    anlagekonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    anlagekonto: NationalAccount = required(1, NationalAccount::read);
     kontraktreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
-    anlagebetrag: BetragV1 = required(1, BetragV1::read);
+    anlagebetrag: Amount = required(1, Amount::read);
     festgeldkondition: FestgeldkonditionV3 = required(1, FestgeldkonditionV3::read);
-    belastungskonto: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    belastungskonto: NationalAccount = required(1, NationalAccount::read);
     eigene_rechnung: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    wiederanlagekennzeichen: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
+    wiederanlagekennzeichen: MaturityInstruction = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2"])?));
     kontoauszugskennzeichen: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
-    ausbuchungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    zinsgutschriftkonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    ausbuchungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    zinsgutschriftkonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     version_der_konditionen: Option<VersionDerKonditionenV1> = optional(1, VersionDerKonditionenV1::read);
     prolongation: ProlongationV2 = required(1, ProlongationV2::read);
 );
@@ -17513,7 +18359,7 @@ impl super::Layout for HkfpwV4 {
             s.put(|g| self.festgeldkondition.write_group(g))?;
             s.put(|g| self.belastungskonto.write_group(g))?;
             s.put(|g| g.jn(&self.eigene_rechnung, 1, 1, &[]))?;
-            s.put(|g| g.an(&self.wiederanlagekennzeichen, 1, 1, &["1", "2"]))?;
+            s.put(|g| g.an(self.wiederanlagekennzeichen.as_str(), 1, 1, &["1", "2"]))?;
             if let Some(v) = &self.kontoauszugskennzeichen {
                 s.put(|g| g.an(v, 1, 1, &["1", "2"]))?;
             } else {
@@ -17540,10 +18386,10 @@ impl super::Layout for HkfpwV4 {
     }
 }
 record!(HkfraV1,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     gueltig_ab: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: BetragV1 = required(1, BetragV1::read);
+    freistellungsbetrag: Amount = required(1, Amount::read);
     familienstand_freistellungsauftrag: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
     einverstaendnis_des_partners: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
@@ -17585,7 +18431,7 @@ impl super::Layout for HkfraV1 {
     }
 }
 record!(HkfrdV2,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     konto_depotnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     jahr_der_gueltigkeit: Vec<u64> = list(1, 0, 9, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
 );
@@ -17616,7 +18462,7 @@ impl super::Layout for HkfrdV2 {
     }
 }
 record!(HkfrdV3,
-    kreditinstitutskennung: Option<KreditinstitutskennungV1> = optional(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: Option<BankId> = optional(1, BankId::read);
     konto_depotnummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     jahr_der_gueltigkeit: Vec<u64> = list(1, 0, 9, |c| scalar::num(scalar::field(c, false, 4, 4, &[])?));
 );
@@ -17647,10 +18493,10 @@ impl super::Layout for HkfrdV3 {
     }
 }
 record!(HkfrlV1,
-    kreditinstitutskennung: KreditinstitutskennungV1 = required(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: BankId = required(1, BankId::read);
     gueltig_ab: Date = required(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
+    freistellungsbetrag: Option<Amount> = optional(1, Amount::read);
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     familienstand_freistellungsauftrag: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
     einverstaendnis_des_partners: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -17700,10 +18546,10 @@ impl super::Layout for HkfrlV1 {
     }
 }
 record!(HkfrnV1,
-    kreditinstitutskennung: KreditinstitutskennungV1 = required(1, KreditinstitutskennungV1::read);
+    kreditinstitutskennung: BankId = required(1, BankId::read);
     gueltig_ab: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     gueltig_bis: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    freistellungsbetrag: Option<BetragV1> = optional(1, BetragV1::read);
+    freistellungsbetrag: Option<Amount> = optional(1, Amount::read);
     einreichungsdatum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     familienstand_freistellungsauftrag: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4", "5", "6"])?));
     einverstaendnis_des_partners: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -17757,7 +18603,7 @@ impl super::Layout for HkfrnV1 {
     }
 }
 record!(HkgamV4,
-    kontoverbindung_auftraggeber: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: Option<NationalAccount> = optional(1, NationalAccount::read);
     freitextmeldung: String = required(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
     betreff: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     adresse: Option<AdresseV2> = optional(1, AdresseV2::read);
@@ -17814,7 +18660,7 @@ impl super::Layout for HkinfV4 {
 }
 record!(HkipeV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -17840,7 +18686,7 @@ impl super::Layout for HkipeV1 {
 }
 record!(HkipeV2,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     umwandlung_nach_sepaueberweisung_zulaessig: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -17872,7 +18718,7 @@ impl super::Layout for HkipeV2 {
 }
 record!(HkipmV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -17898,7 +18744,7 @@ impl super::Layout for HkipmV1 {
 }
 record!(HkipmV2,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     umwandlung_nach_sepaueberweisung_zulaessig: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -18085,7 +18931,7 @@ impl super::Layout for HkkaaV2 {
     }
 }
 record!(HkkanV6,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     alle_konten: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -18115,7 +18961,7 @@ impl super::Layout for HkkanV6 {
     }
 }
 record!(HkkasV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     kartenart: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     kartennummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
     kartenfolgenummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
@@ -18153,7 +18999,7 @@ impl super::Layout for HkkasV2 {
     }
 }
 record!(HkkauV1,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -18237,7 +19083,7 @@ impl super::Layout for HkkauV3 {
     }
 }
 record!(HkkazV6,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     alle_konten: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     von_datum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
     bis_datum: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -18279,7 +19125,7 @@ impl super::Layout for HkkazV6 {
     }
 }
 record!(HkkddV1,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
 );
 impl super::Layout for HkkddV1 {
     fn encode(
@@ -18295,7 +19141,7 @@ impl super::Layout for HkkddV1 {
     }
 }
 record!(HkkdmV5,
-    kontoverbindung_auftraggeber: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: Option<NationalAccount> = optional(1, NationalAccount::read);
     freitextmeldung: String = required(1, |c| scalar::txt(scalar::field(c, false, 1, 2048, &[])?));
     betreff: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     empfaengerangaben: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -18355,7 +19201,7 @@ impl super::Layout for HkkiaV4 {
     }
 }
 record!(HkkifV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     alle_konten: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -18385,7 +19231,7 @@ impl super::Layout for HkkifV2 {
     }
 }
 record!(HkneaV2,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     filter_neuemissionen: Option<FilterNeuemissionenV1> = optional(1, FilterNeuemissionenV1::read);
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -18423,13 +19269,13 @@ impl super::Layout for HkneaV2 {
     }
 }
 record!(HknezV2,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     beguenstigter: Option<AdresseV2> = optional(1, AdresseV2::read);
     geburtsdatum_beguenstigter: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    verrechnungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    verrechnungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
 );
 impl super::Layout for HknezV2 {
@@ -18480,7 +19326,7 @@ impl super::Layout for HknezV2 {
     }
 }
 record!(HknezV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -18567,7 +19413,7 @@ impl super::Layout for HknezV3 {
     }
 }
 record!(HkoanV2,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
@@ -18609,7 +19455,7 @@ impl super::Layout for HkoanV2 {
     }
 }
 record!(HkoanV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nur_selbst_erteilte_auftraege: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
@@ -18653,7 +19499,7 @@ impl super::Layout for HkoanV3 {
     }
 }
 record!(HkoanV4,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nur_selbst_erteilte_auftraege: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
@@ -19130,10 +19976,10 @@ impl super::Layout for HkppbV1 {
     }
 }
 record!(HkppdV1,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     mobilfunkprovider: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     mobilfunknummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    ladebetrag_prepaid: BetragV1 = required(1, BetragV1::read);
+    ladebetrag_prepaid: Amount = required(1, Amount::read);
 );
 impl super::Layout for HkppdV1 {
     fn encode(
@@ -19155,7 +20001,7 @@ record!(HkppdV2,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
     mobilfunkprovider: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     mobilfunknummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    ladebetrag_prepaid: BetragV1 = required(1, BetragV1::read);
+    ladebetrag_prepaid: Amount = required(1, Amount::read);
 );
 impl super::Layout for HkppdV2 {
     fn encode(
@@ -19177,7 +20023,7 @@ record!(HkppeV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
     mobilfunkprovider: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     mobilfunknummer: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
-    ladebetrag_prepaid: BetragV1 = required(1, BetragV1::read);
+    ladebetrag_prepaid: Amount = required(1, Amount::read);
     dauerauftragdetails: DauerauftragdetailsV3 = required(1, DauerauftragdetailsV3::read);
 );
 impl super::Layout for HkppeV1 {
@@ -19266,7 +20112,7 @@ impl super::Layout for HkpvbV1 {
 record!(HkpvbV2,
     kontoverbindung_international: Option<KontoverbindungInternationalV1> = optional(1, KontoverbindungInternationalV1::read);
     alle_konten: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
-    tpprolle: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
+    tpprolle: Option<ThirdPartyRole> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -19289,7 +20135,7 @@ impl super::Layout for HkpvbV2 {
                 s.skip(1);
             }
             if let Some(v) = &self.tpprolle {
-                s.put(|g| g.an(v, 1, 2, &["1", "2", "3", "9"]))?;
+                s.put(|g| g.an(v.as_str(), 1, 2, &["1", "2", "3", "9"]))?;
             } else {
                 s.skip(1);
             }
@@ -19311,7 +20157,7 @@ record!(HkpvlV1,
     kontoverbindung_international: Option<KontoverbindungInternationalV1> = optional(1, KontoverbindungInternationalV1::read);
     tpp_name: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     eidasregistrierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
-    tpprolle: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
+    tpprolle: ThirdPartyRole = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
     technische_kennung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     nur_abonnement_widerrufen: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
 );
@@ -19330,7 +20176,7 @@ impl super::Layout for HkpvlV1 {
             }
             s.put(|g| g.an(&self.tpp_name, 1, 35, &[]))?;
             s.put(|g| g.an(&self.eidasregistrierung, 1, 256, &[]))?;
-            s.put(|g| g.an(&self.tpprolle, 1, 2, &["1", "2", "3", "9"]))?;
+            s.put(|g| g.an(self.tpprolle.as_str(), 1, 2, &["1", "2", "3", "9"]))?;
             if let Some(v) = &self.technische_kennung {
                 s.put(|g| g.an(v, 1, 99, &[]))?;
             } else {
@@ -19349,7 +20195,7 @@ record!(HkpvlV2,
     kontoverbindung_international: Option<KontoverbindungInternationalV1> = optional(1, KontoverbindungInternationalV1::read);
     tpp_name: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 64, &[])?));
     eidasregistrierung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
-    tpprolle: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
+    tpprolle: ThirdPartyRole = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 2, &["1", "2", "3", "9"])?));
     technische_kennung: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     information_aisp: Option<InformationAispV1> = optional(1, InformationAispV1::read);
     information_piisp: Option<InformationPiispV1> = optional(1, InformationPiispV1::read);
@@ -19369,7 +20215,7 @@ impl super::Layout for HkpvlV2 {
             }
             s.put(|g| g.an(&self.tpp_name, 1, 64, &[]))?;
             s.put(|g| g.an(&self.eidasregistrierung, 1, 256, &[]))?;
-            s.put(|g| g.an(&self.tpprolle, 1, 2, &["1", "2", "3", "9"]))?;
+            s.put(|g| g.an(self.tpprolle.as_str(), 1, 2, &["1", "2", "3", "9"]))?;
             if let Some(v) = &self.technische_kennung {
                 s.put(|g| g.an(v, 1, 99, &[]))?;
             } else {
@@ -19659,7 +20505,7 @@ impl super::Layout for HkqtgV1 {
 }
 record!(HksccV1,
     kontoverbindung_international: KontoverbindungInternationalV1 = required(1, KontoverbindungInternationalV1::read);
-    summenfeld: Option<BetragV1> = optional(1, BetragV1::read);
+    summenfeld: Option<Amount> = optional(1, Amount::read);
     sepa_descriptor: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 256, &[])?));
     sepa_pain_message: Vec<u8> = required(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
 );
@@ -19684,7 +20530,7 @@ impl super::Layout for HksccV1 {
     }
 }
 record!(HkspaV1,
-    kontoverbindung: Vec<KontoverbindungV3> = list(1, 0, 999, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = list(1, 0, 999, NationalAccount::read);
 );
 impl super::Layout for HkspaV1 {
     fn encode(
@@ -19703,7 +20549,7 @@ impl super::Layout for HkspaV1 {
     }
 }
 record!(HkspaV2,
-    kontoverbindung: Vec<KontoverbindungV3> = slots(1, 0, 999, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = slots(1, 0, 999, NationalAccount::read);
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -19735,7 +20581,7 @@ impl super::Layout for HkspaV2 {
     }
 }
 record!(HkspaV3,
-    kontoverbindung: Vec<KontoverbindungV3> = slots(1, 0, 999, KontoverbindungV3::read);
+    kontoverbindung: Vec<NationalAccount> = slots(1, 0, 999, NationalAccount::read);
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -19767,7 +20613,7 @@ impl super::Layout for HkspaV3 {
     }
 }
 record!(HksrbV2,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     produktart_sorten_reiseschecks: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     konditionenversion: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 10, &[])?));
     auslieferungsart: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3", "4"])?));
@@ -19821,8 +20667,8 @@ impl super::Layout for HksrbV2 {
 }
 record!(HksrkV2,
     produktart_sorten_reiseschecks: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
-    fremdwaehrung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
-    abrechnungswaehrung: String = required(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    fremdwaehrung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
+    abrechnungswaehrung: CurrencyCode = required(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
 );
@@ -19836,11 +20682,11 @@ impl super::Layout for HksrkV2 {
         super::encode::segment(out, "HKSRK", 2, number, reference, |s| {
             s.put(|g| g.an(&self.produktart_sorten_reiseschecks, 1, 1, &["1", "2", "3"]))?;
             if let Some(v) = &self.fremdwaehrung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
-            s.put(|g| g.cur(&self.abrechnungswaehrung, 3, 3, &[]))?;
+            s.put(|g| g.an(self.abrechnungswaehrung.as_str(), 3, 3, &[]))?;
             if let Some(v) = &self.maximale_anzahl_eintraege {
                 s.put(|g| g.bounded(v, 1, 4, &[], 1..=u64::MAX))?;
             } else {
@@ -19911,7 +20757,7 @@ impl super::Layout for HksztV1 {
     }
 }
 record!(HktmvV3,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     terminwunsch: Option<ZeitstempelV1> = optional(1, ZeitstempelV1::read);
     geschaeftsstelle: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     kundenberater: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -19963,7 +20809,7 @@ impl super::Layout for HktmvV3 {
     }
 }
 record!(HkvdbV3,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     auslieferung: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
     formularcode: u64 = required(1, |c| scalar::num(scalar::field(c, false, 1, 2, &[])?));
     gewuenschte_anzahl: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 3, &[])?, 1, u64::MAX));
@@ -20001,7 +20847,7 @@ impl super::Layout for HkvdbV3 {
     }
 }
 record!(HkvmkV1,
-    kontoverbindung_auftraggeber: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    kontoverbindung_auftraggeber: NationalAccount = required(1, NationalAccount::read);
     alle_konten: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -20031,7 +20877,7 @@ impl super::Layout for HkvmkV1 {
     }
 }
 record!(HkwduV5,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     wertpapierreferenz: Option<WertpapierreferenzV2> = optional(1, WertpapierreferenzV2::read);
     zeitraum_von: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
@@ -20079,7 +20925,7 @@ impl super::Layout for HkwduV5 {
     }
 }
 record!(HkwekV1,
-    ergebnis_kundeninteraktion: String = required(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
+    ergebnis_kundeninteraktion: CustomerDecision = required(1, |c| scalar::parsed(scalar::field(c, false, 1, 1, &["1", "2", "3"])?));
     bestaetigungstext: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 65535, &[])?));
     bestaetigungscode: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
     auftragsreferenz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -20092,7 +20938,14 @@ impl super::Layout for HkwekV1 {
         reference: Option<u16>,
     ) -> Result<(), crate::wire::writer::WriteError> {
         super::encode::segment(out, "HKWEK", 1, number, reference, |s| {
-            s.put(|g| g.an(&self.ergebnis_kundeninteraktion, 1, 1, &["1", "2", "3"]))?;
+            s.put(|g| {
+                g.an(
+                    self.ergebnis_kundeninteraktion.as_str(),
+                    1,
+                    1,
+                    &["1", "2", "3"],
+                )
+            })?;
             if let Some(v) = &self.bestaetigungstext {
                 s.put(|g| g.an(v, 1, 65535, &[]))?;
             } else {
@@ -20113,11 +20966,11 @@ impl super::Layout for HkwekV1 {
     }
 }
 record!(HkwfoV2,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
-    verrechnungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    verrechnungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     wiederanlagerabatt: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
 );
@@ -20164,7 +21017,7 @@ impl super::Layout for HkwfoV2 {
     }
 }
 record!(HkwfoV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -20277,16 +21130,16 @@ impl super::Layout for HkwfpV3 {
     }
 }
 record!(HkwoaV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     art_des_limits: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
-    preislimit: Option<BetragV1> = optional(1, BetragV1::read);
-    prozentlimit: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    preislimit: Option<Amount> = optional(1, Amount::read);
+    prozentlimit: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     art_des_zeitlimits: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
     zeitlimit: Option<Date> = optional(1, |c| scalar::dat(scalar::field(c, false, 8, 8, &[])?));
-    verrechnungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
-    nominale: Option<String> = optional(1, |c| scalar::wrt(scalar::field(c, false, 1, 15, &[])?));
+    verrechnungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
+    nominale: Option<Decimal> = optional(1, |c| scalar::parsed(scalar::field(c, false, 1, 15, &[])?));
     telefon: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
 );
@@ -20358,7 +21211,7 @@ impl super::Layout for HkwoaV3 {
     }
 }
 record!(HkwohV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
@@ -20400,8 +21253,8 @@ impl super::Layout for HkwohV3 {
     }
 }
 record!(HkwpdV6,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
-    waehrung_der_depotaufstellung: Option<String> = optional(1, |c| scalar::cur(scalar::field(c, false, 3, 3, &[])?));
+    depot: NationalAccount = required(1, NationalAccount::read);
+    waehrung_der_depotaufstellung: Option<CurrencyCode> = optional(1, |c| scalar::parsed(scalar::field(c, false, 3, 3, &[])?));
     kursqualitaet: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["1", "2"])?));
     maximale_anzahl_eintraege: Option<u64> = optional(1, |c| scalar::bounded(scalar::field(c, false, 1, 4, &[])?, 1, u64::MAX));
     aufsetzpunkt: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 35, &[])?));
@@ -20416,7 +21269,7 @@ impl super::Layout for HkwpdV6 {
         super::encode::segment(out, "HKWPD", 6, number, reference, |s| {
             s.put(|g| self.depot.write_group(g))?;
             if let Some(v) = &self.waehrung_der_depotaufstellung {
-                s.put(|g| g.cur(v, 3, 3, &[]))?;
+                s.put(|g| g.an(v.as_str(), 3, 3, &[]))?;
             } else {
                 s.skip(1);
             }
@@ -20440,7 +21293,7 @@ impl super::Layout for HkwpdV6 {
     }
 }
 record!(HkwphV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
@@ -20473,7 +21326,7 @@ impl super::Layout for HkwphV3 {
     }
 }
 record!(HkwpiV3,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     wertpapierreferenz: WertpapierreferenzV2 = required(1, WertpapierreferenzV2::read);
 );
 impl super::Layout for HkwpiV3 {
@@ -20495,7 +21348,7 @@ impl super::Layout for HkwpiV3 {
     }
 }
 record!(HkwpkV3,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     wertpapierreferenz: Option<WertpapierreferenzV2> = optional(1, WertpapierreferenzV2::read);
     boersenplatz: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 4, 4, &[])?));
     kurspaket: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 30, &[])?));
@@ -20551,11 +21404,11 @@ impl super::Layout for HkwpkV3 {
     }
 }
 record!(HkwpoV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
-    verrechnungskonto: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    verrechnungskonto: Option<NationalAccount> = optional(1, NationalAccount::read);
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
 );
 impl super::Layout for HkwpoV3 {
@@ -20596,7 +21449,7 @@ impl super::Layout for HkwpoV3 {
     }
 }
 record!(HkwpoV4,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -20641,7 +21494,7 @@ impl super::Layout for HkwpoV4 {
     }
 }
 record!(HkwpoV5,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     wertpapierorder: Option<Vec<u8>> = optional(1, |c| scalar::bin(scalar::field(c, true, 0, usize::MAX, &[])?));
@@ -20766,7 +21619,7 @@ impl super::Layout for HkwprV3 {
     }
 }
 record!(HkwpsV3,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     auftragsidentifikation: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     ordernummer: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 99, &[])?));
     referenz_auf_wichtige_informationen: Vec<ReferenzAufWichtigeInformationenV2> = list(1, 0, 99, ReferenzAufWichtigeInformationenV2::read);
@@ -20803,7 +21656,7 @@ impl super::Layout for HkwpsV3 {
     }
 }
 record!(HkwsdV3,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     wertpapierreferenz: WertpapierreferenzV2 = required(1, WertpapierreferenzV2::read);
 );
 impl super::Layout for HkwsdV3 {
@@ -20825,7 +21678,7 @@ impl super::Layout for HkwsdV3 {
     }
 }
 record!(HkwsdV4,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     wertpapierreferenz: WertpapierreferenzV2 = required(1, WertpapierreferenzV2::read);
 );
 impl super::Layout for HkwsdV4 {
@@ -20847,7 +21700,7 @@ impl super::Layout for HkwsdV4 {
     }
 }
 record!(HkwsdV5,
-    depot: Option<KontoverbindungV3> = optional(1, KontoverbindungV3::read);
+    depot: Option<NationalAccount> = optional(1, NationalAccount::read);
     kennzeichen_kauf_verkauf_tausch: Option<String> = optional(1, |c| scalar::an(scalar::field(c, false, 1, 1, &["K", "V"])?));
     wertpapierreferenz: WertpapierreferenzV2 = required(1, WertpapierreferenzV2::read);
 );
@@ -20875,7 +21728,7 @@ impl super::Layout for HkwsdV5 {
     }
 }
 record!(HkwsoV3,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     weitere_informationen_gewuenscht: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     nur_selbst_erteilte_auftraege: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -20939,7 +21792,7 @@ impl super::Layout for HkwsoV3 {
     }
 }
 record!(HkwsoV4,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     orderauskunft_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     weitere_informationen_gewuenscht: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
@@ -21009,7 +21862,7 @@ impl super::Layout for HkwsoV4 {
     }
 }
 record!(HkwsoV5,
-    depot: KontoverbindungV3 = required(1, KontoverbindungV3::read);
+    depot: NationalAccount = required(1, NationalAccount::read);
     alle_depots: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     orderauskunft_gewuenscht: Option<bool> = optional(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));
     weitere_informationen_gewuenscht: bool = required(1, |c| scalar::jn(scalar::field(c, false, 1, 1, &[])?));

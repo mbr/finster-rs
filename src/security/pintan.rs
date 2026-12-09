@@ -7,10 +7,13 @@
 
 use sec::Secret;
 
-use super::{ParameterHeader, SecurityError, groups, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+use super::{SecurityError, groups, read_job, shape, text};
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+    },
 };
 
 pub mod account;
@@ -38,7 +41,7 @@ pub enum Payload {
     /// Requests removal of a PIN block (`HKPSA`).
     UnlockPin,
     /// Advertises limits for a PIN management order.
-    PinParameters(PinOperation, ParameterHeader),
+    PinParameters(PinOperation, JobParameters),
     /// Registers or changes a TAN medium.
     Registration(generator::Payload),
     /// Synchronizes the generator counter.
@@ -75,7 +78,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
                 "HIPSPS" => PinOperation::Lock,
                 _ => PinOperation::Unlock,
             };
-            Ok(Payload::PinParameters(op, ParameterHeader::decode(s)?))
+            Ok(Payload::PinParameters(op, read_job(s)?))
         }
         ("HKTAU" | "HITAUS", _) => generator::decode(s).map(Payload::Registration),
         ("HKTSY" | "HITSYS", _) => sync::decode(s).map(Payload::Synchronization),
@@ -156,7 +159,10 @@ impl Payload {
                     PinOperation::Lock => "HIPSPS",
                     PinOperation::Unlock => "HIPSAS",
                 };
-                append(msg, kind, n, 1, reference, |seg| params.write(seg))
+                append(msg, kind, n, 1, reference, |seg| {
+                    params.write(seg);
+                    Ok(())
+                })
             }
             Self::Registration(value) => value.write_to(n, reference, msg),
             Self::Synchronization(value) => value.write_to(n, reference, msg),

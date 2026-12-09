@@ -2,6 +2,7 @@
 
 use crate::{
     business::{Error, check_header, reject_binary},
+    field::job::JobParameters,
     wire::{ParsedSegment, RawDe, RawDeg, RawSegment},
 };
 
@@ -11,12 +12,8 @@ pub const LAYOUTS: &[(&str, u16)] = &[("HIKAZS", 6), ("HIKAZS", 7), ("HIKANS", 6
 /// Describes the bank's limits and supported request options for account turnover.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TurnoverParameters {
-    /// Maximum orders of this type per customer message.
-    pub max_orders: u16,
-    /// Minimum signatures on each order.
-    pub min_signatures: u8,
-    /// Required signature security class.
-    pub security_class: u8,
+    /// Per-job bank parameters.
+    pub job: JobParameters,
     /// Number of days for which the bank retains turnover data.
     pub retention_days: u16,
     /// Whether a request may limit the number of entries returned.
@@ -28,9 +25,6 @@ pub struct TurnoverParameters {
 impl TurnoverParameters {
     /// Enforces the ranges in C.2.1.1 and the parameter DEGs in section D.
     fn validate(&self) -> Result<(), Error> {
-        if self.max_orders > 999 || self.min_signatures > 3 || self.security_class > 4 {
-            return Err(Error::Invalid("turnover order limits"));
-        }
         if !(1..=9999).contains(&self.retention_days) {
             return Err(Error::Invalid("turnover retention days"));
         }
@@ -62,14 +56,6 @@ fn num(bytes: &[u8], width: usize) -> Result<u16, Error> {
     Ok(bytes
         .iter()
         .fold(0, |n, digit| n * 10 + u16::from(digit - b'0')))
-}
-
-/// Reads a scalar field without accepting a populated or omitted second DE.
-fn scalar(seg: &ParsedSegment, index: usize) -> Result<&[u8], Error> {
-    match seg.deg(index).map(|d| d.0.as_slice()) {
-        Some([value]) => Ok(&value.0),
-        _ => Err(Error::Invalid("turnover scalar group")),
-    }
 }
 
 /// Reads a German yes/no field.
@@ -105,9 +91,7 @@ impl Settings {
             return Err(Error::Invalid("unexpected turnover field"));
         }
         let params = TurnoverParameters {
-            max_orders: num(scalar(seg, 0)?, 3)?,
-            min_signatures: num(scalar(seg, 1)?, 1)? as u8,
-            security_class: num(scalar(seg, 2)?, 1)? as u8,
+            job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
             retention_days: num(&days.0, 4)?,
             permits_entry_limit: yes_no(&limit.0)?,
             permits_all_accounts: yes_no(&all.0)?,
@@ -133,11 +117,12 @@ impl Settings {
             decimal(version),
         ];
         header.extend(reference.map(decimal));
+        let [max, signatures, class] = p.job.raw_groups();
         Ok(RawSegment(vec![
             RawDeg(header),
-            RawDeg(vec![decimal(p.max_orders)]),
-            RawDeg(vec![decimal(p.min_signatures.into())]),
-            RawDeg(vec![decimal(p.security_class.into())]),
+            max,
+            signatures,
+            class,
             RawDeg(vec![
                 decimal(p.retention_days),
                 flag(p.permits_entry_limit),

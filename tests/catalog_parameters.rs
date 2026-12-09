@@ -3,9 +3,9 @@
 use finster::{
     catalog::{
         CatalogError,
-        bpd::CommonParameters,
         parameters::{HikifsV2, Parameters},
     },
+    field::job::{JobParameters, SecurityClass},
     parse_message,
 };
 
@@ -18,11 +18,7 @@ fn decode(wire: &[u8]) -> Result<Option<Parameters>, CatalogError> {
 fn decodes_formals_example_with_reference() {
     let wire = b"HIKIFS:14:2:5+1+2+1'";
     let expected = Parameters::HikifsV2(HikifsV2 {
-        common: CommonParameters {
-            max_orders: 1,
-            min_signatures: 2,
-            security_class: 1,
-        },
+        common: JobParameters::new(1, 2, SecurityClass::Authentication).expect("valid limits"),
     });
     assert_eq!(decode(wire), Ok(Some(expected)));
     assert_eq!(
@@ -60,14 +56,7 @@ fn rejects_numeric_shape_domain_and_encoding_errors() {
             Err(CatalogError)
         );
     }
-    let invalid = Parameters::HikifsV2(HikifsV2 {
-        common: CommonParameters {
-            max_orders: 1000,
-            min_signatures: 0,
-            security_class: 0,
-        },
-    });
-    assert_eq!(invalid.encode(1, Some(5)), Err(CatalogError));
+    assert!(JobParameters::new(1000, 0, SecurityClass::NoService).is_err());
     assert_eq!(decode(b"HIKIFS:1:99+1+2+1'"), Ok(None));
     assert_eq!(decode(b"HISALS:1:6+1+2+1'"), Ok(None));
 }

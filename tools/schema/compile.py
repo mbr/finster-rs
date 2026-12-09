@@ -5,33 +5,45 @@ import hashlib
 import json
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from catalog_overrides import restrictions
 from encode import encode_record
 from model import Field, Group, Repeat, Scalar, usize
 from overrides import GROUP_TARGETS, ROW_PATCHES, repair_definitions
+from semantic import CLOSED_CODES, CODE_TYPES, SHARED_GROUPS, SHARED_TYPES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 INVENTORY = ROOT / "tools/catalog/inventory.json"
 RUST = ROOT / "src/schema/layouts.rs"
-TYPES = dict(
-    an="String",
-    txt="String",
-    dig="String",
-    num="u64",
-    bin="Vec<u8>",
-    dat="Date",
-    tim="Time",
-    jn="bool",
-    vdat="VirtualDate",
-    wrt="String",
-    cur="String",
-)
-DERIVED = dict(
-    dat="8", tim="6", ctr="3", cur="3", id="..30", jn="1", wrt="..15", vdat="8"
-)
+TYPES = {
+    "an": "String",
+    "txt": "String",
+    "dig": "String",
+    "num": "u64",
+    "bin": "Vec<u8>",
+    "dat": "Date",
+    "tim": "Time",
+    "jn": "bool",
+    "vdat": "VirtualDate",
+    "wrt": "Decimal",
+    "cur": "CurrencyCode",
+    "ctr": "CountryCode",
+    "iban": "Iban",
+    "bic": "Bic",
+}
+DERIVED = {
+    "dat": "8",
+    "tim": "6",
+    "ctr": "3",
+    "cur": "3",
+    "id": "..30",
+    "jn": "1",
+    "wrt": "..15",
+    "vdat": "8",
+}
 
 
 def ident(label):
@@ -114,6 +126,11 @@ class Compiler:
         )
         if d["line"] not in self.cache:
             fields, width = self.fields(d["rows"], segment=False)
+            if shared := SHARED_GROUPS.get(d["line"]):
+                code, version, name, members = shared
+                assert d["code"] == code and d["version"] == version
+                assert [f.name for f in fields] == list(members)
+                fields = [replace(f, name=members[f.name]) for f in fields]
             if name in self.groups and self.groups[name] != fields:
                 name += "L" + str(d["line"])
             self.groups[name] = fields
@@ -127,11 +144,25 @@ class Compiler:
         if length == "#":
             length = DERIVED.get(fmt)
         allowed, minimum, maximum = restrictions(r)
+        parser = {"id": "an", "code": "an"}.get(fmt, fmt)
+        field = ident(r["name"])
+        # GV shared account tables 1493/1548 and dictionary 36771-36797, 39882-39932.
+        if fmt == "an" and r["version"] == "1":
+            if field in {"iban", "iban_empfaenger", "iban_konto"} and length == "..34":
+                parser = "iban"
+            elif field in {"bic", "bic_konto"} and length == "..11":
+                parser = "bic"
+        domain = CLOSED_CODES.get((field, r["version"])) if fmt == "code" else None
+        if domain:
+            parser, dictionary = domain
+            assert set(allowed) <= set(dictionary), (line, allowed, dictionary)
+            if not allowed:
+                allowed = tuple(dictionary)
         if fmt == "code" and not length and allowed:
             length = ".." + str(max(map(len, allowed)))
-        parser = {"id": "an", "code": "an", "ctr": "dig"}.get(fmt, fmt)
         require(
-            parser in TYPES and re.fullmatch(r"(?:\.\.\d*|\d+)", length or ""),
+            (parser in TYPES or parser in CODE_TYPES)
+            and re.fullmatch(r"(?:\.\.\d*|\d+)", length or ""),
             line,
             f"unknown scalar {fmt} {length}",
         )
@@ -142,7 +173,7 @@ class Compiler:
             assert parser == "num"
             reader = "bounded"
         return (
-            TYPES[parser],
+            TYPES.get(parser, parser),
             Scalar(
                 reader,
                 int(lo),
@@ -219,7 +250,7 @@ class Compiler:
 
 def record(name, fields):
     """Emit one compact declaration, consumed by a private Rust macro."""
-    lines = [f"record!({name},"]
+    lines = [f"{'reader' if name in SHARED_TYPES else 'record'}!({name},"]
     for field in fields:
         args = usize(field.width)
         if repeat := field.repeat:
@@ -233,7 +264,12 @@ def record(name, fields):
             if codec.kind == "bounded":
                 lo, hi = codec.rust_bounds
                 arg += f", {lo}, {hi}"
-            expr = f"|c| scalar::{codec.kind}({arg})"
+            reader = codec.kind
+            if reader in CODE_TYPES or reader in {"ctr", "cur", "wrt"}:
+                reader = "parsed"
+            if reader in {"iban", "bic"}:
+                reader = "parsed_an"
+            expr = f"|c| scalar::{reader}({arg})"
         lines.append(f"    {field.name}: {field.ty} = {field.method}({args}, {expr});")
     return [*lines, ");"]
 
@@ -271,7 +307,7 @@ def main():
                 require(d["rows"], d["line"], "empty segment table")
                 header = "\n".join(source[d["line"] - 1 : d["rows"][0]["line"] - 1])
                 (ref,) = re.findall(
-                    r"^\s*Bezugssegment\s*:\s*(-|H[A-Z]{4,5})\s*$", header, re.M
+                    r"^\s*Bezugssegment\s*:\s*(-|H[A-Z]{4,5})\s*$", header, re.MULTILINE
                 )
                 if ref == "-" and code.startswith("HI"):
                     no_reference.add((code, ver))
@@ -299,8 +335,20 @@ def main():
 
 use super::cursor::Cursor;
 use super::{Body, Error, VirtualDate, scalar};
+use super::codes::{CustomerDecision, DirectDebitReturnReason, MaturityInstruction, ReceiptStatus, ScheduleUnit, SepaCancellation, StatementFormat, ThirdPartyRole};
+use crate::field::{Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Iban, NationalAccount, job::SecurityClass};
 use crate::wire::ParsedSegment;
 use jiff::civil::{Date, Time};
+
+/// Reads a table in its schema context without adding methods to shared types.
+trait ReadRecord: Sized {
+    fn read(c: &mut Cursor<'_>) -> Result<Self, Error>;
+}
+
+/// Encodes flattened fields with their schema-specific widths and constraints.
+trait WriteGroup {
+    fn write_group(&self, g: &mut super::encode::Group<'_, '_>) -> Result<(), crate::wire::writer::WriteError>;
+}
 
 /// Declares the field types and their wire order together.
 macro_rules! record {
@@ -310,7 +358,14 @@ macro_rules! record {
             $(#[doc = concat!("Table field `", stringify!($field), "`.")]
             pub $field: $ty,)*
         }
-        impl $name {
+        reader!($name, $($field: $ty = $method($($arg),+);)*);
+    };
+}
+
+/// Implements the reader for a generated record or a shared field group.
+macro_rules! reader {
+    ($name:ident, $($field:ident: $ty:ty = $method:ident($($arg:expr),+);)*) => {
+        impl ReadRecord for $name {
             fn read(c: &mut Cursor<'_>) -> Result<Self, Error> {
                 let _ = &c;
                 Ok(Self { $($field: c.$method($($arg),+)?,)* })

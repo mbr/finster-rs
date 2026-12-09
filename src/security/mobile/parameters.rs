@@ -1,10 +1,13 @@
 //! Bank parameters for mobile medium management.
 
 use super::{
-    super::{ParameterHeader, SecurityError, groups, shape},
+    super::{SecurityError, groups, read_job, shape},
     flag, yes_no,
 };
-use crate::wire::{ParsedSegment, writer::MessageWriter};
+use crate::{
+    field::job::JobParameters,
+    wire::{ParsedSegment, writer::MessageWriter},
+};
 
 /// Requirements specific to registering or changing a connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,7 +37,7 @@ pub struct Parameters {
     /// Segment number of the customer's `HKVVB` request.
     pub reference: u16,
     /// Common order limits.
-    pub header: ParameterHeader,
+    pub header: JobParameters,
     /// Operation-specific parameters.
     pub operation: Operation,
 }
@@ -67,7 +70,7 @@ impl Parameters {
             reference: s
                 .reference()
                 .ok_or(SecurityError::Field("HKVVB reference"))?,
-            header: ParameterHeader::decode(s)?,
+            header: read_job(s)?,
             operation,
         })
     }
@@ -85,7 +88,7 @@ impl Parameters {
             Operation::Remove => ("HITMLS", 2, None),
         };
         out.append_with_reference(kind, number, version, Some(self.reference), |segment| {
-            self.header.write(segment)?;
+            self.header.write(segment);
             if let Some(flags) = flags {
                 segment
                     .deg()

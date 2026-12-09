@@ -3,7 +3,8 @@
 use sec::Secret;
 
 use crate::{
-    security::{ParameterHeader, SecurityError, groups, shape, text},
+    field::job::JobParameters,
+    security::{SecurityError, groups, read_job, shape, text},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WireText},
@@ -41,7 +42,7 @@ pub enum Reader {
     /// Specifies the bank's reader reporting requirements.
     Parameters {
         /// Specifies common order limits.
-        header: ParameterHeader,
+        header: JobParameters,
         /// Requires an ID for an HHD request.
         reader_id_required: bool,
         /// Requires the confirmation field in a request.
@@ -127,7 +128,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Reader, SecurityError> {
             groups(s, 4, 4)?;
             shape(s, 3, 2, 2)?;
             Ok(Reader::Parameters {
-                header: ParameterHeader::decode(s)?,
+                header: read_job(s)?,
                 reader_id_required: flag(s, 3, 0)?,
                 confirmation_required: flag(s, 3, 1)?,
             })
@@ -218,9 +219,8 @@ impl Reader {
                 confirmation_required,
             } => {
                 let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
-                header.validate()?;
                 let mut s = w.segment_with_reference("HIHSIS", number, 1, reference)?;
-                header.write(&mut s)?;
+                header.write(&mut s);
                 s.deg()
                     .de(code(*reader_id_required))
                     .de(code(*confirmation_required));
@@ -272,7 +272,7 @@ mod tests {
                     reader_id_required,
                     confirmation_required,
                 } => {
-                    assert_eq!(header.max_orders, 999);
+                    assert_eq!(header.max_orders(), 999);
                     assert!(!reader_id_required && *confirmation_required);
                 }
             }

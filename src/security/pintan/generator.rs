@@ -13,7 +13,8 @@ use super::{
     optional,
 };
 use crate::{
-    security::{ParameterHeader, SecurityError, groups, number, shape, text},
+    field::job::JobParameters,
+    security::{SecurityError, groups, number, read_job, shape, text},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WireText},
@@ -118,7 +119,7 @@ pub enum Payload {
     /// Customer order (`HKTAU`).
     Registration(Version, Box<Registration>),
     /// Bank parameter segment (`HITAUS`).
-    Parameters(Version, ParameterHeader, Requirements),
+    Parameters(Version, JobParameters, Requirements),
 }
 
 /// Reads an optional unsigned decimal, including serials larger than 32 bits.
@@ -289,7 +290,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
         "HITAUS" => {
             super::check_reference(s.seg_type(), s.reference())?;
             groups(s, 4, 4)?;
-            let h = ParameterHeader::decode(s)?;
+            let h = read_job(s)?;
             let flags = 2 + v as usize;
             shape(s, 3, flags, flags + if v == Version::V1 { 0 } else { 99 })?;
             let mut r = Requirements {
@@ -354,7 +355,7 @@ impl Payload {
         super::append(msg, kind, n, v as u16, reference, |seg| {
             match self {
                 Self::Parameters(_, h, r) => {
-                    h.write(seg)?;
+                    h.write(seg);
                     let mut deg = seg.deg();
                     let flags = [
                         r.list,
@@ -416,7 +417,15 @@ impl Payload {
 #[cfg(test)]
 mod tests {
     use super::{Medium, Payload, Version, decode};
-    use crate::{parse_message, security::SecurityError, wire::writer::MessageWriter};
+    use crate::{
+        field::{
+            CountryCode, Iban,
+            job::{JobParameters, SecurityClass},
+        },
+        parse_message,
+        security::SecurityError,
+        wire::writer::MessageWriter,
+    };
 
     /// Parses one hand-written wire fixture through the framed lexer.
     fn parse(wire: &[u8]) -> Result<Payload, SecurityError> {
@@ -444,21 +453,26 @@ mod tests {
                 (1, Payload::Registration(Version::V2, r)) => {
                     assert_eq!(r.atc, Some(99999));
                     assert_eq!(
-                        r.account.as_ref().and_then(|a| a.country.as_deref()),
-                        Some("280")
+                        r.account
+                            .as_ref()
+                            .and_then(|a| a.bank.as_ref())
+                            .map(|b| b.country),
+                        Some(CountryCode::GERMANY)
                     );
                     assert_eq!(r.valid_from.expect("date").day(), 29);
                 }
                 (2, Payload::Registration(Version::V3, r)) => {
                     assert_eq!(r.iccsn, Some(9_999_999_999_999_999_999));
                     assert_eq!(
-                        r.account.as_ref().and_then(|a| a.iban.as_deref()),
+                        r.account
+                            .as_ref()
+                            .and_then(|a| a.iban.as_ref().map(Iban::as_str)),
                         Some("DE123")
                     );
                 }
                 (3..=5, Payload::Parameters(v, h, r)) => {
                     assert_eq!(*v as usize, i - 2);
-                    assert_eq!(h.max_orders, 99);
+                    assert_eq!(h.max_orders(), 99);
                     assert_eq!(r.atc_tan, i != 4);
                     assert_eq!(r.card_types, if i == 3 { vec![] } else { vec![4, 22] });
                 }
@@ -545,11 +559,7 @@ mod tests {
     fn writes_parameters_atomically() {
         let mut p = Payload::Parameters(
             Version::V3,
-            crate::security::ParameterHeader {
-                max_orders: 2,
-                min_signatures: 1,
-                security_class: 0,
-            },
+            JobParameters::new(2, 1, SecurityClass::NoService).expect("valid limits"),
             super::Requirements {
                 list: false,
                 sequence: true,

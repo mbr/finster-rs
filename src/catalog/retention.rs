@@ -7,10 +7,13 @@
 
 use std::slice::Iter;
 
-use super::{CatalogError, bpd::CommonParameters};
-use crate::wire::{
-    ParsedSegment, RawDe,
-    writer::{DegWriter, MessageWriter},
+use super::CatalogError;
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment, RawDe,
+        writer::{DegWriter, MessageWriter},
+    },
 };
 
 /// Reads or writes consecutive fields of a business-specific parameter DEG.
@@ -254,7 +257,7 @@ groups! {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Parameters<G> {
     /// Limits and security requirements for this business type.
-    pub common: CommonParameters,
+    pub common: JobParameters,
     /// Additional fields for the advertised segment version.
     pub group: G,
 }
@@ -266,7 +269,7 @@ impl<G> Parameters<G> {
         G: Fields,
     {
         super::required_reference(s.reference())?;
-        let common = CommonParameters::decode_prefix(s)?;
+        let common = JobParameters::read(s).map_err(|_| CatalogError)?;
         let group = s.deg(3).ok_or(CatalogError)?;
         if s.deg(4).is_some() || (0..group.0.len()).any(|i| s.is_binary(3, i)) {
             return Err(CatalogError);
@@ -295,7 +298,7 @@ impl<G> Parameters<G> {
         let mut seg = writer
             .segment_with_reference(id, number, version, reference)
             .map_err(|_| CatalogError)?;
-        self.common.write_prefix(&mut seg)?;
+        self.common.write(&mut seg);
         self.group.write(&mut seg.deg())?;
         drop(seg);
         Ok(out)

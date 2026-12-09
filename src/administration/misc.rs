@@ -2,9 +2,12 @@
 
 use thiserror::Error;
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+use crate::{
+    field::{BankId, job::JobParameters},
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+    },
 };
 
 /// Errors in administrative segment framing or payloads.
@@ -25,15 +28,6 @@ pub enum MiscError {
     /// The common wire writer could not encode the header or body.
     #[error("cannot encode administrative segment")]
     Wire(#[source] WriteError),
-}
-
-/// Institution identifier (`kik`, Messages B.2).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Bank {
-    /// Three-digit country code, including leading zeroes.
-    pub country: String,
-    /// National identifier where the country has an identification system.
-    pub code: Option<String>,
 }
 
 /// Communication access with the service-dependent fields from Formals F.
@@ -65,7 +59,7 @@ pub enum Misc {
     /// Customer identification (`HKIDN:2`).
     Identification {
         /// Requested institution.
-        bank: Bank,
+        bank: BankId,
         /// Customer role identifier.
         customer: String,
         /// Customer system identifier.
@@ -100,9 +94,9 @@ pub enum Misc {
     /// Request access details (`HKKOM:4`).
     CommunicationRequest {
         /// Inclusive lower institution bound.
-        from: Option<Bank>,
+        from: Option<BankId>,
         /// Inclusive upper institution bound.
-        to: Option<Bank>,
+        to: Option<BankId>,
         /// Maximum entries in the reply.
         limit: Option<u16>,
         /// Continuation value returned by the bank.
@@ -111,21 +105,14 @@ pub enum Misc {
     /// Bank access details (`HIKOM:4`).
     Communication {
         /// Institution serving the listed addresses.
-        bank: Bank,
+        bank: BankId,
         /// Bank's standard language (1..=3).
         language: u16,
         /// Offered communication services, in transmitted order.
         access: Vec<Access>,
     },
     /// Communication request parameters (`HIKOMS:4`).
-    CommunicationParameters {
-        /// Maximum requests per message.
-        maximum: u16,
-        /// Minimum required signatures.
-        signatures: u16,
-        /// Required security class.
-        security: u16,
-    },
+    CommunicationParameters(JobParameters),
 }
 
 /// Reads scalar or composite text groups, rejecting binary framing before
@@ -165,12 +152,15 @@ fn number(s: &str) -> Result<u16, MiscError> {
 }
 
 /// Parses a possibly omitted institution group.
-fn bank(s: &ParsedSegment, i: usize) -> Result<Option<Bank>, MiscError> {
+fn bank(s: &ParsedSegment, i: usize) -> Result<Option<BankId>, MiscError> {
     let mut fields = group(s, i, 2)?.into_iter();
     match (fields.next().flatten(), fields.next().flatten()) {
         (None, None) => Ok(None),
         (None, Some(_)) => Err(MiscError::Field("country")),
-        (Some(country), code) => Ok(Some(Bank { country, code })),
+        (Some(country), code) => Ok(Some(BankId {
+            country: country.parse().map_err(|_| MiscError::Field("country"))?,
+            code,
+        })),
     }
 }
 
@@ -208,34 +198,24 @@ fn text(value: &str, max: usize, multiline: bool) -> Result<WireText<'_>, MiscEr
     .map_err(|_| MiscError::Field("character repertoire"))
 }
 
-impl Bank {
-    /// Checks the country field and the domestic BLZ convention.
-    fn validate(&self) -> Result<(), MiscError> {
-        if self.country.len() != 3 || !self.country.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(MiscError::Field("country"));
-        }
-        if self.country == "280"
-            && !self
-                .code
-                .as_ref()
-                .is_some_and(|v| v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(MiscError::Field("BLZ"));
-        }
-        if let Some(code) = &self.code {
-            text(code, 30, false)?;
-        }
-        Ok(())
+/// Checks the country-specific code and the domestic BLZ convention.
+fn validate_bank(bank: &BankId) -> Result<(), MiscError> {
+    bank.validate_german_blz()
+        .map_err(|_| MiscError::Field("BLZ"))?;
+    if let Some(code) = &bank.code {
+        text(code, 30, false)?;
     }
-    /// Appends a checked institution group.
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), MiscError> {
-        let mut g = s.deg();
-        g.de(self.country.as_bytes());
-        if let Some(code) = &self.code {
-            g.de(text(code, 30, false)?);
-        }
-        Ok(())
+    Ok(())
+}
+
+/// Appends a checked institution group.
+fn write_bank(bank: &BankId, s: &mut SegmentWriter<'_>) -> Result<(), MiscError> {
+    let mut g = s.deg();
+    g.de(bank.country.as_str().as_bytes());
+    if let Some(code) = &bank.code {
+        g.de(text(code, 30, false)?);
     }
+    Ok(())
 }
 
 impl Misc {
@@ -298,11 +278,9 @@ impl Misc {
                 11,
             ),
             ("HIKOMS", 4) => (
-                Self::CommunicationParameters {
-                    maximum: num(0)?,
-                    signatures: num(1)?,
-                    security: num(2)?,
-                },
+                Self::CommunicationParameters(
+                    JobParameters::read(s).map_err(|_| MiscError::Field("job parameters"))?,
+                ),
                 3,
             ),
             _ => return Err(MiscError::Unsupported),
@@ -319,7 +297,7 @@ impl Misc {
         if reference.is_some()
             != matches!(
                 self,
-                Self::Communication { .. } | Self::CommunicationParameters { .. }
+                Self::Communication { .. } | Self::CommunicationParameters(_)
             )
         {
             return Err(MiscError::Reference);
@@ -331,7 +309,7 @@ impl Misc {
                 system,
                 ..
             } => {
-                bank.validate()?;
+                validate_bank(bank)?;
                 text(customer, 30, false)?;
                 text(system, 30, false)?;
             }
@@ -370,7 +348,7 @@ impl Misc {
                 continuation,
             } => {
                 for bank in [from, to].into_iter().flatten() {
-                    bank.validate()?;
+                    validate_bank(bank)?;
                 }
                 if let (Some(a), Some(b)) = (from, to)
                     && (a.country != b.country || a.code > b.code)
@@ -389,7 +367,7 @@ impl Misc {
                 language,
                 access,
             } => {
-                bank.validate()?;
+                validate_bank(bank)?;
                 if !(1..=3).contains(language) || !(1..=9).contains(&access.len()) {
                     return Err(MiscError::Field("communication access"));
                 }
@@ -418,15 +396,7 @@ impl Misc {
                     text(address, 512, false)?;
                 }
             }
-            Self::CommunicationParameters {
-                maximum,
-                signatures,
-                security,
-            } => {
-                if *maximum > 999 || *signatures > 3 || *security > 4 {
-                    return Err(MiscError::Field("communication request parameters"));
-                }
-            }
+            Self::CommunicationParameters(_) => {}
         }
         Ok(())
     }
@@ -447,7 +417,7 @@ impl Misc {
             Self::BankMessage { .. } => ("HIKIM", 2),
             Self::CommunicationRequest { .. } => ("HKKOM", 4),
             Self::Communication { .. } => ("HIKOM", 4),
-            Self::CommunicationParameters { .. } => ("HIKOMS", 4),
+            Self::CommunicationParameters(_) => ("HIKOMS", 4),
         };
         let mut buf = Vec::new();
         let mut msg = MessageWriter::new(&mut buf);
@@ -463,7 +433,7 @@ impl Misc {
                 system,
                 system_required,
             } => {
-                bank.write(&mut s)?;
+                write_bank(bank, &mut s)?;
                 for v in [customer, system] {
                     s.deg().de(WireText::an(v).map_err(MiscError::Wire)?);
                 }
@@ -508,7 +478,7 @@ impl Misc {
                     (to, limit.is_some() || continuation.is_some()),
                 ] {
                     if let Some(b) = b {
-                        b.write(&mut s)?;
+                        write_bank(b, &mut s)?;
                     } else if needed {
                         s.deg();
                     }
@@ -527,7 +497,7 @@ impl Misc {
                 language,
                 access,
             } => {
-                bank.write(&mut s)?;
+                write_bank(bank, &mut s)?;
                 s.deg().de(*language);
                 for a in access {
                     let mut g = s.deg();
@@ -556,15 +526,7 @@ impl Misc {
                     }
                 }
             }
-            Self::CommunicationParameters {
-                maximum,
-                signatures,
-                security,
-            } => {
-                for n in [maximum, signatures, security] {
-                    s.deg().de(*n);
-                }
-            }
+            Self::CommunicationParameters(job) => job.write(&mut s),
         }
         drop(s);
         out.extend_from_slice(&buf);

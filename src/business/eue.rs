@@ -4,7 +4,8 @@
 //! all 105 positions. Never infer a handbook boundary from a field's value.
 
 use crate::{
-    business::{Error, check_header, reject_binary, value::Value},
+    business::{Error, check_header, reject_binary},
+    field::{Amount, Decimal, job::JobParameters},
     wire::{
         ParsedSegment, RawDe,
         writer::{DegWriter, MessageWriter, WireText},
@@ -19,22 +20,13 @@ const COUNTRIES: usize = 99;
 /// Six scalar fields followed by the country entries.
 const WIDTH: usize = 6 + COUNTRIES;
 
-/// Maximum express transfer amount for a destination.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Limit {
-    /// Alphabetic currency identifier.
-    pub currency: String,
-    /// Unsigned amount denominated in that currency.
-    pub amount: Value,
-}
-
 /// Destination advertised for one handbook revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Destination {
     /// ISO alpha-2 destination country.
     pub country: String,
     /// Optional currency and ceiling, supplied together.
-    pub limit: Option<Limit>,
+    pub limit: Option<Amount>,
 }
 
 /// Bank-specific parameters associated with a DTAZV handbook year.
@@ -45,7 +37,7 @@ pub struct Handbook {
     /// Maximum T-EUE records in one order; zero means unlimited.
     pub max_transfer_records: u16,
     /// Threshold in EUR above which reporting is required.
-    pub reporting_threshold: Value,
+    pub reporting_threshold: Decimal,
     /// Reporting record identifiers from the advertised handbook.
     pub reporting_records: Vec<String>,
     /// Instruction keys from that handbook, retaining significant zeroes.
@@ -59,12 +51,8 @@ pub struct Handbook {
 /// Parameters for the euro express transfer order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Body {
-    /// Maximum orders of this type per customer message.
-    pub max_orders: u16,
-    /// Minimum number of signatures per order.
-    pub min_signatures: u8,
-    /// Required signature security class.
-    pub security_class: u8,
+    /// Per-job bank parameters.
+    pub job: JobParameters,
     /// One block per advertised DTAZV edition, in wire order.
     pub handbooks: Vec<Handbook>,
 }
@@ -147,9 +135,9 @@ impl Destination {
             .to_owned();
         let limit = match (fields.next(), fields.next(), fields.next()) {
             (None, None, None) => None,
-            (Some(cur), Some(value), None) if alpha(cur, 3) => Some(Limit {
-                currency: cur.to_owned(),
-                amount: value.parse()?,
+            (Some(cur), Some(value), None) => Some(Amount {
+                currency: cur.parse()?,
+                value: value.parse()?,
             }),
             _ => return Err(invalid),
         };
@@ -163,10 +151,7 @@ impl Destination {
         }
         match &self.limit {
             None => Ok(self.country.clone()),
-            Some(l) if alpha(&l.currency, 3) => {
-                Ok(format!("{};{};{}", self.country, l.currency, l.amount))
-            }
-            _ => Err(Error::Invalid("invalid limit currency")),
+            Some(l) => Ok(format!("{};{};{}", self.country, l.currency, l.value)),
         }
     }
 }
@@ -249,16 +234,6 @@ impl Body {
         }
         check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
         reject_binary(seg)?;
-        let scalar = |i, w| match seg.deg(i).map(|g| g.0.as_slice()) {
-            Some([de]) => num(&de.0, w),
-            _ => Err(Error::Invalid("invalid common parameter")),
-        };
-        let max_orders = scalar(0, 3)?;
-        let min_signatures = scalar(1, 1)? as u8;
-        let security_class = scalar(2, 1)? as u8;
-        if min_signatures > 3 || security_class > 4 {
-            return Err(Error::Invalid("invalid signature parameters"));
-        }
         let fields = &seg
             .deg(3)
             .ok_or(Error::Invalid("missing handbook parameters"))?
@@ -271,9 +246,7 @@ impl Body {
             .map(Handbook::decode)
             .collect::<Result<_, _>>()?;
         Ok(Self {
-            max_orders,
-            min_signatures,
-            security_class,
+            job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
             handbooks,
         })
     }
@@ -281,11 +254,7 @@ impl Body {
     /// Encodes the complete bank parameter segment with a required reference.
     pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
         check_header("HIEUES", number, reference)?;
-        if self.max_orders > 999
-            || self.min_signatures > 3
-            || self.security_class > 4
-            || self.handbooks.is_empty()
-        {
+        if self.handbooks.is_empty() {
             return Err(Error::Invalid("invalid EUE parameters"));
         }
         let mut bytes = Vec::new();
@@ -298,9 +267,7 @@ impl Body {
                 reference.ok_or(Error::Invalid("missing bank reference"))?,
             )
             .map_err(|_| Error::Invalid("invalid EUE header"))?;
-        seg.deg().de(self.max_orders);
-        seg.deg().de(u16::from(self.min_signatures));
-        seg.deg().de(u16::from(self.security_class));
+        self.job.write(&mut seg);
         let mut out = seg.deg();
         for h in &self.handbooks {
             h.write(&mut out)?;

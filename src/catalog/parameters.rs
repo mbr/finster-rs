@@ -1,5 +1,6 @@
 //! Generated bank parameter bodies. Regenerate with `tools/catalog/generate.py`.
-use super::bpd::{CommonParameters, parameter_types};
+use super::bpd::parameter_types;
+use crate::field::job::JobParameters;
 parameter_types! {
     HiadrsV1, "HIADRS", 1, {};
     HiapesV1, "HIAPES", 1, {};

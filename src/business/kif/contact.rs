@@ -1,10 +1,12 @@
 //! Account and contact groups for `HIKIF:4` through `HIKIF:7`.
 
+use super::codes::{Authority, Role};
 use crate::{
     business::{
         Error,
-        sal::{Amount, International, National},
+        sal::{Account, International},
     },
+    field::{Amount, BankId, CountryCode, NationalAccount},
     wire::writer::WireText,
 };
 
@@ -39,15 +41,6 @@ fn optional(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// Identifies an account by international or national details, or both.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Account {
-    /// Paired IBAN and BIC.
-    pub international: Option<International>,
-    /// Domestic account and institution identifiers.
-    pub national: Option<National>,
-}
-
 impl Account {
     /// Decodes a `kti` group (GV B.3.2), including its flattened `kik`.
     pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
@@ -57,56 +50,32 @@ impl Account {
             ("", "") => None,
             ("", _) | (_, "") => return Err(Error::Invalid("incomplete international account")),
             _ => Some(International {
-                iban: iban.into(),
-                bic: bic.into(),
+                iban: iban.parse()?,
+                bic: bic.parse()?,
             }),
         };
         let national = if [number, subaccount, country, bank]
             .iter()
             .all(|s| s.is_empty())
         {
-            if international.is_none() {
-                return Err(Error::Invalid("empty KIF account"));
-            }
             None
         } else {
             // A present nested KIK cannot be shortened (Formals H.1.2).
-            if parts.len() != 6
-                || number.is_empty()
-                || !crate::business::institution::valid(country, bank)
-            {
+            if parts.len() != 6 || number.is_empty() {
                 return Err(Error::Invalid("invalid KIF national account"));
             }
-            Some(National {
+            let bank = BankId {
+                country: country.parse()?,
+                code: optional(bank),
+            };
+            crate::business::institution::validate(&bank)?;
+            Some(NationalAccount {
                 number: number.into(),
                 subaccount: optional(subaccount),
-                country: country.into(),
-                bank: optional(bank),
+                bank,
             })
         };
-        Ok(Self {
-            international,
-            national,
-        })
-    }
-
-    /// Encodes the flattened `kti` positions without wire escaping.
-    pub(super) fn encode(&self) -> Vec<String> {
-        let mut parts = self
-            .international
-            .as_ref()
-            .map(|i| [i.iban.clone(), i.bic.clone()])
-            .unwrap_or_default()
-            .to_vec();
-        if let Some(n) = &self.national {
-            parts.extend([
-                n.number.clone(),
-                n.subaccount.clone().unwrap_or_default(),
-                n.country.clone(),
-                n.bank.clone().unwrap_or_default(),
-            ]);
-        }
-        parts
+        Self::from_parts(international, national)
     }
 }
 
@@ -124,7 +93,7 @@ pub struct Address {
     /// Locality.
     pub city: String,
     /// Numeric country code.
-    pub country: Option<String>,
+    pub country: Option<CountryCode>,
     /// Telephone number.
     pub phone: Option<String>,
     /// Fax number.
@@ -150,18 +119,13 @@ impl Address {
         if [name1, street, postal_code, city].contains(&"") {
             return Err(Error::Invalid("missing KIF address field"));
         }
-        if !country.is_empty()
-            && !(country.len() == 3 && country.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(Error::Invalid("invalid KIF address country"));
-        }
         Ok(Self {
             name1: name1.into(),
             name2: optional(name2),
             street: street.into(),
             postal_code: postal_code.into(),
             city: city.into(),
-            country: optional(country),
+            country: (!country.is_empty()).then(|| country.parse()).transpose()?,
             phone: optional(phone),
             fax: optional(fax),
             email: optional(email),
@@ -176,7 +140,7 @@ impl Address {
             self.street.clone(),
             self.postal_code.clone(),
             self.city.clone(),
-            self.country.clone().unwrap_or_default(),
+            self.country.map(|c| c.to_string()).unwrap_or_default(),
             self.phone.clone().unwrap_or_default(),
             self.fax.clone().unwrap_or_default(),
             self.email.clone().unwrap_or_default(),
@@ -195,9 +159,9 @@ pub struct AuthorizedPerson {
     /// Additional name line.
     pub name2: Option<String>,
     /// Holder, agent, or creditor code.
-    pub role: Option<u8>,
+    pub role: Option<Role>,
     /// Read-only, sole, or joint authority code.
-    pub authority: Option<u8>,
+    pub authority: Option<Authority>,
     /// Optional monetary limit and its currency.
     pub amount: Option<Amount>,
     /// Institution-assigned risk classification.
@@ -209,25 +173,23 @@ impl AuthorizedPerson {
     pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
         let [name1, name2, role, authority, value, currency, risk] =
             fields(parts, [35, 35, 1, 1, 15, 3, 2])?;
-        if name1.is_empty()
-            || !matches!(role, "" | "1" | "2" | "3")
-            || !matches!(authority, "" | "0" | "1" | "2" | "3")
-        {
+        if name1.is_empty() {
             return Err(Error::Invalid("invalid KIF authorized person"));
         }
         let amount = match (value, currency) {
             ("", "") => None,
-            (_, c) if c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) => Some(Amount {
-                value: value.parse()?,
-                currency: c.into(),
+            (v, c) => Some(Amount {
+                value: v.parse()?,
+                currency: c.parse()?,
             }),
-            _ => return Err(Error::Invalid("invalid KIF authorization amount")),
         };
         Ok(Self {
             name1: name1.into(),
             name2: optional(name2),
-            role: role.parse().ok(),
-            authority: authority.parse().ok(),
+            role: (!role.is_empty()).then(|| role.parse()).transpose()?,
+            authority: (!authority.is_empty())
+                .then(|| authority.parse())
+                .transpose()?,
             amount,
             risk_class: optional(risk),
         })
@@ -238,7 +200,7 @@ impl AuthorizedPerson {
         let [value, currency] = self
             .amount
             .as_ref()
-            .map(|a| [a.value.to_string(), a.currency.clone()])
+            .map(|a| [a.value.to_string(), a.currency.to_string()])
             .unwrap_or_default();
         shorten(vec![
             self.name1.clone(),
@@ -269,7 +231,10 @@ mod tests {
             "DE123:BIC:012345678901:S:056:",
         ] {
             let group = parts(valid);
-            assert_eq!(Account::decode(&group).expect("valid KTI").encode(), group);
+            assert_eq!(
+                Account::decode(&group).expect("valid KTI").kti_fields(),
+                group
+            );
         }
         for invalid in [
             "",

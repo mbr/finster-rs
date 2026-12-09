@@ -1,6 +1,7 @@
 //! Identification segment (`HKIDN`).
 
 use crate::{
+    field::CountryCode,
     segments::{SegmentPayload, shared::write_bank_id},
     wire::writer::{SegmentWriter, WireText, WriteError},
 };
@@ -11,7 +12,7 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hkidn {
     /// Country code (280 for Germany).
-    pub country: String,
+    pub country: CountryCode,
     /// Bank code (BLZ).
     pub bank_code: String,
     /// Customer identifier (login ID).
@@ -31,7 +32,7 @@ impl Hkidn {
         V: Into<String>,
     {
         Self {
-            country: "280".to_owned(),
+            country: CountryCode::GERMANY,
             bank_code: bank_code.into(),
             customer_id: customer_id.into(),
             system_id: system_id.into(),
@@ -48,7 +49,7 @@ impl SegmentPayload for Hkidn {
         if self.system_id_status > 1 {
             return Err(WriteError::InvalidField("system_id_status"));
         }
-        write_bank_id(&mut seg.deg(), &self.country, &self.bank_code)?;
+        write_bank_id(&mut seg.deg(), self.country, &self.bank_code)?;
         seg.deg()
             .de(WireText::an_required(&self.customer_id, 30, "customer_id")?);
         seg.deg()

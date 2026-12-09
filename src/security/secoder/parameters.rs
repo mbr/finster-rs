@@ -2,10 +2,13 @@
 
 use std::collections::HashMap;
 
-use super::super::{ParameterHeader, SecurityError, groups, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText},
+use super::super::{SecurityError, groups, read_job, shape, text};
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, WireText},
+    },
 };
 
 /// First transaction record after the fillers, SAK slot and nine EMV slots.
@@ -19,14 +22,14 @@ pub enum Parameters {
     /// Alternative security procedures offered for particular orders.
     Hiazss {
         /// Bank limits for the parameterized transaction.
-        header: ParameterHeader,
+        header: JobParameters,
         /// One compound transaction/version record per DE.
         transactions: Vec<String>,
     },
     /// Display metadata and the transaction-specific bindings that use it.
     Hiviss {
         /// Bank limits for the parameterized transaction.
-        header: ParameterHeader,
+        header: JobParameters,
         /// Ordered display datasets; two datasets may share an index.
         display_table: String,
         /// Ordered visualization instructions, one compound DE per transaction.
@@ -153,7 +156,7 @@ impl Parameters {
             return Err(SecurityError::Field("segment reference"));
         }
         groups(s, 4, 4)?;
-        let header = ParameterHeader::decode(s)?;
+        let header = read_job(s)?;
         let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
         if s.seg_type() == "HIAZSS" {
             shape(s, 3, AZS_FIRST + 1, usize::MAX)?;
@@ -234,7 +237,7 @@ impl Parameters {
             }
         };
         w.append_with_reference(kind, seq, 1, Some(reference), |seg| {
-            header.write(seg)?;
+            header.write(seg);
             let mut deg = seg.deg();
             if matches!(self, Self::Hiazss { .. }) {
                 deg.de(1u16).de(b"N".as_slice());
@@ -254,16 +257,17 @@ impl Parameters {
 #[cfg(test)]
 mod tests {
     use super::Parameters;
-    use crate::{parse_message, security::ParameterHeader, wire::writer::MessageWriter};
+    use crate::{
+        field::job::{JobParameters, SecurityClass},
+        parse_message,
+        wire::writer::MessageWriter,
+    };
 
     /// Checks independent wire fixtures including both repeated DEs and Latin-1 text.
     #[test]
     fn parameter_fixtures() {
-        let header = ParameterHeader {
-            max_orders: 99,
-            min_signatures: 1,
-            security_class: 4,
-        };
+        let header = JobParameters::new(99, 1, SecurityClass::CertifiedNonRepudiation)
+            .expect("valid limits");
         let azs = Parameters::Hiazss {
             header,
             transactions: vec!["HKUEB;0;0;1;811".into(), "HKIDN;2;0;1".into()],
@@ -291,11 +295,7 @@ mod tests {
     #[test]
     fn invalid_rule_leaves_output_untouched() {
         let value = Parameters::Hiviss {
-            header: ParameterHeader {
-                max_orders: 1,
-                min_signatures: 0,
-                security_class: 0,
-            },
+            header: JobParameters::new(1, 0, SecurityClass::NoService).expect("valid limits"),
             display_table: "1;;;Label".into(),
             rules: vec!["HKUEB;1;N;811;1".into(), "HKUEB;1;N;811;2".into()],
         };

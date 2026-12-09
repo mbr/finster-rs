@@ -1,11 +1,10 @@
 //! Independent wire fixtures for the version-four tax-exemption inquiry.
 
 use finster::{
-    business::{
-        Error,
-        frd::{BankId, Body},
-    },
+    business::{Error, frd::Body},
+    field::BankId,
     parse_message,
+    schema::{Body as Generated, layouts::HkfrdV2},
 };
 
 /// Parses one literal wire fixture before applying the business layout.
@@ -20,7 +19,7 @@ fn independent_typed_and_wire_fixtures_agree() {
     let wire = b"HKFRD:3:4+280:10020030+99+N+00?+ab\xe4+9999++2021++2024++++++2025'";
     let body = Body {
         bank: Some(BankId {
-            country: "280".into(),
+            country: "280".parse().expect("country"),
             code: Some("10020030".into()),
         }),
         institution: Some(99),
@@ -53,6 +52,27 @@ fn independent_typed_and_wire_fixtures_agree() {
         [2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009].map(Some)
     );
     assert_eq!(years.continuation, None);
+}
+
+/// Uses an older generated layout's bank identifier in a handwritten request.
+#[test]
+fn shares_bank_identifier_across_layouts() {
+    let segments = parse_message(b"HKFRD:3:2+040:12345'").expect("wire");
+    let generated = Generated::decode(&segments[0])
+        .expect("layout")
+        .expect("registered");
+    let request = Body {
+        bank: generated
+            .get::<HkfrdV2>()
+            .expect("HKFRD:2")
+            .kreditinstitutskennung
+            .clone(),
+        ..Body::default()
+    };
+    assert_eq!(
+        request.encode(3, None).expect("HKFRD:4"),
+        b"HKFRD:3:4+040:12345'"
+    );
 }
 
 /// Rejects guesses about omitted repeat slots and invalid local constraints.

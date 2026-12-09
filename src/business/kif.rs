@@ -2,20 +2,22 @@
 //! Formals H.1.2 fixes the width of interior optional repetitions: a name
 //! in a signatory slot is never guessed to be the following account purpose.
 
+pub mod codes;
 pub mod contact;
 pub mod details;
 pub mod interest;
 
-use contact::{Account, Address, AuthorizedPerson};
+use codes::{Delivery, Frequency};
+use contact::{Address, AuthorizedPerson};
 use details::{Fee, Loan, Savings, TermDeposit};
 use jiff::civil::{Date, Time};
 
 use crate::{
     business::{
         Error, check_header, reject_binary,
-        sal::{Amount, Timestamp},
-        value::Value,
+        sal::{Account, Timestamp},
     },
+    field::{Amount, CurrencyCode, Decimal},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WireText},
@@ -31,11 +33,11 @@ pub enum Rates {
     /// Original scalar rate fields in version four.
     Scalar {
         /// Arranged debit rate.
-        debit: Option<Value>,
+        debit: Option<Decimal>,
         /// Credit interest rate.
-        credit: Option<Value>,
+        credit: Option<Decimal>,
         /// Excess overdraft rate.
-        overdraft: Option<Value>,
+        overdraft: Option<Decimal>,
         /// Arranged credit line.
         limit: Option<Amount>,
     },
@@ -44,7 +46,7 @@ pub enum Rates {
         /// Overdraft rate schedule.
         overdraft: Option<interest::OverdraftV5>,
         /// Credit interest rate.
-        credit: Option<Value>,
+        credit: Option<Decimal>,
         /// Debit rate schedule.
         debit: Option<interest::DebitInterestList>,
     },
@@ -62,7 +64,7 @@ pub enum Rates {
 impl Rates {
     /// Consumes the version-specific block before the reference account.
     fn read(v: u16, c: &mut Cursor<'_>) -> Result<Self, Error> {
-        let value = |p: &[String]| scalar(p)?.parse();
+        let value = |p: &[String]| Ok(scalar(p)?.parse()?);
         Ok(match v {
             4 => Self::Scalar {
                 debit: c.optional(value)?,
@@ -97,7 +99,7 @@ impl Rates {
                 field(*overdraft),
                 limit
                     .as_ref()
-                    .map(|a| vec![a.value.to_string(), a.currency.clone()])
+                    .map(|a| vec![a.value.to_string(), a.currency.to_string()])
                     .unwrap_or_default(),
             ]),
             Self::Mixed {
@@ -153,7 +155,7 @@ pub struct Body {
     /// Product description.
     pub product: Option<String>,
     /// Account currency.
-    pub currency: Option<String>,
+    pub currency: Option<CurrencyCode>,
     /// Account opening date.
     pub opened: Option<Date>,
     /// Rates and credit limits in the version's layout.
@@ -163,9 +165,9 @@ pub struct Body {
     /// Correspondence address.
     pub address: Option<Address>,
     /// Statement delivery code.
-    pub delivery: Option<u8>,
+    pub delivery: Option<Delivery>,
     /// Statement frequency code.
-    pub frequency: Option<u8>,
+    pub frequency: Option<Frequency>,
     /// Unstructured additional information (multiline).
     pub information: Option<String>,
     /// Informational signatories, preserving the nine positional slots.
@@ -248,15 +250,6 @@ fn number(p: &[String], lo: u8, hi: u8) -> Result<u8, Error> {
         .ok_or(Error::Invalid("KIF code"))
 }
 
-/// Validates the lexical representation of a currency.
-fn currency(s: &str) -> Result<String, Error> {
-    if s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase()) {
-        Ok(s.into())
-    } else {
-        Err(Error::Invalid("KIF currency"))
-    }
-}
-
 /// Parses a calendar date with the fixed wire representation.
 fn date(s: &str) -> Result<Date, Error> {
     if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -291,7 +284,7 @@ fn amount(p: &[String]) -> Result<Amount, Error> {
     };
     Ok(Amount {
         value: v.parse()?,
-        currency: currency(c)?,
+        currency: c.parse()?,
     })
 }
 
@@ -326,13 +319,13 @@ impl Body {
         let holder = text(c.next(), 35, false)?;
         let holder_line_2 = c.optional(|p| text(p, 35, false))?;
         let product = c.optional(|p| text(p, 30, false))?;
-        let currency = c.optional(|p| currency(scalar(p)?))?;
+        let currency = c.optional(|p| Ok(scalar(p)?.parse()?))?;
         let opened = c.optional(|p| date(scalar(p)?))?;
         let rates = Rates::read(version, &mut c)?;
         let reference_account = c.optional(Account::decode)?;
         let address = c.optional(Address::decode)?;
-        let delivery = c.optional(|p| number(p, 0, 4))?;
-        let frequency = c.optional(|p| number(p, 1, 6))?;
+        let delivery = c.optional(|p| scalar(p)?.parse())?;
+        let frequency = c.optional(|p| scalar(p)?.parse())?;
         let information = c.optional(|p| text(p, if version <= 5 { 2048 } else { 65536 }, true))?;
         if version == 4 && c.groups.len() < 9 {
             return Err(Error::Invalid("KIF v4 requires nine signatory slots"));
@@ -398,7 +391,7 @@ impl Body {
         }
         check_header("HIKIF", number, reference)?;
         let mut groups = vec![
-            self.account.encode(),
+            self.account.kti_fields(),
             field(Some(self.account_type)),
             field(Some(&self.holder)),
             field(self.holder_line_2.as_ref()),
@@ -410,7 +403,7 @@ impl Body {
         groups.extend([
             self.reference_account
                 .as_ref()
-                .map(Account::encode)
+                .map(Account::kti_fields)
                 .unwrap_or_default(),
             self.address
                 .as_ref()

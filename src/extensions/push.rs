@@ -5,8 +5,9 @@
 
 use sec::Secret;
 
-use super::{DecodePayload, Expiry, JobParameters, end, latin1, optional_scalar, scalar};
+use super::{DecodePayload, Expiry, end, latin1, optional_scalar, scalar};
 use crate::{
+    field::job::JobParameters,
     segments::SegmentPayload,
     wire::{
         ParsedSegment,
@@ -400,7 +401,7 @@ impl SegmentPayload for Hipurs {
     const TYPE: &'static str = "HIPURS";
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(seg)?;
+        self.job.write(seg);
         if !(1..=99).contains(&self.polling_delay) {
             return Err(WriteError::InvalidField("polling delay"));
         }
@@ -452,7 +453,7 @@ impl SegmentPayload for Hiprbs {
     const TYPE: &'static str = "HIPRBS";
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(seg)?;
+        self.job.write(seg);
         seg.deg().de(flag(self.allow_max_entries));
         Ok(())
     }
@@ -480,7 +481,8 @@ macro_rules! common_bpd {
             const TYPE: &'static str = $id;
             const VERSION: u16 = 1;
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                self.job.write(seg)
+                self.job.write(seg);
+                Ok(())
             }
         }
         impl DecodePayload for $name {

@@ -137,7 +137,7 @@ impl Mobile {
             Body::Parameters {
                 header, parameters, ..
             } => {
-                header.write(s)?;
+                header.write(s);
                 if let Parameters::Register(r) | Parameters::Change(r) = parameters {
                     if r.consent_supported.is_some() != (self.version == Version::V2) {
                         return Err(WriteError::InvalidField("parameter version"));

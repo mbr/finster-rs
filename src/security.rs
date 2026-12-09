@@ -14,9 +14,12 @@
 //! tables (C.3.4.4.1 and E.2.3.4.1). The transposed spelling `HIMTLS` in the
 //! F.1 index is not accepted as a wire alias.
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{SegmentWriter, WireText, WriteError},
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment,
+        writer::{WireText, WriteError},
+    },
 };
 
 pub mod envelope;
@@ -114,6 +117,11 @@ pub enum SecurityError {
     Write(#[from] WriteError),
 }
 
+/// Reads a BPD job prefix without interpreting the advertised security class.
+fn read_job(s: &ParsedSegment) -> Result<JobParameters, SecurityError> {
+    JobParameters::read(s).map_err(|_| SecurityError::Field("job parameters"))
+}
+
 /// Checks body cardinality, without traversing already parsed groups.
 fn groups(s: &ParsedSegment, min: usize, max: usize) -> Result<(), SecurityError> {
     if (min != 0 && s.deg(min - 1).is_none()) || s.deg(max).is_some() {
@@ -167,50 +175,4 @@ fn number(s: &ParsedSegment, g: usize, d: usize, max: usize) -> Result<u32, Secu
                 .checked_add(u32::from(c.checked_sub(b'0').filter(|v| *v <= 9)?))
         })
         .ok_or(SecurityError::Field("number"))
-}
-
-/// Describes per-order limits in business parameter segments (Formals D.6).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ParameterHeader {
-    /// Maximum number of orders per message.
-    pub max_orders: u16,
-    /// Minimum number of signatures.
-    pub min_signatures: u16,
-    /// Required HBCI security class (not interpreted for PIN/TAN).
-    pub security_class: u16,
-}
-
-impl ParameterHeader {
-    /// Checks the numeric domains without interpreting the profile.
-    fn validate(&self) -> Result<(), WriteError> {
-        if self.max_orders > 999 || self.min_signatures > 3 || self.security_class > 4 {
-            return Err(WriteError::InvalidField("parameter header"));
-        }
-        Ok(())
-    }
-
-    /// Reads the three scalar groups before any order-specific parameters.
-    pub fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
-        for g in 0..3 {
-            shape(s, g, 1, 1)?;
-        }
-        let header = Self {
-            max_orders: number(s, 0, 0, 3)? as u16,
-            min_signatures: number(s, 1, 0, 1)? as u16,
-            security_class: number(s, 2, 0, 1)? as u16,
-        };
-        header
-            .validate()
-            .map_err(|_| SecurityError::Field("parameter header"))?;
-        Ok(header)
-    }
-
-    /// Writes the parameter prefix after checking all three fields.
-    pub fn write(&self, out: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        for v in [self.max_orders, self.min_signatures, self.security_class] {
-            out.deg().de(v);
-        }
-        Ok(())
-    }
 }

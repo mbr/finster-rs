@@ -1,7 +1,10 @@
 //! Encodes and decodes TAN media inventories and reader information (C.3.1).
 
-use super::{ParameterHeader, SecurityError, groups, number, shape, text};
-use crate::wire::{ParsedSegment, writer::MessageWriter};
+use super::{SecurityError, groups, number, read_job, shape, text};
+use crate::{
+    field::job::JobParameters,
+    wire::{ParsedSegment, writer::MessageWriter},
+};
 
 pub mod medium;
 pub mod reader;
@@ -50,7 +53,7 @@ pub enum Media {
         /// Segment version.
         version: u16,
         /// Common business parameter fields.
-        header: ParameterHeader,
+        header: JobParameters,
     },
     /// Returns the parallel-use policy and matching media.
     Inventory {
@@ -107,7 +110,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Media, SecurityError> {
             groups(s, 3, 3)?;
             Ok(Media::Parameters {
                 version,
-                header: ParameterHeader::decode(s)?,
+                header: read_job(s)?,
             })
         }
         "HITAB" => {
@@ -177,7 +180,6 @@ impl Media {
                     entry.validate(version)?;
                 }
             }
-            Self::Parameters { header, .. } => header.validate().map_err(SecurityError::Write)?,
             _ => {}
         }
         let mut s = match reference {
@@ -200,9 +202,7 @@ impl Media {
                     entry.write(version, &mut s.deg())?;
                 }
             }
-            Self::Parameters { header, .. } => {
-                header.write(&mut s).map_err(SecurityError::Write)?
-            }
+            Self::Parameters { header, .. } => header.write(&mut s),
             Self::Reader(_) => unreachable!(),
         }
         Ok(())

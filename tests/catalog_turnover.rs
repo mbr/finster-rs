@@ -25,9 +25,9 @@ fn formats_repeat_inside_parameter_group() {
     };
     assert_eq!(
         (
-            p.common.max_orders,
-            p.common.min_signatures,
-            p.common.security_class,
+            p.common.max_orders(),
+            p.common.min_signatures(),
+            p.common.security_class as u8,
             p.retention_days
         ),
         (999, 3, 4, 90)
@@ -60,8 +60,8 @@ fn example_account_and_binary_statements() {
         let ReportAccount::InternationalWithGermanCountry(a) = &r.account else {
             panic!("lost E.7 country suffix")
         };
-        assert_eq!(a.iban, "DE06940594210000027227");
-        assert_eq!(a.bic, "TESTDETT421");
+        assert_eq!(a.iban.as_str(), "DE06940594210000027227");
+        assert_eq!(a.bic.as_str(), "TESTDETT421");
         assert_eq!(
             r.descriptor,
             "urn:iso:std:iso:20022:tech:xsd:camt.052.001.02"

@@ -3,8 +3,8 @@
 
 use sec::Secret;
 
-use super::{ParameterHeader, SecurityError, groups, shape, tan::Account, text};
-use crate::wire::ParsedSegment;
+use super::{SecurityError, groups, read_job, shape, tan::Account, text};
+use crate::{field::job::JobParameters, wire::ParsedSegment};
 
 mod encode;
 
@@ -122,7 +122,7 @@ pub enum Body {
         /// Segment number of the `HKVVB` request in the customer message.
         reference: u16,
         /// Common order limits.
-        header: ParameterHeader,
+        header: JobParameters,
         /// Operation-specific parameters.
         parameters: Parameters,
     },
@@ -264,7 +264,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Mobile, SecurityError> {
                 reference: s
                     .reference()
                     .ok_or(SecurityError::Field("HKVVB reference"))?,
-                header: ParameterHeader::decode(s)?,
+                header: read_job(s)?,
                 parameters,
             }
         }

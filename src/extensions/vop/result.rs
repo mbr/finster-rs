@@ -3,6 +3,7 @@
 use super::{an, binary, group, member, opt_member, write_binary};
 use crate::{
     extensions::{DecodePayload, Expiry, end, latin1, optional_scalar},
+    field::Iban,
     segments::SegmentPayload,
     wire::{
         ParsedSegment,
@@ -54,7 +55,7 @@ impl ResultCode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SingleResult {
     /// Recipient account submitted for verification.
-    pub iban: String,
+    pub iban: Iban,
     /// Additional recipient account information.
     pub iban_details: Option<String>,
     /// Suggested recipient name for a close match by name.
@@ -73,7 +74,9 @@ impl SingleResult {
         group(seg, 5, 5, 6)?;
         let text = |i| opt_member(seg, 5, i).map(|v| v.map(latin1));
         Ok(Self {
-            iban: latin1(member(seg, 5, 0)?),
+            iban: latin1(member(seg, 5, 0)?)
+                .parse()
+                .map_err(|_| WriteError::InvalidField("recipient IBAN"))?,
             iban_details: text(1)?,
             differing_name: text(2)?,
             other_identifier: text(3)?,
@@ -92,7 +95,7 @@ impl SingleResult {
         if self.reason.is_some() && self.code != ResultCode::NotApplicable {
             return Err(WriteError::InvalidField("RVNA reason"));
         }
-        out.de(an(&self.iban, 34, "recipient IBAN")?);
+        out.de(an(self.iban.as_str(), 34, "recipient IBAN")?);
         for (value, max, field) in [
             (&self.iban_details, 140, "IBAN information"),
             (&self.differing_name, 140, "differing recipient name"),

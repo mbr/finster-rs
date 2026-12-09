@@ -3,7 +3,7 @@
 use jiff::civil::{Date, Time};
 
 use super::{Error, VirtualDate, cursor::Cursor};
-use crate::wire::writer::WireText;
+use crate::{field::Decimal, wire::writer::WireText};
 
 /// Applies printed octet bounds before interpreting an unescaped value.
 pub(super) fn field<'a>(
@@ -91,12 +91,17 @@ pub(super) fn jn(v: &[u8]) -> Result<bool, Error> {
     }
 }
 
-/// Validates the alphabetic currency representation.
-pub(super) fn cur(v: &[u8]) -> Result<String, Error> {
-    if !v.iter().all(u8::is_ascii_uppercase) {
-        return Err(Error("currency code"));
-    }
-    an(v)
+/// Parses a validated field type from its ASCII representation.
+pub(super) fn parsed<T: std::str::FromStr>(v: &[u8]) -> Result<T, Error> {
+    std::str::from_utf8(v)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .ok_or(Error("invalid scalar"))
+}
+
+/// Parses a named identifier after checking Latin-1 text and padding.
+pub(super) fn parsed_an<T: std::str::FromStr>(v: &[u8]) -> Result<T, Error> {
+    an(v)?.parse().map_err(|_| Error("invalid identifier"))
 }
 
 /// Parses a real local calendar date.
@@ -107,7 +112,7 @@ pub(super) fn dat(v: &[u8]) -> Result<Date, Error> {
 /// Parses a local time with second precision.
 pub(super) fn tim(v: &[u8]) -> Result<Time, Error> {
     // Jiff maps a leap second to 59; do not silently change a wire value.
-    if v.len() != 6 || &v[4..] > b"59" {
+    if v.len() != 6 || &v[4..] > b"59".as_slice() {
         return Err(Error("local time seconds"));
     }
     Time::strptime("%H%M%S", digits(v)?).map_err(|_| Error("local time"))
@@ -130,22 +135,10 @@ pub(super) fn vdat(v: &[u8]) -> Result<VirtualDate, Error> {
 }
 
 /// Applies a strictly positive value restriction to a canonical amount.
-pub(super) fn positive(v: &[u8]) -> Result<String, Error> {
-    if v == b"0," {
+pub(super) fn positive(v: &[u8]) -> Result<Decimal, Error> {
+    let value: Decimal = parsed(v)?;
+    if value.coefficient() == 0 {
         return Err(Error("amount must be positive"));
     }
-    wrt(v)
-}
-
-/// Preserves the exact, comma-delimited canonical decimal representation.
-pub(super) fn wrt(v: &[u8]) -> Result<String, Error> {
-    let comma = v
-        .iter()
-        .position(|&b| b == b',')
-        .ok_or(Error("missing decimal separator"))?;
-    num(&v[..comma])?;
-    if !v[comma + 1..].iter().all(u8::is_ascii_digit) || v.last() == Some(&b'0') {
-        return Err(Error("decimal fraction"));
-    }
-    an(v)
+    Ok(value)
 }

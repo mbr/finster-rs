@@ -1,6 +1,13 @@
 //! Independent HIKIF wire fixtures from FinTS Messages C.2.2 and dictionary D.
 
-use finster::{business::kif::Body, parse_message, wire::ParsedSegment};
+use finster::{
+    business::kif::{
+        Body,
+        codes::{Authority, Delivery, Frequency, InterestMethod, Reinvestment, Role},
+    },
+    parse_message,
+    wire::ParsedSegment,
+};
 
 /// Builds literal fields by one-based wire position, counting the header as one.
 /// Repeated authorizations occupy consecutive positions, not one nested group.
@@ -52,7 +59,7 @@ fn reject(wire: &[u8]) {
 fn legacy_rates_and_fixed_authorizations() {
     check(4, 1, &[(26, "")], None);
     reject(&fixture(4, 1, &[(25, "")]));
-    check(
+    let body = check(
         4,
         99,
         &[
@@ -62,12 +69,21 @@ fn legacy_rates_and_fixed_authorizations() {
             (12, "500,:EUR"),
             (13, "DE89370400440532013000:COBADEFFXXX"),
             (14, "Ben::Weg 7:12345:Berlin"),
+            (15, "0"),
+            (16, "6"),
             (18, "Ann::2:1:75,:EUR:B"),
             (19, "Ben"),
             (27, "Loan"),
             (31, "1000,:EUR"),
         ],
         Some("Loan"),
+    );
+    assert_eq!(body.delivery, Some(Delivery::NoStatement));
+    assert_eq!(body.frequency, Some(Frequency::Annual));
+    let signer = body.signatories[0].as_ref().expect("Ann");
+    assert_eq!(
+        (signer.role, signer.authority),
+        (Some(Role::Agent), Some(Authority::Sole))
     );
 }
 
@@ -100,11 +116,20 @@ fn authorization_boundaries() {
 /// Later rate lists contain flattened records; a scalar rate is used in version five.
 #[test]
 fn rate_layout_changes() {
-    check(
+    let deposit = check(
         5,
         20,
         &[(10, "1,75"), (29, "100,:EUR:20240101:20241231:1,75:A:2")],
         None,
+    )
+    .term_deposit
+    .expect("term deposit");
+    assert_eq!(
+        (deposit.interest_method, deposit.reinvestment),
+        (
+            Some(InterestMethod::Thirty360),
+            Some(Reinvestment::ExtendTerm)
+        )
     );
     let bonus_rates = "1:1:0,:EUR:1,5:2:3:500,:EUR:2,";
     check(

@@ -1,6 +1,7 @@
 """Emit encode methods from the same checked field descriptions used to decode."""
 
 from model import Group, usize
+from semantic import CODE_TYPES
 
 
 def emit_value(codec, value):
@@ -8,6 +9,8 @@ def emit_value(codec, value):
     if isinstance(codec, Group):
         return f"{value}.write_group(g)"
     arg = f"&{value}" if value.startswith("self.") else value
+    if codec.kind in {"iban", "bic", "cur", "ctr"} or codec.kind in CODE_TYPES:
+        return f"g.an({value}.as_str(), {codec.rust_constraints})"
     span = ""
     if codec.kind == "bounded":
         minimum, maximum = codec.rust_bounds
@@ -47,7 +50,7 @@ def encode_record(name, fields, code=None, ver=None):
     body = list(emit_fields(fields, nested=code is None))
     if code is None:
         return [
-            f"impl {name} {{",
+            f"impl WriteGroup for {name} {{",
             "    fn write_group(&self, s: &mut super::encode::Group<'_, '_>) -> Result<(), crate::wire::writer::WriteError> {",
             *("        " + line for line in body),
             "        Ok(())",

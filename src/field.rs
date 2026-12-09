@@ -1,0 +1,268 @@
+//! Data element types shared by handwritten and generated segment codecs.
+//!
+//! [`Decimal`] is an unsigned `wrt`, also used for rates; [`Amount`] pairs it
+//! with a currency for the `btg` group. Neither rounds values to cents. A
+//! debit or credit indicator belongs to the surrounding balance, not the value.
+//!
+//! ```
+//! use finster::field::{Amount, Decimal};
+//!
+//! let fee = Amount {
+//!     value: Decimal::from_parts(125, 3)?,
+//!     currency: "EUR".parse()?,
+//! };
+//! assert_eq!(fee.value.to_string(), "0,125");
+//! # Ok::<(), finster::field::Error>(())
+//! ```
+
+pub mod job;
+
+use std::{fmt, str::FromStr};
+
+use crate::wire::writer::WireText;
+
+/// Identifies a malformed field without retaining its contents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum Error {
+    /// The input is not a canonical unsigned `wrt` value.
+    #[error("invalid FinTS decimal")]
+    Decimal,
+    /// The input is not a three-letter uppercase code.
+    #[error("invalid FinTS currency code")]
+    CurrencyCode,
+    /// The input is not a three-digit code.
+    #[error("invalid FinTS country code")]
+    CountryCode,
+    /// The German bank code is absent or not eight ASCII digits.
+    #[error("invalid German BLZ")]
+    GermanBlz,
+    /// The input is not representable in an IBAN data element.
+    #[error("invalid FinTS IBAN field")]
+    Iban,
+    /// The input is not representable in a BIC data element.
+    #[error("invalid FinTS BIC field")]
+    Bic,
+}
+
+/// An unsigned FinTS `wrt` (Formals B.4), equal to `coefficient / 10^scale`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Decimal {
+    /// Digits of the magnitude without the decimal comma.
+    coefficient: u64,
+    /// Number of decimal places in canonical form.
+    scale: u8,
+}
+
+impl Decimal {
+    /// Constructs an exact magnitude, shortening trailing fractional zeroes.
+    ///
+    /// Returns an error if the shortened value exceeds the `wrt` wire width.
+    pub fn from_parts(mut coefficient: u64, mut scale: u8) -> Result<Self, Error> {
+        if coefficient == 0 {
+            scale = 0;
+        } else {
+            while scale > 0 && coefficient.is_multiple_of(10) {
+                coefficient /= 10;
+                scale -= 1;
+            }
+        }
+        // Fourteen digits fit beside the comma. At least one precedes it.
+        if coefficient >= 100_000_000_000_000 || scale > 13 {
+            return Err(Error::Decimal);
+        }
+        Ok(Self { coefficient, scale })
+    }
+
+    /// Returns the integer coefficient at this decimal's scale.
+    pub fn coefficient(self) -> u64 {
+        self.coefficient
+    }
+
+    /// Returns the number of decimal places.
+    pub fn scale(self) -> u8 {
+        self.scale
+    }
+}
+
+impl FromStr for Decimal {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (whole, fraction) = s.split_once(',').ok_or(Error::Decimal)?;
+        if s.len() > 15
+            || whole.is_empty()
+            || (whole.len() > 1 && whole.starts_with('0'))
+            || fraction.ends_with('0')
+            || !whole
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|b| b.is_ascii_digit())
+        {
+            return Err(Error::Decimal);
+        }
+        let coefficient = whole
+            .bytes()
+            .chain(fraction.bytes())
+            .fold(0, |n, b| n * 10 + u64::from(b - b'0'));
+        Ok(Self {
+            coefficient,
+            scale: fraction.len() as u8,
+        })
+    }
+}
+
+impl fmt::Display for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.scale == 0 {
+            return write!(f, "{},", self.coefficient);
+        }
+        let divisor = 10u64.pow(self.scale.into());
+        write!(
+            f,
+            "{},{:0width$}",
+            self.coefficient / divisor,
+            self.coefficient % divisor,
+            width = usize::from(self.scale)
+        )
+    }
+}
+
+/// Defines a fixed-width ASCII code with no registry lookup.
+macro_rules! code {
+    ($(#[$doc:meta])* $name:ident, $check:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name([u8; 3]);
+
+        impl $name {
+            /// Borrows the three-character wire representation.
+            pub fn as_str(&self) -> &str {
+                std::str::from_utf8(&self.0).expect("validated ASCII code")
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = Error;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                let bytes: [u8; 3] = s.as_bytes().try_into().map_err(|_| Error::$name)?;
+                if !bytes.iter().all(u8::$check) {
+                    return Err(Error::$name);
+                }
+                Ok(Self(bytes))
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+code!(
+    /// A FinTS `cur`: three uppercase ASCII letters (Formals B.4).
+    CurrencyCode, is_ascii_uppercase
+);
+code!(
+    /// A FinTS `ctr`: three ASCII digits, including any leading zeroes.
+    CountryCode, is_ascii_digit
+);
+
+impl CountryCode {
+    /// Germany's FinTS country code (`280`, not modern ISO 3166-1 `276`).
+    pub const GERMANY: Self = Self(*b"280");
+}
+
+/// A FinTS institution identifier (`kik` version 1).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct BankId {
+    /// Country whose national identification scheme applies.
+    pub country: CountryCode,
+    /// National bank code, if supplied; leading zeroes are significant.
+    pub code: Option<String>,
+}
+
+impl BankId {
+    /// Requires an eight-digit BLZ for Germany; other countries pass unchanged.
+    ///
+    /// Use only in profiles requiring the German BLZ convention. This does
+    /// not check other countries' rules or the general `an` repertoire.
+    pub fn validate_german_blz(&self) -> Result<(), Error> {
+        if self.country == CountryCode::GERMANY
+            && !self
+                .code
+                .as_deref()
+                .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(Error::GermanBlz);
+        }
+        Ok(())
+    }
+}
+
+/// A domestic account or custody account at a financial institution.
+///
+/// The enclosing segment version determines how these fields are laid out.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct NationalAccount {
+    /// Bank-assigned account number, retaining leading zeros.
+    pub number: String,
+    /// Qualifier for accounts sharing a number, if assigned.
+    pub subaccount: Option<String>,
+    /// Servicing institution.
+    pub bank: BankId,
+}
+
+/// An unsigned magnitude denominated in a currency, without quantization.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Amount {
+    /// Magnitude in units of the currency.
+    pub value: Decimal,
+    /// Currency of the amount.
+    pub currency: CurrencyCode,
+}
+
+/// Defines a bounded identifier under FinTS `an` rules, not ISO validation.
+macro_rules! identifier {
+    ($(#[$doc:meta])* $name:ident, $max:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name(String);
+
+        impl $name {
+            /// Borrows the unescaped data element text.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = Error;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                if s.trim_matches(' ') != s {
+                    return Err(Error::$name);
+                }
+                WireText::an_required(s, $max, stringify!($name)).map_err(|_| Error::$name)?;
+                Ok(Self(s.to_owned()))
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+identifier!(
+    /// A FinTS IBAN field (`an ..34`), without ISO or checksum validation.
+    Iban, 34
+);
+identifier!(
+    /// A FinTS BIC field (`an ..11`), without ISO structure validation.
+    Bic, 11
+);

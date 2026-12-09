@@ -3,7 +3,7 @@
 import csv
 import json
 
-from compile import Compiler, HERE, INVENTORY, repair_definitions
+from compile import HERE, INVENTORY, Compiler, repair_definitions
 from model import Group
 
 
@@ -31,19 +31,19 @@ def scalar(codec, seed, sparse):
     if kind == "bin":
         n = max(lo, min(hi, 0 if sparse else 5))
         return f"@{n}@" + ("+:'?@" * ((n + 4) // 5))[:n]
-    if kind in {"an", "txt"}:
+    if kind in {"an", "txt", "iban", "bic"}:
         return chr(ord("A") + seed % 26) * max(lo, 1)
-    if kind in {"dig", "num"}:
+    if kind in {"dig", "num", "ctr"}:
         return digit * max(lo, 1)
-    return dict(
-        dat="20000229",
-        tim="235959",
-        vdat="20000231",
-        jn="JN"[seed % 2],
-        cur="XXX",
-        wrt=digit + ",1",
-        positive=digit + ",1",
-    )[kind]
+    return {
+        "dat": "20000229",
+        "tim": "235959",
+        "vdat": "20000231",
+        "jn": "JN"[seed % 2],
+        "cur": "XXX",
+        "wrt": digit + ",1",
+        "positive": digit + ",1",
+    }[kind]
 
 
 def positions(fields, groups, seed, sparse, segment=False):

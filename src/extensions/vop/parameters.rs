@@ -2,7 +2,8 @@
 
 use super::{an, group, member, number};
 use crate::{
-    extensions::{DecodePayload, JobParameters, end, latin1},
+    extensions::{DecodePayload, end, latin1},
+    field::job::JobParameters,
     segments::SegmentPayload,
     wire::{
         ParsedSegment,
@@ -84,7 +85,7 @@ impl SegmentPayload for Hivpps {
     const VERSION: u16 = 1;
 
     fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out)?;
+        self.job.write(out);
         if self.max_transactions > 9_999_999 {
             return Err(WriteError::InvalidField("maximum opt-in transactions"));
         }
@@ -142,7 +143,8 @@ impl SegmentPayload for Hivpas {
     const VERSION: u16 = 1;
 
     fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out)
+        self.job.write(out);
+        Ok(())
     }
 }
 
@@ -171,7 +173,7 @@ impl SegmentPayload for Hivoos {
     const VERSION: u16 = 1;
 
     fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out)?;
+        self.job.write(out);
         let mut params = out.deg();
         params.de(jn(self.structured_disclosure));
         write_orders(&mut params, &self.payment_orders)
@@ -195,7 +197,8 @@ mod tests {
 
     use super::{Hivoos, Hivpas, Hivpps, ReportDelivery};
     use crate::{
-        extensions::{DecodePayload, JobParameters, decode},
+        extensions::{DecodePayload, decode},
+        field::job::{JobParameters, SecurityClass},
         segments::Segment,
         wire::writer::MessageWriter,
     };
@@ -213,11 +216,8 @@ mod tests {
     /// Checks scalar prefixes, escaped URNs and repeated fields within a DEG.
     #[test]
     fn parameter_fixtures() {
-        let job = JobParameters {
-            max_jobs: 999,
-            min_signatures: 3,
-            security_class: 4,
-        };
+        let job = JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
+            .expect("valid limits");
         fixture(Hivpas { job }, b"HIVPAS:2:1+999+3+4'");
         fixture(
             Hivoos {

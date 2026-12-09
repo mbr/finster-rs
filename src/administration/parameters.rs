@@ -3,9 +3,14 @@
 //! The account extension is carried as text; its JSON content, the bank's
 //! authorization decisions and dialog-dependent conditions are not evaluated.
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText, WriteError},
+use std::{fmt, str::FromStr};
+
+use crate::{
+    field::{Amount, BankId, CurrencyCode, Iban, NationalAccount},
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, WireText, WriteError},
+    },
 };
 
 /// Errors validating a parameter segment. Values are never logged.
@@ -20,15 +25,6 @@ pub enum ParameterError {
     /// The common segment header could not be written.
     #[error("invalid parameter segment header")]
     Header(#[source] WriteError),
-}
-
-/// Identifies a financial institution (`kik`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BankId {
-    /// Three-digit numeric country code, retaining leading zeros.
-    pub country: String,
-    /// National bank code where the country uses one.
-    pub code: Option<String>,
 }
 
 /// General bank parameters (`HIBPA:3`).
@@ -78,24 +74,55 @@ pub struct UserParameters {
     pub extension: Option<String>,
 }
 
-/// National account identification (`ktv`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AccountId {
-    /// Account or custody account number.
-    pub number: String,
-    /// Additional qualifier distinguishing accounts with the same number.
-    pub subaccount: Option<String>,
-    /// Servicing institution.
-    pub bank: BankId,
+/// Period covered by an account or transaction limit (Formals E.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LimitKind {
+    /// Limit per individual order.
+    SingleOrder,
+    /// Limit per day.
+    Daily,
+    /// Limit per week.
+    Weekly,
+    /// Limit per month.
+    Monthly,
+    /// Limit over a rolling number of days.
+    Rolling,
+}
+
+impl FromStr for LimitKind {
+    type Err = ParameterError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "E" => Ok(Self::SingleOrder),
+            "T" => Ok(Self::Daily),
+            "W" => Ok(Self::Weekly),
+            "M" => Ok(Self::Monthly),
+            "Z" => Ok(Self::Rolling),
+            _ => Err(ParameterError::Invalid("limit kind")),
+        }
+    }
+}
+
+impl fmt::Display for LimitKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::SingleOrder => "E",
+            Self::Daily => "T",
+            Self::Weekly => "W",
+            Self::Monthly => "M",
+            Self::Rolling => "Z",
+        })
+    }
 }
 
 /// Limit applied to the account or an authorized transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Limit {
     /// Period code: `E`, `T`, `W`, `M` or `Z`.
-    pub kind: String,
+    pub kind: LimitKind,
     /// Exact FinTS decimal and currency, when specified.
-    pub amount: Option<(String, String)>,
+    pub amount: Option<Amount>,
     /// Number of days for a rolling limit.
     pub days: Option<u16>,
 }
@@ -115,15 +142,15 @@ pub struct Permission {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountParameters {
     /// National account identification, absent for non-account transactions.
-    pub account: Option<AccountId>,
+    pub account: Option<NationalAccount>,
     /// International account number.
-    pub iban: Option<String>,
+    pub iban: Option<Iban>,
     /// Customer identifier.
     pub customer_id: String,
     /// Bank's account classification.
     pub account_type: Option<u16>,
     /// Account currency.
-    pub currency: Option<String>,
+    pub currency: Option<CurrencyCode>,
     /// Primary holder name.
     pub holder: String,
     /// Additional holder name.
@@ -206,7 +233,9 @@ fn group(seg: &ParsedSegment, i: usize, max: usize) -> Result<Group> {
 /// Reads the bank identifier at an offset within a possibly nested group.
 fn bank_id(g: &[String], offset: usize) -> Result<BankId> {
     Ok(BankId {
-        country: req(g, offset, "country")?,
+        country: req(g, offset, "country")?
+            .parse()
+            .map_err(|_| ParameterError::Invalid("country"))?,
         code: opt(g, offset + 1),
     })
 }
@@ -219,11 +248,16 @@ fn limit(g: &[String], i: usize) -> Result<Option<Limit>> {
     };
     let amount = match (opt(g, i + 1), opt(g, i + 2)) {
         (None, None) => None,
-        (Some(v), Some(c)) => Some((v, c)),
+        (Some(v), Some(c)) => Some(Amount {
+            value: v
+                .parse()
+                .map_err(|_| ParameterError::Invalid("limit amount"))?,
+            currency: c.parse().map_err(|_| ParameterError::Invalid("currency"))?,
+        }),
         _ => return Err(ParameterError::Invalid("limit amount")),
     };
     Ok(Some(Limit {
-        kind,
+        kind: kind.parse()?,
         amount,
         days: num(g, i + 3)?,
     }))
@@ -293,7 +327,7 @@ impl ParameterData {
                 3,
                 vec![
                     one(b.bpd_version),
-                    b.bank.fields(),
+                    bank_fields(&b.bank),
                     one(&b.name),
                     one(b.max_transactions),
                     b.languages.iter().map(ToString::to_string).collect(),
@@ -339,7 +373,7 @@ impl ParameterData {
     fn validate(&self) -> Result<()> {
         match self {
             Self::Bank(b) => {
-                b.bank.validate()?;
+                validate_bank(&b.bank)?;
                 an(&b.name, 60, "bank name")?;
                 check(
                     b.bpd_version <= 999 && b.max_transactions <= 999,
@@ -396,74 +430,38 @@ fn optional_an(s: &Option<String>, max: usize, field: &'static str) -> Result<()
     s.as_ref().map_or(Ok(()), |s| an(s, max, field))
 }
 
-/// Checks the shape of an ISO alphabetic currency code.
-fn currency(s: &str) -> Result<()> {
-    check(
-        s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase()),
-        "currency",
-    )
+/// Checks `kik` fields, including the German BLZ profile.
+fn validate_bank(bank: &BankId) -> Result<()> {
+    bank.validate_german_blz()
+        .map_err(|_| ParameterError::Invalid("BLZ"))?;
+    optional_an(&bank.code, 30, "bank code")
 }
 
-impl BankId {
-    /// Checks `kik` fields, including the German BLZ profile.
-    fn validate(&self) -> Result<()> {
-        check(
-            self.country.len() == 3 && self.country.bytes().all(|b| b.is_ascii_digit()),
-            "country",
-        )?;
-        if self.country == "280" {
-            check(
-                self.code
-                    .as_ref()
-                    .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit())),
-                "BLZ",
-            )?;
-        }
-        optional_an(&self.code, 30, "bank code")
-    }
-    /// Builds the country and national code components.
-    fn fields(&self) -> Group {
-        let mut g = one(&self.country);
-        g.extend(optional(self.code.as_ref()));
-        g
-    }
+/// Builds the country and national code components.
+fn bank_fields(bank: &BankId) -> Group {
+    let mut g = one(bank.country);
+    g.extend(optional(bank.code.as_ref()));
+    g
 }
 
 impl Limit {
-    /// Checks the period-specific fields and canonical FinTS decimal.
+    /// Checks the period-specific amount and day count.
     fn validate(&self) -> Result<()> {
         check(
-            matches!(self.kind.as_str(), "E" | "T" | "W" | "M" | "Z"),
-            "limit kind",
+            self.amount.is_none() || self.kind != LimitKind::Rolling,
+            "limit amount",
         )?;
-        if let Some((v, c)) = &self.amount {
-            check(
-                self.kind != "Z"
-                    && v.len() <= 15
-                    && v.split_once(',').is_some_and(|(whole, frac)| {
-                        !whole.is_empty()
-                            && (whole == "0" || !whole.starts_with('0'))
-                            && !frac.ends_with('0')
-                            && whole
-                                .bytes()
-                                .chain(frac.bytes())
-                                .all(|b| b.is_ascii_digit())
-                    }),
-                "limit amount",
-            )?;
-            currency(c)?;
-        }
         check(
             self.days
-                .is_none_or(|d| self.kind == "Z" && (1..=999).contains(&d)),
+                .is_none_or(|d| self.kind == LimitKind::Rolling && (1..=999).contains(&d)),
             "limit days",
         )
     }
     /// Builds the positional kind, amount and optional rolling period.
     fn fields(&self) -> Group {
-        let mut g = one(&self.kind);
-        if let Some((v, c)) = &self.amount {
-            g.extend([v.clone(), c.clone()]);
+        let mut g = one(self.kind);
+        if let Some(amount) = &self.amount {
+            g.extend([amount.value.to_string(), amount.currency.to_string()]);
         }
         if let Some(d) = self.days {
             g.resize(3, String::new());
@@ -482,7 +480,7 @@ impl AccountParameters {
         let account = if g.is_empty() {
             None
         } else {
-            Some(AccountId {
+            Some(NationalAccount {
                 number: req(&g, 0, "account number")?,
                 subaccount: opt(&g, 1),
                 bank: bank_id(&g, 2)?,
@@ -510,12 +508,19 @@ impl AccountParameters {
                 .map(|s| {
                     // E.3 permits dropping the 35th character from legacy IBANs.
                     an(&s, 35, "IBAN")?;
-                    Ok(s.chars().take(34).collect())
+                    s.chars()
+                        .take(34)
+                        .collect::<String>()
+                        .parse()
+                        .map_err(|_| ParameterError::Invalid("IBAN"))
                 })
                 .transpose()?,
             customer_id: req(&scalar(2)?, 0, "customer ID")?,
             account_type: num(&scalar(3)?, 0)?,
-            currency: opt(&scalar(4)?, 0),
+            currency: opt(&scalar(4)?, 0)
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| ParameterError::Invalid("currency"))?,
             holder: req(&scalar(5)?, 0, "account holder")?,
             holder2: opt(&scalar(6)?, 0),
             product: opt(&scalar(7)?, 0),
@@ -529,17 +534,13 @@ impl AccountParameters {
         if let Some(a) = &self.account {
             an(&a.number, 30, "account number")?;
             optional_an(&a.subaccount, 30, "subaccount")?;
-            a.bank.validate()?;
+            validate_bank(&a.bank)?;
         }
-        optional_an(&self.iban, 34, "IBAN")?;
         an(&self.customer_id, 30, "customer ID")?;
         check(
             self.account_type.is_none_or(|v| (1..=99).contains(&v)),
             "account type",
         )?;
-        if let Some(c) = &self.currency {
-            currency(c)?;
-        }
         an(&self.holder, 35, "account holder")?;
         optional_an(&self.holder2, 35, "account holder")?;
         optional_an(&self.product, 30, "account product")?;
@@ -564,7 +565,7 @@ impl AccountParameters {
                 .as_ref()
                 .map(|a| {
                     let mut g = vec![a.number.clone(), a.subaccount.clone().unwrap_or_default()];
-                    g.extend(a.bank.fields());
+                    g.extend(bank_fields(&a.bank));
                     g
                 })
                 .unwrap_or_default(),

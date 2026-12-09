@@ -1,14 +1,18 @@
 //! Literal Formals administrative segment fixtures, independent of the codec.
 
 use finster::{
-    administration::misc::{Access, Bank, Misc, MiscError},
+    administration::misc::{Access, Misc, MiscError},
+    field::{
+        BankId,
+        job::{JobParameters, SecurityClass},
+    },
     parse_message,
 };
 
 /// Domestic institution used in the Formals H.2 examples.
-fn bank() -> Bank {
-    Bank {
-        country: "280".into(),
+fn bank() -> BankId {
+    BankId {
+        country: "280".parse().expect("country"),
         code: Some("10020030".into()),
     }
 }
@@ -102,11 +106,9 @@ fn communication_access() {
         b"HKKOM:2:4++280:10020030++weiter??'",
     );
     fixture(
-        Misc::CommunicationParameters {
-            maximum: 1,
-            signatures: 0,
-            security: 0,
-        },
+        Misc::CommunicationParameters(
+            JobParameters::new(1, 0, SecurityClass::NoService).expect("valid limits"),
+        ),
         11,
         Some(5),
         b"HIKOMS:11:4:5+1+0+0'",

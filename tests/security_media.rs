@@ -61,9 +61,9 @@ fn inventory_parameters() {
         };
         assert_eq!(
             (
-                header.max_orders,
-                header.min_signatures,
-                header.security_class
+                header.max_orders(),
+                header.min_signatures(),
+                header.security_class as u8
             ),
             (123, 3, 4)
         );

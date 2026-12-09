@@ -11,6 +11,7 @@ use crate::wire::{
     writer::{MessageWriter, WriteError},
 };
 
+pub mod codes;
 mod cursor;
 mod encode;
 pub mod layouts;

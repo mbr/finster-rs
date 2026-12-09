@@ -3,7 +3,10 @@
 
 use std::{fmt, str::FromStr};
 
-use crate::business::{Error, value::Value};
+use crate::{
+    business::Error,
+    field::{CurrencyCode, Decimal},
+};
 
 /// Describes how the bank applies a rate schedule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,19 +73,11 @@ impl fmt::Display for CreditInterestKind {
 }
 
 /// Parses a populated component, treating an empty slot as absent.
-fn optional<T: FromStr<Err = Error>>(s: &str) -> Result<Option<T>, Error> {
-    (!s.is_empty()).then(|| s.parse()).transpose()
-}
-
-/// Reads an independently optional three-letter `cur` field.
-fn currency(s: &str) -> Result<Option<String>, Error> {
-    if s.is_empty() {
-        Ok(None)
-    } else if s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase()) {
-        Ok(Some(s.to_owned()))
-    } else {
-        Err(Error::Invalid("invalid interest currency"))
-    }
+fn optional<T: FromStr>(s: &str) -> Result<Option<T>, Error>
+where
+    Error: From<T::Err>,
+{
+    Ok((!s.is_empty()).then(|| s.parse()).transpose()?)
 }
 
 /// Keeps the slot of an absent component.
@@ -96,15 +91,15 @@ pub struct OverdraftRate {
     /// Rate schedule classification.
     pub schedule: Option<RateSchedule>,
     /// Limit to which the rates apply.
-    pub credit_limit: Option<Value>,
+    pub credit_limit: Option<Decimal>,
     /// Currency of the limit.
-    pub currency: Option<String>,
+    pub currency: Option<CurrencyCode>,
     /// Combined debit and excess overdraft rate.
-    pub total_rate: Option<Value>,
+    pub total_rate: Option<Decimal>,
     /// Debit rate component (`Sollueberziehungszins`).
-    pub debit_rate: Option<Value>,
+    pub debit_rate: Option<Decimal>,
     /// Excess overdraft rate component.
-    pub overdraft_rate: Option<Value>,
+    pub overdraft_rate: Option<Decimal>,
 }
 
 impl OverdraftRate {
@@ -116,7 +111,7 @@ impl OverdraftRate {
         Ok(Self {
             schedule: optional(schedule)?,
             credit_limit: optional(limit)?,
-            currency: currency(cur)?,
+            currency: optional(cur)?,
             total_rate: optional(total)?,
             debit_rate: optional(debit)?,
             overdraft_rate: optional(overdraft)?,
@@ -144,11 +139,11 @@ pub struct BonusInterestRate {
     /// Rate schedule classification.
     pub schedule: Option<RateSchedule>,
     /// Lower bound for application of the rate.
-    pub threshold: Option<Value>,
+    pub threshold: Option<Decimal>,
     /// Currency of the threshold.
-    pub currency: Option<String>,
+    pub currency: Option<CurrencyCode>,
     /// Interest paid on the balance.
-    pub rate: Option<Value>,
+    pub rate: Option<Decimal>,
 }
 
 impl BonusInterestRate {
@@ -161,7 +156,7 @@ impl BonusInterestRate {
             kind: optional(kind)?,
             schedule: optional(schedule)?,
             threshold: optional(threshold)?,
-            currency: currency(cur)?,
+            currency: optional(cur)?,
             rate: optional(rate)?,
         })
     }
@@ -184,11 +179,11 @@ pub struct DebitInterestRate {
     /// Rate schedule classification.
     pub schedule: Option<RateSchedule>,
     /// Credit line to which this rate applies.
-    pub credit_limit: Option<Value>,
+    pub credit_limit: Option<Decimal>,
     /// Currency of the credit line.
-    pub currency: Option<String>,
+    pub currency: Option<CurrencyCode>,
     /// Debit rate charged on the credit line.
-    pub rate: Option<Value>,
+    pub rate: Option<Decimal>,
 }
 
 impl DebitInterestRate {
@@ -200,7 +195,7 @@ impl DebitInterestRate {
         Ok(Self {
             schedule: optional(schedule)?,
             credit_limit: optional(limit)?,
-            currency: currency(cur)?,
+            currency: optional(cur)?,
             rate: optional(rate)?,
         })
     }

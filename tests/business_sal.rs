@@ -1,7 +1,8 @@
 //! Balance inquiry fixtures from FinTS Messages C.2.1.2 and Formals H.2.2.
 
 use finster::{
-    business::{sal::Sal, value::Value},
+    business::sal::{Account, BalanceAccount, Sal},
+    field::{BankId, CountryCode, Decimal, NationalAccount},
     parse_message,
     wire::{ParsedSegment, serialize_segments},
 };
@@ -50,7 +51,7 @@ fn request_layouts() {
         ),
     ] {
         let Sal::Request {
-            version,
+            account,
             all_accounts,
             max_entries,
             continuation,
@@ -60,10 +61,38 @@ fn request_layouts() {
             panic!("expected a request")
         };
         assert_eq!(
-            (version, all_accounts, max_entries, continuation.as_deref()),
+            (
+                account.version(),
+                all_accounts,
+                max_entries,
+                continuation.as_deref()
+            ),
             expected
         );
     }
+}
+
+/// Builds a modern request using only domestic identifiers and a free-form token.
+#[test]
+fn constructs_domestic_kti_request() {
+    let request = Sal::Request {
+        account: BalanceAccount::V7(Account::National(NationalAccount {
+            number: "0123".into(),
+            subaccount: None,
+            bank: BankId {
+                country: CountryCode::GERMANY,
+                code: Some("10020030".into()),
+            },
+        })),
+        all_accounts: false,
+        max_entries: None,
+        continuation: Some("next+page".into()),
+    };
+    let raw = request.encode(3, None).expect("domestic KTI");
+    assert_eq!(
+        serialize_segments(&[raw]),
+        b"HKSAL:3:7+::0123::280:10020030+N++next?+page'"
+    );
 }
 
 /// Covers the published example, a sparse credit card and the new final amount.
@@ -74,8 +103,9 @@ fn response_layouts() {
         (b"HISAL:5:7:3+DE89370400440532013000:COBADEFFXXX+Kreditkarte+CHF+D:45,67:CHF:20240229+++++++20240315'".as_slice(), (7, (4567, 2), None, None)),
         (GARNISHABLE_RESPONSE, (8, (800, 0), None, Some((1234, 2)))),
     ] {
-        let Sal::Response { version, data } = check_fixture(fixture) else { panic!("expected a response") };
-        let parts = |v: Value| (v.coefficient(), v.scale());
+        let Sal::Response { data } = check_fixture(fixture) else { panic!("expected a response") };
+        let version = data.account.version();
+        let parts = |v: Decimal| (v.coefficient(), v.scale());
         assert_eq!((version, parts(data.booked.amount.value), data.pending.as_ref().map(|b| parts(b.amount.value)), data.attachable.as_ref().map(|a| parts(a.value))), expected);
     }
 }
@@ -90,9 +120,7 @@ fn parameter_layouts() {
     ] {
         let Sal::Parameters {
             version,
-            max_orders,
-            min_signatures,
-            security_class,
+            job,
             entry_count_allowed,
         } = check_fixture(fixture)
         else {
@@ -101,9 +129,9 @@ fn parameter_layouts() {
         assert_eq!(
             (
                 version,
-                max_orders,
-                min_signatures,
-                security_class,
+                job.max_orders(),
+                job.min_signatures(),
+                job.security_class as u8,
                 entry_count_allowed
             ),
             expected
@@ -155,7 +183,7 @@ fn exact_monetary_values() {
         ("99999999999999,", 99_999_999_999_999, 0),
         ("0,", 0, 0),
     ] {
-        let value: Value = wire.parse().expect("canonical magnitude");
+        let value: Decimal = wire.parse().expect("canonical magnitude");
         assert_eq!((value.coefficient(), value.scale()), (coefficient, scale));
         assert_eq!(value.to_string(), wire);
     }
@@ -169,7 +197,7 @@ fn exact_monetary_values() {
         "1.5",
         "0,00000000000001",
     ] {
-        assert!(invalid.parse::<Value>().is_err(), "accepted {invalid}");
+        assert!(invalid.parse::<Decimal>().is_err(), "accepted {invalid}");
     }
 }
 
@@ -195,6 +223,6 @@ fn edits_and_validates_the_booked_amount() {
     let Sal::Response { data, .. } = &mut sal else {
         unreachable!()
     };
-    data.booked.amount.currency = "JPY".into();
+    data.booked.amount.currency = "JPY".parse().expect("currency");
     assert!(sal.encode(4, Some(3)).is_err());
 }

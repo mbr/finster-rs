@@ -1,9 +1,10 @@
 //! CAMT turnover layouts from FinTS 3.0 Messages, B.3.2 and C.2.3.1.1.
 //! Statement documents are transparent binary fields; XML is not interpreted.
 
-use super::{CatalogError, bpd::CommonParameters};
+use super::CatalogError;
 use crate::{
     business::sal::{Account, International},
+    field::job::JobParameters,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment, RawDe,
         writer::{MessageWriter, SegmentWriter, WireText},
@@ -14,7 +15,7 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CamtParameters {
     /// Order and security limits for this operation.
-    pub common: CommonParameters,
+    pub common: JobParameters,
     /// Number of days of available history.
     pub retention_days: u16,
     /// Whether a request may limit the number of entries.
@@ -139,7 +140,7 @@ impl CamtParameters {
             return Err(CatalogError);
         }
         let result = Self {
-            common: CommonParameters::decode_prefix(s)?,
+            common: JobParameters::read(s).map_err(|_| CatalogError)?,
             retention_days: number(&days.0, 4)?,
             permits_entry_limit: flag(limit)?,
             permits_all_accounts: flag(all)?,
@@ -155,7 +156,7 @@ impl CamtParameters {
     /// Emits all format descriptors within the parameter group.
     fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
         self.validate()?;
-        self.common.write_prefix(s)?;
+        self.common.write(s);
         let yn = |b| if b { b"J".as_slice() } else { b"N".as_slice() };
         let mut group = s.deg();
         group
@@ -179,8 +180,8 @@ impl ReportAccount {
             && bank.0.is_empty()
         {
             return Ok(Self::InternationalWithGermanCountry(International {
-                iban: text(&iban.0, 34)?,
-                bic: text(&bic.0, 11)?,
+                iban: text(&iban.0, 34)?.parse().map_err(|_| CatalogError)?,
+                bic: text(&bic.0, 11)?.parse().map_err(|_| CatalogError)?,
             }));
         }
         Ok(Self::Standard(
@@ -198,8 +199,8 @@ impl ReportAccount {
                 }
             }
             Self::InternationalWithGermanCountry(a) => {
-                g.de(an(&a.iban, 34)?)
-                    .de(an(&a.bic, 11)?)
+                g.de(an(a.iban.as_str(), 34)?)
+                    .de(an(a.bic.as_str(), 11)?)
                     .de(b"".as_slice())
                     .de(b"".as_slice())
                     .de(b"280".as_slice())

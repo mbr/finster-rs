@@ -1,8 +1,9 @@
 //! Wire fixtures for the single-payment tables of the FinTS 3.0 GV volume.
 
 use finster::{
-    business::sal::{Account, International, National},
+    business::sal::{Account, International},
     catalog::sepa::{Order, Sepa},
+    field::{BankId, NationalAccount},
     parse_message,
     wire::ParsedSegment,
 };
@@ -19,17 +20,19 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 #[test]
 fn single_order_tables() {
     let order = Order {
-        account: Account {
-            international: Some(International {
-                iban: "DE89370400440532013000".into(),
-                bic: "COBADEFFXXX".into(),
-            }),
-            national: Some(National {
+        account: Account::Both {
+            international: International {
+                iban: "DE89370400440532013000".parse().expect("IBAN"),
+                bic: "COBADEFFXXX".parse().expect("BIC"),
+            },
+            national: NationalAccount {
                 number: "0532013000".into(),
                 subaccount: None,
-                country: "280".into(),
-                bank: Some("37040044".into()),
-            }),
+                bank: BankId {
+                    country: "280".parse().expect("country"),
+                    code: Some("37040044".into()),
+                },
+            },
         },
         descriptor: "urn:iso:test".into(),
         document: b"A+'\xff@".to_vec(),
@@ -89,7 +92,7 @@ fn optional_kti_slots_and_latin1_length() {
     let Some(Sepa::Hkcse1(mut order)) = Sepa::decode(&segment(wire)).expect("decode") else {
         panic!("expected scheduled order");
     };
-    assert!(order.account.international.is_none());
+    assert!(matches!(order.account, Account::National(_)));
     assert_eq!(order.descriptor, "\u{e4}");
     assert_eq!(
         Sepa::Hkcse1(order.clone()).encode(3, None).expect("encode"),

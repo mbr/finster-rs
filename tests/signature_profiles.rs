@@ -129,7 +129,9 @@ fn rejects_invalid_signature_headers() {
             s.security_datetime.datetime = date(-1, 1, 1).at(0, 0, 0, 0)
         }),
         ("key type", |s| s.key_name.key_type = KeyType::Encryption),
-        ("country", |s| s.key_name.country = "28a".into()),
+        ("country", |s| {
+            s.key_name.country = "056".parse().expect("country")
+        }),
         ("German BLZ", |s| s.key_name.bank_code = "1002003A".into()),
         ("user id", |s| s.key_name.user_id = "a".repeat(31)),
         ("key number", |s| s.key_name.key_num = 1000),

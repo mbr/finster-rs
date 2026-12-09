@@ -7,7 +7,8 @@
 use jiff::civil::{Date, Time};
 
 use crate::{
-    business::{Error, check_header, reject_binary, value::Value},
+    business::{Error, check_header, reject_binary},
+    field::{Amount, BankId, Bic, CurrencyCode, Iban, NationalAccount, job::JobParameters},
     wire::{ParsedSegment, RawDe, RawDeg, RawSegment, writer::WireText},
 };
 
@@ -24,44 +25,59 @@ pub const LAYOUTS: &[(&str, u16)] = &[
     ("HISALS", 8),
 ];
 
-/// A domestic account and its institution (`ktv`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct National {
-    /// Bank-assigned account or custody number.
-    pub number: String,
-    /// Bank-assigned disambiguator, when specified in UPD.
-    pub subaccount: Option<String>,
-    /// Three-digit FinTS country code.
-    pub country: String,
-    /// National institution identifier, if used by the country.
-    pub bank: Option<String>,
-}
-
 /// An account's international identifiers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct International {
     /// International bank account number.
-    pub iban: String,
+    pub iban: Iban,
     /// Institution identifier.
-    pub bic: String,
+    pub bic: Bic,
 }
 
 /// Identifiers of a single account (`ktv` or `kti`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Account {
-    /// National details, mandatory in version 6.
-    pub national: Option<National>,
-    /// International details, allowed from version 7 onward.
-    pub international: Option<International>,
+pub enum Account {
+    /// National details only, including in an international layout.
+    National(NationalAccount),
+    /// International details only.
+    International(International),
+    /// Both sets of identifiers in a single group.
+    Both {
+        /// International identifiers.
+        international: International,
+        /// Domestic identifiers.
+        national: NationalAccount,
+    },
 }
 
-/// Unsigned amount with exact decimal precision (`btg`).
+/// Account and wire layout of a balance enquiry or report.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Amount {
-    /// Canonical unsigned decimal with a mandatory comma (`wrt`).
-    pub value: Value,
-    /// Three-letter uppercase currency code.
-    pub currency: String,
+pub enum BalanceAccount {
+    /// Domestic layout.
+    V6(NationalAccount),
+    /// Version seven `kti` layout.
+    V7(Account),
+    /// Version eight `kti` layout.
+    V8(Account),
+}
+
+impl BalanceAccount {
+    /// Returns the segment version selected by this layout.
+    pub fn version(&self) -> u16 {
+        match self {
+            Self::V6(_) => 6,
+            Self::V7(_) => 7,
+            Self::V8(_) => 8,
+        }
+    }
+
+    /// Writes identifiers at the offsets defined by this layout.
+    fn encode(&self) -> Result<RawDeg, Error> {
+        match self {
+            Self::V6(n) => raw(national_fields(n)),
+            Self::V7(a) | Self::V8(a) => a.encode_kti(),
+        }
+    }
 }
 
 /// Local date and optional time (`tsp`).
@@ -97,11 +113,11 @@ pub struct Balance {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Response {
     /// Account being reported.
-    pub account: Account,
+    pub account: BalanceAccount,
     /// Institution's product name.
     pub product: String,
     /// Account currency, shared by every reported amount.
-    pub currency: String,
+    pub currency: CurrencyCode,
     /// Posted balance.
     pub booked: Balance,
     /// Balance of pending transactions.
@@ -127,10 +143,8 @@ pub struct Response {
 pub enum Sal {
     /// Customer enquiry (`HKSAL`).
     Request {
-        /// Segment version.
-        version: u16,
-        /// Customer account, including when requesting all accounts.
-        account: Account,
+        /// Customer account and layout, including when requesting all accounts.
+        account: BalanceAccount,
         /// Request balances for all accounts.
         all_accounts: bool,
         /// Maximum entries per reply.
@@ -140,8 +154,6 @@ pub enum Sal {
     },
     /// Single account report (`HISAL`).
     Response {
-        /// Segment version.
-        version: u16,
         /// Reported account details and amounts.
         data: Box<Response>,
     },
@@ -149,12 +161,8 @@ pub enum Sal {
     Parameters {
         /// Segment version.
         version: u16,
-        /// Maximum number of orders per message.
-        max_orders: u16,
-        /// Minimum required signatures.
-        min_signatures: u8,
-        /// Required security class.
-        security_class: u8,
+        /// Per-job bank parameters.
+        job: JobParameters,
         /// Whether an entry count may be specified (version 8 only).
         entry_count_allowed: Option<bool>,
     },
@@ -210,50 +218,46 @@ impl Group {
             parse(self).map(Some)
         }
     }
-    /// Parses the domestic and international identifier positions.
-    fn account(&self, v: u16) -> Result<Account, Error> {
-        let offset = if v == 6 { 0 } else { 2 };
-        let international =
-            if offset != 0 && (self.opt(0, 34)?.is_some() || self.opt(1, 11)?.is_some()) {
-                Some(International {
-                    iban: self.req(0, 34)?.into(),
-                    bic: self.req(1, 11)?.into(),
-                })
-            } else {
-                None
-            };
-        let national =
-            if international.is_none() || self.0.iter().skip(offset).any(|s| !s.is_empty()) {
-                let country = self.req(offset + 2, 3)?;
-                if country.len() != 3 || !digits(country) {
-                    return Err(Error::Invalid("SAL bank country"));
-                }
-                let bank = self.opt(offset + 3, 30)?;
-                check_bank(country, bank)?;
-                Some(National {
-                    number: self.req(offset, 30)?.into(),
-                    subaccount: self.opt(offset + 1, 30)?.map(str::to_owned),
-                    country: country.into(),
-                    bank: bank.map(str::to_owned),
-                })
-            } else {
-                None
-            };
-        Ok(Account {
-            international,
-            national,
+    /// Parses domestic account positions at their layout-specific offset.
+    fn national(&self, i: usize) -> Result<NationalAccount, Error> {
+        let bank = BankId {
+            country: self.req(i + 2, 3)?.parse()?,
+            code: self.opt(i + 3, 30)?.map(str::to_owned),
+        };
+        super::institution::validate(&bank)?;
+        Ok(NationalAccount {
+            number: self.req(i, 30)?.to_owned(),
+            subaccount: self.opt(i + 1, 30)?.map(str::to_owned),
+            bank,
         })
     }
+
+    /// Reads international and domestic identifiers independently.
+    fn kti(&self) -> Result<Account, Error> {
+        let international = if self.opt(0, 34)?.is_some() || self.opt(1, 11)?.is_some() {
+            Some(International {
+                iban: self.req(0, 34)?.parse()?,
+                bic: self.req(1, 11)?.parse()?,
+            })
+        } else {
+            None
+        };
+        let national = self
+            .0
+            .iter()
+            .skip(2)
+            .any(|s| !s.is_empty())
+            .then(|| self.national(2))
+            .transpose()?;
+        Account::from_parts(international, national)
+    }
     /// Reads a canonical FinTS decimal magnitude and the account currency.
-    fn amount(&self, i: usize, currency: &str) -> Result<Amount, Error> {
+    fn amount(&self, i: usize, currency: CurrencyCode) -> Result<Amount, Error> {
         let value = self.req(i, 15)?.parse()?;
-        if self.req(i + 1, 3)? != currency {
+        if self.req(i + 1, 3)? != currency.as_str() {
             return Err(Error::Invalid("SAL currency mismatch"));
         }
-        Ok(Amount {
-            value,
-            currency: currency.into(),
-        })
+        Ok(Amount { value, currency })
     }
     /// Reads a local date and optional whole-second time.
     fn stamp(&self, i: usize) -> Result<Timestamp, Error> {
@@ -270,7 +274,7 @@ impl Group {
         Ok(Timestamp { date, time })
     }
     /// Reads a signed balance with timestamp.
-    fn balance(&self, currency: &str) -> Result<Balance, Error> {
+    fn balance(&self, currency: CurrencyCode) -> Result<Balance, Error> {
         let side = match self.req(0, 1)? {
             "C" => Side::Credit,
             "D" => Side::Debit,
@@ -285,18 +289,66 @@ impl Group {
 }
 
 impl Account {
+    /// Requires at least one complete identifier group.
+    pub(super) fn from_parts(
+        i: Option<International>,
+        n: Option<NationalAccount>,
+    ) -> Result<Self, Error> {
+        match (i, n) {
+            (None, Some(n)) => Ok(Self::National(n)),
+            (Some(i), None) => Ok(Self::International(i)),
+            (Some(international), Some(national)) => Ok(Self::Both {
+                international,
+                national,
+            }),
+            (None, None) => Err(Error::Invalid("empty account")),
+        }
+    }
+
+    /// Borrows domestic identifiers, when supplied.
+    pub fn national(&self) -> Option<&NationalAccount> {
+        match self {
+            Self::National(n) | Self::Both { national: n, .. } => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Borrows international identifiers, when supplied.
+    pub fn international(&self) -> Option<&International> {
+        match self {
+            Self::International(i)
+            | Self::Both {
+                international: i, ..
+            } => Some(i),
+            _ => None,
+        }
+    }
+
     /// Reads the international account layout shared with other enquiries.
     pub(crate) fn decode_kti(seg: &ParsedSegment, index: usize) -> Result<Self, Error> {
         let fields = Group::read(seg, index, 6)?;
         if (0..fields.0.len()).any(|i| seg.is_binary(index, i)) {
             return Err(Error::Invalid("binary account identifier"));
         }
-        fields.account(7)
+        fields.kti()
     }
+    /// Writes KTI positions without shortening its nested institution identifier.
+    pub(super) fn kti_fields(&self) -> Vec<String> {
+        let mut parts = self
+            .international()
+            .map(|i| [i.iban.to_string(), i.bic.to_string()])
+            .unwrap_or_default()
+            .to_vec();
+        if let Some(n) = self.national() {
+            parts.extend(national_fields(n));
+        }
+        parts
+    }
+
     /// Writes and validates an international account group.
     pub(crate) fn encode_kti(&self) -> Result<RawDeg, Error> {
-        let group = account_group(self, 7)?;
-        if &Group::from_fields(&group.0, 6)?.account(7)? != self {
+        let group = raw(self.kti_fields())?;
+        if &Group::from_fields(&group.0, 6)?.kti()? != self {
             return Err(Error::Invalid("unrepresentable account"));
         }
         Ok(group)
@@ -306,15 +358,6 @@ impl Account {
 /// Checks all bytes of an ASCII digit sequence.
 fn digits(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Applies the national institution identifier layouts listed in Messages E.5.
-fn check_bank(country: &str, bank: Option<&str>) -> Result<(), Error> {
-    if super::institution::valid(country, bank.unwrap_or_default()) {
-        Ok(())
-    } else {
-        Err(Error::Invalid("SAL national bank code"))
-    }
 }
 
 /// Reads a fixed-width civil date.
@@ -353,12 +396,11 @@ impl Sal {
         check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
         reject_binary(seg)?;
         let group = |i, n| Group::read(seg, i, n);
-        let account = || {
-            if version == 6 {
-                group(0, 4)?.account(version)
-            } else {
-                Account::decode_kti(seg, 0)
-            }
+        let account = || match version {
+            6 => group(0, 4)?.national(0).map(BalanceAccount::V6),
+            7 => Account::decode_kti(seg, 0).map(BalanceAccount::V7),
+            8 => Account::decode_kti(seg, 0).map(BalanceAccount::V8),
+            _ => Err(Error::Unsupported),
         };
         let body = match seg.seg_type() {
             "HKSAL" => {
@@ -366,7 +408,6 @@ impl Sal {
                     return Err(Error::Invalid("HKSAL width"));
                 }
                 Self::Request {
-                    version,
                     account: account()?,
                     all_accounts: flag(group(1, 1)?.req(0, 1)?)?,
                     max_entries: group(2, 1)?
@@ -382,9 +423,7 @@ impl Sal {
                 }
                 Self::Parameters {
                     version,
-                    max_orders: num(group(0, 1)?.req(0, 3)?, 0, 999)?,
-                    min_signatures: num(group(1, 1)?.req(0, 1)?, 0, 3)? as u8,
-                    security_class: num(group(2, 1)?.req(0, 1)?, 0, 4)? as u8,
+                    job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
                     entry_count_allowed: if version == 8 {
                         Some(flag(group(3, 1)?.req(0, 1)?)?)
                     } else {
@@ -396,11 +435,8 @@ impl Sal {
                 if seg.deg(if version == 8 { 12 } else { 11 }).is_some() {
                     return Err(Error::Invalid("HISAL width"));
                 }
-                let currency = group(2, 1)?.req(0, 3)?.to_owned();
-                if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
-                    return Err(Error::Invalid("SAL currency"));
-                }
-                let amount = |i| group(i, 2)?.optional(|g| g.amount(0, &currency));
+                let currency = group(2, 1)?.req(0, 3)?.parse()?;
+                let amount = |i| group(i, 2)?.optional(|g| g.amount(0, currency));
                 let available: Option<Amount> = amount(6)?;
                 let overdraft = amount(8)?;
                 if overdraft.is_some()
@@ -411,12 +447,11 @@ impl Sal {
                     return Err(Error::Invalid("SAL overdraft with available funds"));
                 }
                 Self::Response {
-                    version,
                     data: Box::new(Response {
                         account: account()?,
                         product: group(1, 1)?.req(0, 30)?.into(),
-                        booked: group(3, 5)?.balance(&currency)?,
-                        pending: group(4, 5)?.optional(|g| g.balance(&currency))?,
+                        booked: group(3, 5)?.balance(currency)?,
+                        pending: group(4, 5)?.optional(|g| g.balance(currency))?,
                         credit_line: amount(5)?,
                         available,
                         used: amount(7)?,
@@ -471,36 +506,24 @@ fn balance_group(b: &Balance) -> Result<RawDeg, Error> {
         }
         .into(),
         b.amount.value.to_string(),
-        b.amount.currency.clone(),
+        b.amount.currency.to_string(),
     ]
     .into_iter()
     .chain(stamp_fields(&b.as_of)))
 }
-/// Writes version-specific flattened account identifiers.
-fn account_group(a: &Account, v: u16) -> Result<RawDeg, Error> {
-    let mut fields = Vec::new();
-    if v != 6 {
-        fields.extend(
-            a.international
-                .as_ref()
-                .map(|a| [a.iban.clone(), a.bic.clone()])
-                .unwrap_or_default(),
-        );
-    }
-    if let Some(n) = &a.national {
-        fields.extend([
-            n.number.clone(),
-            n.subaccount.clone().unwrap_or_default(),
-            n.country.clone(),
-            n.bank.clone().unwrap_or_default(),
-        ])
-    }
-    raw(fields)
+/// Writes the domestic fields shared by `ktv` and `kti`.
+fn national_fields(n: &NationalAccount) -> [String; 4] {
+    [
+        n.number.clone(),
+        n.subaccount.clone().unwrap_or_default(),
+        n.bank.country.to_string(),
+        n.bank.code.clone().unwrap_or_default(),
+    ]
 }
 /// Writes an optional currency amount, retaining its group slot.
 fn amount_group(a: Option<&Amount>) -> Result<RawDeg, Error> {
     match a {
-        Some(a) => raw([a.value.to_string(), a.currency.clone()]),
+        Some(a) => raw([a.value.to_string(), a.currency.to_string()]),
         None => Ok(RawDeg::default()),
     }
 }
@@ -513,8 +536,8 @@ impl Sal {
     /// Encodes a canonical shortened segment using the supplied header numbers.
     pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<RawSegment, Error> {
         let (id, version) = match self {
-            Self::Request { version, .. } => ("HKSAL", *version),
-            Self::Response { version, .. } => ("HISAL", *version),
+            Self::Request { account, .. } => ("HKSAL", account.version()),
+            Self::Response { data } => ("HISAL", data.account.version()),
             Self::Parameters { version, .. } => ("HISALS", *version),
         };
         if !LAYOUTS.contains(&(id, version)) {
@@ -534,27 +557,23 @@ impl Sal {
                 continuation,
                 ..
             } => groups.extend([
-                account_group(account, version)?,
+                account.encode()?,
                 raw([yn(*all_accounts)])?,
                 raw(max_entries.map(|n| n.to_string()))?,
                 raw(continuation.iter().cloned())?,
             ]),
             Self::Parameters {
-                max_orders,
-                min_signatures,
-                security_class,
+                job,
                 entry_count_allowed,
                 ..
-            } => groups.extend([
-                raw([max_orders.to_string()])?,
-                raw([min_signatures.to_string()])?,
-                raw([security_class.to_string()])?,
-                raw(entry_count_allowed.map(yn))?,
-            ]),
+            } => {
+                groups.extend(job.raw_groups());
+                groups.push(raw(entry_count_allowed.map(yn))?);
+            }
             Self::Response { data: d, .. } => groups.extend([
-                account_group(&d.account, version)?,
+                d.account.encode()?,
                 raw([d.product.clone()])?,
-                raw([d.currency.clone()])?,
+                raw([d.currency.to_string()])?,
                 balance_group(&d.booked)?,
                 d.pending
                     .as_ref()

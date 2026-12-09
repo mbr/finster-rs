@@ -3,7 +3,10 @@
 use jiff::civil::{Date, Time};
 
 use super::VirtualDate;
-use crate::wire::writer::{DegWriter, MessageWriter, SegmentWriter, WireText, WriteError};
+use crate::{
+    field::Decimal,
+    wire::writer::{DegWriter, MessageWriter, SegmentWriter, WireText, WriteError},
+};
 
 /// Result of writing one syntactic unit.
 type Written = Result<(), WriteError>;
@@ -198,37 +201,20 @@ impl<'b> Group<'_, 'b> {
         self.ascii(if *v { b"J" } else { b"N" }, min, max, allowed)
     }
 
-    /// Writes an uppercase currency code.
-    pub(super) fn cur(&mut self, v: &str, min: usize, max: usize, allowed: &[&str]) -> Written {
-        if !v.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(WriteError::InvalidField("currency code"));
-        }
-        self.ascii(v.as_bytes(), min, max, allowed)
-    }
-
-    /// Writes a comma-delimited canonical decimal without floating-point conversion.
-    pub(super) fn wrt(&mut self, v: &str, min: usize, max: usize, allowed: &[&str]) -> Written {
-        let (whole, fraction) = v
-            .split_once(',')
-            .ok_or(WriteError::InvalidField("amount"))?;
-        if super::scalar::num(whole.as_bytes()).is_err()
-            || !fraction.bytes().all(|b| b.is_ascii_digit())
-            || fraction.ends_with('0')
-        {
-            return Err(WriteError::InvalidField("amount"));
-        }
-        self.ascii(v.as_bytes(), min, max, allowed)
+    /// Writes a canonical decimal within the row's octet and domain bounds.
+    pub(super) fn wrt(&mut self, v: &Decimal, min: usize, max: usize, allowed: &[&str]) -> Written {
+        self.ascii(v.to_string().as_bytes(), min, max, allowed)
     }
 
     /// Writes an amount that must be strictly greater than zero.
     pub(super) fn positive(
         &mut self,
-        v: &str,
+        v: &Decimal,
         min: usize,
         max: usize,
         allowed: &[&str],
     ) -> Written {
-        if v == "0," {
+        if v.coefficient() == 0 {
             return Err(WriteError::InvalidField("positive amount"));
         }
         self.wrt(v, min, max, allowed)

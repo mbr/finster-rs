@@ -3,7 +3,11 @@
 use finster::{
     business::{
         Error,
-        eue::{Body, Destination, Handbook, LAYOUTS, Limit},
+        eue::{Body, Destination, Handbook, LAYOUTS},
+    },
+    field::{
+        Amount,
+        job::{JobParameters, SecurityClass},
     },
     parse_message,
 };
@@ -26,9 +30,8 @@ fn wire() -> String {
 /// Constructs the semantics without obtaining them from the decoder.
 fn expected() -> Body {
     Body {
-        max_orders: 999,
-        min_signatures: 3,
-        security_class: 4,
+        job: JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
+            .expect("valid limits"),
         handbooks: vec![
             Handbook {
                 year: 2006,
@@ -40,9 +43,9 @@ fn expected() -> Body {
                 destinations: vec![
                     Some(Destination {
                         country: "GB".into(),
-                        limit: Some(Limit {
-                            currency: "GBP".into(),
-                            amount: "10000,".parse().expect("ceiling"),
+                        limit: Some(Amount {
+                            currency: "GBP".parse().expect("currency"),
+                            value: "10000,".parse().expect("ceiling"),
                         }),
                     }),
                     None,

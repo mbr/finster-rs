@@ -16,7 +16,6 @@ pub mod pks;
 pub mod sal;
 pub mod settings;
 pub mod transactions;
-pub mod value;
 
 use thiserror::Error;
 
@@ -151,6 +150,9 @@ pub enum Error {
     /// The segment violates the selected layout.
     #[error("invalid business segment: {0}")]
     Invalid(&'static str),
+    /// A shared FinTS field is malformed.
+    #[error(transparent)]
+    Field(#[from] crate::field::Error),
 }
 
 /// Checks numbering and reference presence for the registered layouts.

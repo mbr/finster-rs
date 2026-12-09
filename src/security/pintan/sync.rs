@@ -4,7 +4,8 @@ use sec::Secret;
 
 use super::wire_secret;
 use crate::{
-    security::{ParameterHeader, SecurityError, groups, number, shape, text},
+    field::job::JobParameters,
+    security::{SecurityError, groups, number, read_job, shape, text},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WireText, WriteError},
@@ -28,7 +29,7 @@ pub enum Payload {
     /// Specifies the data required by this bank for synchronization.
     Parameters {
         /// Limits and signature requirements for the order.
-        header: ParameterHeader,
+        header: JobParameters,
         /// Whether the order must include a card identifier.
         require_card_number: bool,
         /// Whether the order must include the card sequence identifier.
@@ -73,7 +74,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
             groups(s, 4, 4)?;
             shape(s, 3, 2, 2)?;
             Ok(Payload::Parameters {
-                header: ParameterHeader::decode(s)?,
+                header: read_job(s)?,
                 require_card_number: flag(s, 0)?,
                 require_card_sequence: flag(s, 1)?,
             })
@@ -131,7 +132,7 @@ impl Payload {
                     require_card_number,
                     require_card_sequence,
                 } => {
-                    header.write(seg)?;
+                    header.write(seg);
                     let yn = |flag| {
                         if flag {
                             b"J".as_slice()
@@ -155,8 +156,9 @@ mod tests {
 
     use super::{Payload, decode};
     use crate::{
+        field::job::{JobParameters, SecurityClass},
         parse_message,
-        security::{ParameterHeader, SecurityError},
+        security::SecurityError,
         wire::writer::MessageWriter,
     };
 
@@ -193,15 +195,8 @@ mod tests {
         ));
         assert!(matches!(
             parse(b"HITSYS:7:1:2+5+1+2+N:J'"),
-            Ok(Payload::Parameters {
-                header: ParameterHeader {
-                    max_orders: 5,
-                    min_signatures: 1,
-                    security_class: 2
-                },
-                require_card_number: false,
-                require_card_sequence: true
-            })
+            Ok(Payload::Parameters { header, require_card_number: false, require_card_sequence: true })
+                if header == JobParameters::new(5, 1, SecurityClass::AdvancedSignature).expect("valid limits")
         ));
     }
 
@@ -218,11 +213,8 @@ mod tests {
         .write_to(3, None, &mut msg)
         .expect("order");
         Payload::Parameters {
-            header: ParameterHeader {
-                max_orders: 3,
-                min_signatures: 1,
-                security_class: 2,
-            },
+            header: JobParameters::new(3, 1, SecurityClass::AdvancedSignature)
+                .expect("valid limits"),
             require_card_number: true,
             require_card_sequence: false,
         }

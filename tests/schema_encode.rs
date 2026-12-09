@@ -1,12 +1,14 @@
 //! Checks generated outbound layouts against literal FinTS wire bytes.
 
 use finster::{
+    field::{Amount, BankId, NationalAccount},
     parse_message,
     schema::{
         Body, Layout,
+        codes::{CustomerDecision, DirectDebitReturnReason, SepaCancellation},
         layouts::{
-            HkdvkV2, HkfrdV2, HkipeV1, HkspaV2, KontoverbindungInternationalV1, KontoverbindungV3,
-            KreditinstitutskennungV1,
+            HiipeV1, HkdswV1, HkdvkV2, HkfrdV2, HkipeV1, HkspaV2, HkwekV1,
+            KontoverbindungInternationalV1, PositiverBetragV1,
         },
     },
     wire::writer::MessageWriter,
@@ -20,9 +22,9 @@ fn transfer(data: Vec<u8>) -> HkipeV1 {
             bic: None,
             konto_depotnummer: None,
             unterkontomerkmal: None,
-            kreditinstitutskennung: Some(KreditinstitutskennungV1 {
-                laenderkennzeichen: "028".into(),
-                kreditinstitutscode: None,
+            kreditinstitutskennung: Some(BankId {
+                country: "028".parse().expect("country"),
+                code: None,
             }),
         },
         summenfeld: None,
@@ -57,6 +59,96 @@ fn frames_generated_transfer() {
     }
 }
 
+/// Checks typed account identifiers and amount against an independent packet.
+#[test]
+fn transfer_with_amount_and_account() {
+    let mut layout = transfer(vec![42]);
+    layout.kontoverbindung_international.iban = Some("DE001".parse().expect("IBAN field"));
+    layout.kontoverbindung_international.bic = Some("TESTDEBB".parse().expect("BIC field"));
+    layout.summenfeld = Some(Amount {
+        value: "0,001".parse().expect("decimal"),
+        currency: "EUR".parse().expect("currency"),
+    });
+    let wire = b"HKIPE:7:1+DE001:TESTDEBB:::028:+0,001:EUR+\xe4?+?@+@1@*'";
+    assert_eq!(Body::new(layout).encode(7, None).expect("transfer"), wire);
+    let segments = parse_message(wire).expect("transfer packet");
+    let body = Body::decode(&segments[0])
+        .expect("valid")
+        .expect("registered");
+    let amount = body
+        .get::<HkipeV1>()
+        .expect("transfer layout")
+        .summenfeld
+        .expect("amount");
+    assert_eq!((amount.value.coefficient(), amount.value.scale()), (1, 3));
+}
+
+/// Verifies closed dictionary codes and the positive-only amount use site.
+#[test]
+fn preserves_reviewed_domains() {
+    let decision = HkwekV1 {
+        ergebnis_kundeninteraktion: CustomerDecision::Rejected,
+        bestaetigungstext: Some("Text".into()),
+        bestaetigungscode: None,
+        auftragsreferenz: None,
+    };
+    assert_eq!(
+        Body::new(decision).encode(3, None).expect("decision"),
+        b"HKWEK:3:1+2+Text'"
+    );
+    let mut objection = HkdswV1 {
+        kontoverbindung_international_kunde: None,
+        buchungszeitpunkt: None,
+        betrag: Some(PositiverBetragV1 {
+            wert: "1,".parse().expect("decimal"),
+            waehrung: "EUR".parse().expect("currency"),
+        }),
+        kontoverbindung_international_zahlungsempfaenger: None,
+        name_zahlungsempfaenger: None,
+        code_zur_identifizierung_des_geschaefts: None,
+        endezuendeidentifikation: None,
+        mandatsreferenz: None,
+        glaeubigerid: None,
+        rueckgabegrund: Some(DirectDebitReturnReason::NoMandate),
+        verwendungszweck_sepa: None,
+        auftragsidentifikation: Some("ID".into()),
+    };
+    let mut buf = vec![];
+    objection
+        .encode(&mut MessageWriter::new(&mut buf), 3, None)
+        .expect("objection");
+    assert_eq!(buf, b"HKDSW:3:1+++1,:EUR+++++++MD01++ID'");
+    objection.betrag.as_mut().expect("amount").wert = "0,".parse().expect("decimal");
+    assert!(Body::new(objection).encode(3, None).is_err());
+}
+
+/// HIIPE permits deletion and recall, not every dictionary cancellation code.
+#[test]
+fn enforces_cancellation_subset_in_both_directions() {
+    for (code, wire, accepted) in [
+        (SepaCancellation::Recall, b"HIIPE:2:1:1+ID+4'", true),
+        (SepaCancellation::Revocation, b"HIIPE:2:1:1+ID+2'", false),
+    ] {
+        let response = HiipeV1 {
+            auftragsidentifikation: "ID".into(),
+            sepaccode: Some(code),
+        };
+        let bytes = Body::new(response).encode(2, Some(1));
+        let message = parse_message(wire).expect("packet");
+        let decoded = Body::decode(&message[0]);
+        if accepted {
+            assert_eq!(bytes.expect("permitted method"), wire);
+            let body = decoded.expect("valid method").expect("registered layout");
+            assert_eq!(
+                body.get::<HiipeV1>().expect("response").sepaccode,
+                Some(code)
+            );
+        } else {
+            assert!(bytes.is_err() && decoded.is_err());
+        }
+    }
+}
+
 /// Checks the exact response reference and omission of optional tail positions.
 #[test]
 fn preserves_bank_reference() {
@@ -74,12 +166,12 @@ fn preserves_bank_reference() {
 #[test]
 fn pads_bounded_repetitions() {
     let body = Body::new(HkspaV2 {
-        kontoverbindung: vec![KontoverbindungV3 {
-            konto_depotnummer: "123".into(),
-            unterkontomerkmal: None,
-            kreditinstitutskennung: KreditinstitutskennungV1 {
-                laenderkennzeichen: "280".into(),
-                kreditinstitutscode: Some("10020030".into()),
+        kontoverbindung: vec![NationalAccount {
+            number: "123".into(),
+            subaccount: None,
+            bank: BankId {
+                country: "280".parse().expect("country"),
+                code: Some("10020030".into()),
             },
         }],
         maximale_anzahl_eintraege: Some(5),
@@ -119,7 +211,7 @@ fn rejects_unrepresentable_fields() {
     for limit in [0, 10000] {
         let rate = HkdvkV2 {
             fremdwaehrung: None,
-            abrechnungswaehrung: "EUR".into(),
+            abrechnungswaehrung: "EUR".parse().expect("currency"),
             maximale_anzahl_eintraege: Some(limit),
             aufsetzpunkt: None,
         };

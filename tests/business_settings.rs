@@ -5,6 +5,7 @@ use finster::{
         Error,
         settings::{LAYOUTS, Settings, TurnoverParameters},
     },
+    field::job::{JobParameters, SecurityClass},
     parse_message,
     wire::ParsedSegment,
 };
@@ -21,17 +22,14 @@ fn parse(bytes: &[u8]) -> ParsedSegment {
 #[test]
 fn turnover_layouts_decode_and_write_exact_fields() {
     let common = TurnoverParameters {
-        max_orders: 1,
-        min_signatures: 2,
-        security_class: 1,
+        job: JobParameters::new(1, 2, SecurityClass::Authentication).expect("valid limits"),
         retention_days: 60,
         permits_entry_limit: true,
         permits_all_accounts: false,
     };
     let v7 = TurnoverParameters {
-        max_orders: 999,
-        min_signatures: 3,
-        security_class: 4,
+        job: JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
+            .expect("valid limits"),
         retention_days: 9999,
         permits_entry_limit: false,
         permits_all_accounts: true,
@@ -52,9 +50,7 @@ fn turnover_layouts_decode_and_write_exact_fields() {
         (
             b"HIKAZS:999:7:1+0+0+0+1:N:N'",
             Settings::DateRange7(TurnoverParameters {
-                max_orders: 0,
-                min_signatures: 0,
-                security_class: 0,
+                job: JobParameters::new(0, 0, SecurityClass::NoService).expect("valid limits"),
                 retention_days: 1,
                 permits_entry_limit: false,
                 permits_all_accounts: false,
@@ -106,33 +102,16 @@ fn malformed_settings_are_not_accepted_as_partial_parameters() {
 #[test]
 fn invalid_outbound_limits_and_header_are_rejected() {
     let valid = TurnoverParameters {
-        max_orders: 1,
-        min_signatures: 2,
-        security_class: 1,
+        job: JobParameters::new(1, 2, SecurityClass::Authentication).expect("valid limits"),
         retention_days: 1,
         permits_entry_limit: false,
         permits_all_accounts: true,
     };
-    for invalid in [
-        TurnoverParameters {
-            max_orders: 1000,
-            ..valid
-        },
-        TurnoverParameters {
-            min_signatures: 4,
-            ..valid
-        },
-        TurnoverParameters {
-            security_class: 5,
-            ..valid
-        },
-        TurnoverParameters {
-            retention_days: 0,
-            ..valid
-        },
-    ] {
-        assert!(Settings::NewEntries6(invalid).encode(1, Some(2)).is_err());
-    }
+    let invalid = TurnoverParameters {
+        retention_days: 0,
+        ..valid
+    };
+    assert!(Settings::NewEntries6(invalid).encode(1, Some(2)).is_err());
     for (number, reference) in [
         (1, None),
         (0, Some(2)),

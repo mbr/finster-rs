@@ -1,9 +1,12 @@
 //! PIN/TAN-specific business parameter data (`HIPINS:1`, PIN/TAN B.8.1).
 
-use super::{ParameterHeader, SecurityError, groups, number, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText, WriteError},
+use super::{SecurityError, groups, number, read_job, shape, text};
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, WireText, WriteError},
+    },
 };
 
 /// Describes TAN use for a supported order. Runtime exemptions are not inferred.
@@ -19,7 +22,7 @@ pub struct OrderRule {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PinTanInfo {
     /// Generic business parameter prefix.
-    pub header: ParameterHeader,
+    pub header: JobParameters,
     /// Minimum PIN length if advertised.
     pub min_pin: Option<u16>,
     /// Maximum PIN length if advertised.
@@ -59,7 +62,7 @@ impl PinTanInfo {
         reference: u16,
     ) -> Result<(), WriteError> {
         out.append_with_reference("HIPINS", seq, 1, Some(reference), |seg| {
-            self.header.write(seg)?;
+            self.header.write(seg);
             if self.orders.len() > 999
                 || self
                     .min_pin
@@ -124,7 +127,7 @@ pub fn decode(s: &ParsedSegment) -> Result<PinTanInfo, SecurityError> {
     }
     groups(s, 4, 4)?;
     shape(s, 3, 0, 5 + 2 * 999)?;
-    let header = ParameterHeader::decode(s)?;
+    let header = read_job(s)?;
     let n = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
     let present = |d| !matches!(s.de(3, d), None | Some([])) || s.is_binary(3, d);
     let length = |d| {

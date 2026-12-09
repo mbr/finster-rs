@@ -3,7 +3,8 @@
 
 use self::fields::{An, Codec, Flag, Input, Mode, Num, Opt, Output, ZeroOrTwo};
 use crate::{
-    security::{ParameterHeader, SecurityError, groups},
+    field::job::JobParameters,
+    security::{SecurityError, groups, read_job},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -238,7 +239,7 @@ pub enum LegacyParams {
     /// Two-step TAN method parameters.
     Hitans {
         /// Shared business parameter limits.
-        header: ParameterHeader,
+        header: JobParameters,
         /// Bank-wide method options.
         options: Options,
         /// Version-specific parameters.
@@ -294,7 +295,7 @@ pub fn decode(s: &ParsedSegment) -> Result<LegacyParams, SecurityError> {
         return Err(SecurityError::Field("segment reference"));
     }
     groups(s, 4, 4)?;
-    let header = ParameterHeader::decode(s)?;
+    let header = read_job(s)?;
     let len = s
         .deg(3)
         .ok_or(SecurityError::Field("method parameters"))?
@@ -356,7 +357,7 @@ impl LegacyParams {
             Methods::V5(_) => 5,
         };
         w.append_with_reference("HITANS", number, version, Some(reference), |s| {
-            header.write(s)?;
+            header.write(s);
             let mut out = Output {
                 group: &mut s.deg(),
                 empty: 0,

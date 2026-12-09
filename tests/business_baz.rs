@@ -4,8 +4,9 @@ use finster::{
     business::{
         Error,
         baz::{Body, Direction, FileInfo, Format, Missing, Outstanding, Present, Signed, Signer},
-        sal::{Account, Amount, International, Timestamp},
+        sal::{Account, International, Timestamp},
     },
+    field::{Amount, BankId},
     parse_message,
 };
 use jiff::civil::{date, time};
@@ -20,19 +21,16 @@ fn decode(wire: &[u8]) -> Result<Body, Error> {
 fn full_file_report_matches_independent_body() {
     let wire = b"HIBAZ:7:1:4+DE02120300000000202051:BYLADEM1001+A?+B+2:12,34:EUR:G:2:20240229:M\xfcller:20240201::file\r\n2:@5@AF 01:20240301:X?:Y++280:12345678:usr::1:20240202:101112+++056:::Name:3'";
     let expected = Body {
-        account: Account {
-            international: Some(International {
-                iban: "DE02120300000000202051".into(),
-                bic: "BYLADEM1001".into(),
-            }),
-            national: None,
-        },
+        account: Account::International(International {
+            iban: "DE02120300000000202051".parse().expect("IBAN"),
+            bic: "BYLADEM1001".parse().expect("BIC"),
+        }),
         order_id: "A+B".into(),
         file: FileInfo {
             format: Format::Sepa,
             total: Amount {
                 value: "12,34".parse().expect("decimal"),
-                currency: "EUR".into(),
+                currency: "EUR".parse().expect("currency"),
             },
             direction: Direction::Credit,
             payment_count: Some(2),
@@ -51,8 +49,10 @@ fn full_file_report_matches_independent_body() {
             None,
             Some(Present {
                 signer: Signer {
-                    country: "280".into(),
-                    bank: Some("12345678".into()),
+                    bank: BankId {
+                        country: "280".parse().expect("country"),
+                        code: Some("12345678".into()),
+                    },
                     user: Some("usr".into()),
                     name: None,
                 },
@@ -68,8 +68,10 @@ fn full_file_report_matches_independent_body() {
             None,
             Some(Missing {
                 signer: Signer {
-                    country: "056".into(),
-                    bank: None,
+                    bank: BankId {
+                        country: "056".parse().expect("country"),
+                        code: None,
+                    },
                     user: None,
                     name: Some("Name".into()),
                 },

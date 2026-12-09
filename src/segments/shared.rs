@@ -2,15 +2,18 @@
 
 use jiff::civil::DateTime;
 
-use crate::wire::writer::{DegWriter, WireText, WriteDe, WriteDeg, WriteError};
+use crate::{
+    field::CountryCode,
+    wire::writer::{DegWriter, WireText, WriteDe, WriteDeg, WriteError},
+};
 
 /// Writes the institute identifier for the supported German banking profile.
 pub(crate) fn write_bank_id(
     deg: &mut DegWriter,
-    country: &str,
+    country: CountryCode,
     bank_code: &str,
 ) -> Result<(), WriteError> {
-    if country.trim_matches(' ') != "280" {
+    if country != CountryCode::GERMANY {
         return Err(WriteError::InvalidField("country"));
     }
     let blz = bank_code.trim_matches(' ');
@@ -220,7 +223,7 @@ impl WriteDe for KeyType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyName {
     /// Country code (280 for Germany).
-    pub country: String,
+    pub country: CountryCode,
     /// Bank code (BLZ).
     pub bank_code: String,
     /// User identifier.
@@ -237,7 +240,7 @@ impl KeyName {
     /// Creates a signature key name for German banks.
     pub fn signature<T: Into<String>, U: Into<String>>(bank_code: T, user_id: U) -> Self {
         Self {
-            country: "280".to_owned(),
+            country: CountryCode::GERMANY,
             bank_code: bank_code.into(),
             user_id: user_id.into(),
             key_type: KeyType::Signature,
@@ -249,7 +252,7 @@ impl KeyName {
     /// Creates an encryption key name for German banks.
     pub fn encryption<T: Into<String>, U: Into<String>>(bank_code: T, user_id: U) -> Self {
         Self {
-            country: "280".to_owned(),
+            country: CountryCode::GERMANY,
             bank_code: bank_code.into(),
             user_id: user_id.into(),
             key_type: KeyType::Encryption,
@@ -267,7 +270,7 @@ impl WriteDeg for KeyName {
         {
             return Err(WriteError::InvalidField("key name"));
         }
-        write_bank_id(deg, &self.country, &self.bank_code)?;
+        write_bank_id(deg, self.country, &self.bank_code)?;
         deg.de(WireText::an_required(&self.user_id, 30, "user ID")?)
             .de(self.key_type)
             .de(self.key_num)

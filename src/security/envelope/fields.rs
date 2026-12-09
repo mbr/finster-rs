@@ -4,6 +4,7 @@ use jiff::civil::{Date, Time};
 use sec::Secret;
 
 use crate::{
+    field::BankId,
     security::{SecurityError, binary, number, shape, text},
     wire::{
         ParsedSegment,
@@ -200,10 +201,8 @@ pub enum KeyType {
 /// Identifies a specific key at an institution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyName {
-    /// Three-digit country code, including any leading zeroes.
-    pub country: String,
-    /// National institution identifier.
-    pub bank_code: Option<String>,
+    /// Institution to which the key belongs.
+    pub bank: BankId,
     /// Owner identifier assigned by the institution.
     pub user_id: Secret<String>,
     /// Purpose of the key.
@@ -218,17 +217,17 @@ impl KeyName {
     /// Reads the flattened institute identifier followed by the key reference.
     pub(super) fn decode(s: &ParsedSegment, g: usize) -> Result<Self, SecurityError> {
         shape(s, g, 6, 6)?;
-        let country = text(s, g, 0, 3)?;
-        let bank_code = if absent(s, g, 1) {
+        let country = text(s, g, 0, 3)?
+            .parse()
+            .map_err(|_| SecurityError::Field("bank identifier"))?;
+        let code = if absent(s, g, 1) {
             None
         } else {
             Some(text(s, g, 1, 30)?)
         };
-        if !digits(&country, 3)
-            || country == "280" && !bank_code.as_ref().is_some_and(|b| digits(b, 8))
-        {
-            return Err(SecurityError::Field("bank identifier"));
-        }
+        let bank = BankId { country, code };
+        bank.validate_german_blz()
+            .map_err(|_| SecurityError::Field("bank identifier"))?;
         let key_type = match text(s, g, 3, 1)?.as_str() {
             "D" => KeyType::DigitalSignature,
             "S" => KeyType::Signature,
@@ -236,8 +235,7 @@ impl KeyName {
             _ => return Err(SecurityError::Field("key type")),
         };
         Ok(Self {
-            country,
-            bank_code,
+            bank,
             user_id: Secret::new(text(s, g, 2, 30)?),
             key_type,
             key_num: number(s, g, 4, 3)?,
@@ -247,15 +245,13 @@ impl KeyName {
 
     /// Writes a flattened key name while preserving country code width.
     pub(super) fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        if !digits(&self.country, 3)
-            || self.country == "280" && !self.bank_code.as_ref().is_some_and(|b| digits(b, 8))
-        {
-            return Err(WriteError::InvalidField("bank identifier"));
-        }
+        self.bank
+            .validate_german_blz()
+            .map_err(|_| WriteError::InvalidField("bank identifier"))?;
         if self.key_num > 999 || self.key_version > 999 {
             return Err(WriteError::InvalidField("key number or version"));
         }
-        let bank = match &self.bank_code {
+        let bank = match &self.bank.code {
             Some(b) => WireText::an_required(b, 30, "bank code")?,
             None => WireText::an("")?,
         };
@@ -266,7 +262,7 @@ impl KeyName {
             KeyType::Encryption => b"V",
         };
         seg.deg()
-            .de(self.country.as_bytes())
+            .de(self.bank.country.as_str().as_bytes())
             .de(bank)
             .de(owner)
             .de(kind.as_slice())

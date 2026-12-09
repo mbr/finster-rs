@@ -11,7 +11,7 @@ use thiserror::Error;
 
 use crate::wire::ParsedSegment;
 
-pub mod bpd;
+mod bpd;
 pub mod parameters;
 pub mod retention;
 pub mod sepa;

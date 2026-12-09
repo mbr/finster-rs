@@ -1,9 +1,10 @@
 //! Independent wire examples for the PIN administration codecs.
 
 use finster::{
+    field::job::{JobParameters, SecurityClass},
     parse_message,
     security::{
-        Body, ParameterHeader, SecurityError,
+        Body, SecurityError,
         pintan::{Payload, PinOperation, decode, generator, sync, usage},
         try_decode,
     },
@@ -52,11 +53,8 @@ fn pin_orders() {
 /// Verifies each parameter identifier, its numeric limits, and its reference.
 #[test]
 fn pin_parameters() {
-    let header = ParameterHeader {
-        max_orders: 999,
-        min_signatures: 3,
-        security_class: 4,
-    };
+    let header =
+        JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation).expect("valid limits");
     for (op, fixture) in [
         (PinOperation::Change, b"HIPAES:4:1:2+999+3+4'"),
         (PinOperation::Lock, b"HIPSPS:4:1:2+999+3+4'"),

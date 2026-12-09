@@ -15,8 +15,9 @@ use jiff::civil::{Date, Time};
 use crate::{
     business::{
         Error, check_header,
-        sal::{Account, Amount, Timestamp},
+        sal::{Account, Timestamp},
     },
+    field::{Amount, BankId},
     wire::{
         ParsedSegment, RawDe,
         writer::{WireText, WriteDe},
@@ -108,10 +109,8 @@ pub struct FileInfo {
 /// Signing party at a particular institution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Signer {
-    /// Three-digit institution country.
-    pub country: String,
-    /// Institution code where used by the country.
-    pub bank: Option<String>,
+    /// Institution at which the party signs.
+    pub bank: BankId,
     /// Bank-assigned user identifier.
     pub user: Option<String>,
     /// Signer's name.
@@ -236,20 +235,17 @@ impl<'a> Group<'a> {
     }
     /// Reads a signature identity, including nested `kik` slots.
     fn signer(&self) -> Result<Signer, Error> {
-        let country = self.req(0, 3)?;
-        let bank = self.opt(1, 30)?;
-        let valid = super::institution::valid(&country, bank.as_deref().unwrap_or_default());
+        let bank = BankId {
+            country: self.req(0, 3)?.parse()?,
+            code: self.opt(1, 30)?,
+        };
+        super::institution::validate(&bank)?;
         let user = self.opt(2, 30)?;
         let name = self.opt(3, 35)?;
-        if !valid || (user.is_none() && name.is_none()) {
+        if user.is_none() && name.is_none() {
             return Err(Error::Invalid("HIBAZ signer"));
         }
-        Ok(Signer {
-            country,
-            bank,
-            user,
-            name,
-        })
+        Ok(Signer { bank, user, name })
     }
 }
 
@@ -264,21 +260,18 @@ impl Body {
             return Err(Error::Invalid("too many HIBAZ groups"));
         }
         let account = Account::decode_kti(seg, 0)?;
-        if account.national.is_some() && seg.deg(0).is_none_or(|g| g.0.len() != 6) {
+        if account.national().is_some() && seg.deg(0).is_none_or(|g| g.0.len() != 6) {
             return Err(Error::Invalid("truncated nested kik"));
         }
         let order_id = Group::read(seg, 1, 1)?.req(0, 99)?;
         let g = Group::read(seg, 2, 13)?;
         let format = Format::parse(&g.req(0, 1)?)?;
-        if (format == Format::Dtazv && account.national.is_none())
-            || (format == Format::Sepa && account.international.is_none())
+        if (format == Format::Dtazv && account.national().is_none())
+            || (format == Format::Sepa && account.international().is_none())
         {
             return Err(Error::Invalid("account incompatible with file format"));
         }
-        let currency = g.req(2, 3)?;
-        if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(Error::Invalid("HIBAZ currency"));
-        }
+        let currency = g.req(2, 3)?.parse()?;
         let payment_count = g
             .opt(4, 7)?
             .map(|s| {
@@ -372,7 +365,7 @@ impl Body {
         let reference = reference.ok_or(Error::Invalid("HIBAZ reference"))?;
         let mut out = format!("HIBAZ:{number}:1:{reference}+").into_bytes();
         let mut account = self.account.encode_kti()?;
-        if self.account.national.is_some() {
+        if self.account.national().is_some() {
             account.0.resize_with(6, || RawDe(Vec::new()));
         }
         account.write(&mut out);
@@ -393,7 +386,7 @@ impl Body {
         let fields = [
             Some(f.format.code()),
             Some(value.as_str()),
-            Some(&f.total.currency),
+            Some(f.total.currency.as_str()),
             Some(f.direction.code()),
             count.as_deref(),
             execution.as_deref(),
@@ -477,8 +470,8 @@ fn write_signature(
     min: usize,
 ) -> Result<(), Error> {
     let fields = [
-        Some(s.country.as_str()),
-        s.bank.as_deref(),
+        Some(s.bank.country.as_str()),
+        s.bank.code.as_deref(),
         s.user.as_deref(),
         s.name.as_deref(),
     ];

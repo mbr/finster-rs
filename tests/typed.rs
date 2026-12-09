@@ -60,7 +60,8 @@ fn decodes_mixed_families_and_keeps_unrecognized_layouts_in_place() {
         layout
             .get::<HkdvkV2>()
             .expect("exchange rates")
-            .abrechnungswaehrung,
+            .abrechnungswaehrung
+            .as_str(),
         "EUR"
     );
     let debug = format!("{segments:#?}");

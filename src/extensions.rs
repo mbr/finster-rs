@@ -13,7 +13,7 @@ use crate::{
     segments::SegmentPayload,
     wire::{
         ParseError, ParsedSegment,
-        writer::{DegWriter, MessageWriter, SegmentWriter, WriteError},
+        writer::{DegWriter, MessageWriter, WriteError},
     },
 };
 
@@ -185,48 +185,6 @@ impl Expiry {
         if let Some(time) = self.time {
             out.de(time.strftime("%H%M%S").to_string().as_bytes());
         }
-        Ok(())
-    }
-}
-
-/// The three common scalar fields of a business parameter segment.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct JobParameters {
-    /// Maximum orders of this type per customer message.
-    pub max_jobs: u16,
-    /// Minimum number of signatures per order.
-    pub min_signatures: u8,
-    /// Security class required by the bank.
-    pub security_class: u8,
-}
-
-impl JobParameters {
-    /// Reads the common parameter prefix as three separate scalar groups.
-    fn read(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        let digit = |index, maximum| match scalar(seg, index)? {
-            [b] if (b'0'..=b'0' + maximum).contains(b) => Ok(*b - b'0'),
-            _ => Err(WriteError::InvalidField("job parameters")),
-        };
-        let max = scalar(seg, 0)?;
-        if max.len() > 3 || (max.len() > 1 && max[0] == b'0') || !max.iter().all(u8::is_ascii_digit)
-        {
-            return Err(WriteError::InvalidField("maximum orders"));
-        }
-        Ok(Self {
-            max_jobs: max.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0')),
-            min_signatures: digit(1, 3)?,
-            security_class: digit(2, 4)?,
-        })
-    }
-
-    /// Writes and validates the parameter prefix.
-    fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        if self.max_jobs > 999 || self.min_signatures > 3 || self.security_class > 4 {
-            return Err(WriteError::InvalidField("job parameters"));
-        }
-        out.deg().de(self.max_jobs);
-        out.deg().de(u16::from(self.min_signatures));
-        out.deg().de(u16::from(self.security_class));
         Ok(())
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::{
     business::{Error, check_header, reject_binary},
+    field::job::JobParameters,
     wire::{
         ParsedSegment, RawDe,
         writer::{MessageWriter, WireText},
@@ -27,12 +28,8 @@ pub struct Choice {
 /// Bank parameters for sending a mailbox message.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Body {
-    /// Maximum orders per customer message.
-    pub max_orders: u16,
-    /// Minimum number of signatures.
-    pub min_signatures: u8,
-    /// Required signature security class.
-    pub security_class: u8,
+    /// Per-job bank parameters.
+    pub job: JobParameters,
     /// Whether a contact method may be specified.
     pub permits_contact_method: bool,
     /// Whether formatting controls may be used in the conversation text.
@@ -57,14 +54,6 @@ fn num(bytes: &[u8], max: u16) -> Result<u16, Error> {
     (n <= max)
         .then_some(n)
         .ok_or(Error::Invalid("mailbox numeric range"))
-}
-
-/// Reads a scalar parameter without ignoring group components.
-fn scalar(seg: &ParsedSegment, at: usize, max: u16) -> Result<u16, Error> {
-    match seg.deg(at).map(|d| d.0.as_slice()) {
-        Some([de]) => num(&de.0, max),
-        _ => Err(Error::Invalid("mailbox scalar group")),
-    }
 }
 
 /// Reads a FinTS yes/no flag.
@@ -140,9 +129,7 @@ impl Body {
                 .collect::<Result<Vec<_>, _>>()
         };
         Ok(Self {
-            max_orders: scalar(seg, 0, 999)?,
-            min_signatures: scalar(seg, 1, 3)? as u8,
-            security_class: scalar(seg, 2, 4)? as u8,
+            job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
             permits_contact_method: flag(contact)?,
             structured_text: flag(structured)?,
             contact_methods: list(&rest[..at])?,
@@ -154,9 +141,6 @@ impl Body {
     /// Writes a complete parameter segment referring to the customer request.
     pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
         check_header("HIPKSS", number, reference)?;
-        if self.max_orders > 999 || self.min_signatures > 3 || self.security_class > 4 {
-            return Err(Error::Invalid("mailbox order parameters"));
-        }
         let mut bytes = Vec::new();
         let mut writer = MessageWriter::new(&mut bytes);
         let mut seg = writer
@@ -167,9 +151,7 @@ impl Body {
                 reference.ok_or(Error::Invalid("missing reference"))?,
             )
             .map_err(|_| Error::Invalid("mailbox header"))?;
-        seg.deg().de(self.max_orders);
-        seg.deg().de(u16::from(self.min_signatures));
-        seg.deg().de(u16::from(self.security_class));
+        self.job.write(&mut seg);
         let mut group = seg.deg();
         let yn = |b| if b { b"J".as_slice() } else { b"N".as_slice() };
         group.de(yn(self.permits_contact_method));

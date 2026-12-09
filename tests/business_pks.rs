@@ -5,6 +5,7 @@ use finster::{
         Error,
         pks::{Body, Choice},
     },
+    field::job::{JobParameters, SecurityClass},
     parse_message,
 };
 
@@ -26,9 +27,8 @@ fn choice(index: u8, label: &str) -> Choice {
 fn bare_flag_separates_mandatory_lists() {
     let wire = b"HIPKSS:9:1:3+999+3+4+J:N:2;N:99;R\xfcckruf?+Brief:J:3;J:1;Giro?:Konto'";
     let expected = Body {
-        max_orders: 999,
-        min_signatures: 3,
-        security_class: 4,
+        job: JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
+            .expect("valid limits"),
         permits_contact_method: true,
         structured_text: false,
         contact_methods: vec![choice(2, "N"), choice(99, "R\u{fc}ckruf+Brief")],

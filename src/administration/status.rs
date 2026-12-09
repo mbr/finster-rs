@@ -9,6 +9,7 @@ use super::{
     feedback::{FeedbackEntry, Scope},
 };
 use crate::{
+    field::job::JobParameters,
     segments::SegmentPayload,
     wire::{
         ParsedSegment,
@@ -191,29 +192,6 @@ impl Hipro {
     }
 }
 
-/// Bank parameters for status requests.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Hipros {
-    /// Maximum orders per message.
-    pub max_orders: u16,
-    /// Minimum number of signatures.
-    pub min_signatures: u16,
-    /// Required security class.
-    pub security_class: u16,
-}
-impl Hipros {
-    /// Writes the general business parameters; there is no job-specific group.
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        if self.max_orders > 999 || self.min_signatures > 3 || self.security_class > 4 {
-            return Err(WriteError::InvalidField("status parameters"));
-        }
-        for n in [self.max_orders, self.min_signatures, self.security_class] {
-            s.deg().de(n);
-        }
-        Ok(())
-    }
-}
-
 /// Signals that the client is still active.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Hklif;
@@ -233,7 +211,7 @@ pub enum Status {
     /// Bank report referencing a status request.
     Hipro(Hipro),
     /// Bank parameters referencing processing preparation.
-    Hipros(Hipros),
+    Hipros(JobParameters),
     /// Customer life indicator.
     Hklif(Hklif),
 }
@@ -271,11 +249,9 @@ impl TryFrom<&ParsedSegment> for Status {
             }
             ("HIPROS", 4, Some(_)) => {
                 shape(s, 3, &[(1, 1); 3])?;
-                Ok(Self::Hipros(Hipros {
-                    max_orders: number(field(0, 0)?, 0, 999)?,
-                    min_signatures: number(field(1, 0)?, 0, 3)?,
-                    security_class: number(field(2, 0)?, 0, 4)?,
-                }))
+                Ok(Self::Hipros(
+                    JobParameters::read(s).map_err(|_| DecodeError("job parameters"))?,
+                ))
             }
             ("HKLIF", 1, None) => {
                 shape(s, 0, &[])?;
@@ -305,7 +281,10 @@ impl Status {
                 writer.append_with_reference("HIPRO", number, 4, reference, |s| v.write(s))
             }
             (Self::Hipros(v), Some(_)) => {
-                writer.append_with_reference("HIPROS", number, 4, reference, |s| v.write(s))
+                writer.append_with_reference("HIPROS", number, 4, reference, |s| {
+                    v.write(s);
+                    Ok(())
+                })
             }
             _ => Err(WriteError::InvalidHeader),
         }

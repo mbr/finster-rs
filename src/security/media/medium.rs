@@ -6,6 +6,7 @@ use jiff::civil::Date;
 use sec::Secret;
 
 use crate::{
+    field::CountryCode,
     security::{SecurityError, number, shape, tan::Account, text},
     wire::{
         ParsedSegment,
@@ -183,10 +184,10 @@ impl Medium {
             return Err(SecurityError::Field("ordering account"));
         }
         if let Some(country) = &self.ordering_account[2] {
-            let code = country.reveal();
-            if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(SecurityError::Field("account country"));
-            }
+            country
+                .reveal()
+                .parse::<CountryCode>()
+                .map_err(|_| SecurityError::Field("account country"))?;
         }
         let date = |d: Option<Date>| {
             d.map(|d| {

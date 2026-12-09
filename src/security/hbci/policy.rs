@@ -2,7 +2,8 @@
 
 use super::require;
 use crate::{
-    security::{ParameterHeader, SecurityError, groups, number, shape},
+    field::job::JobParameters,
+    security::{SecurityError, groups, number, read_job, shape},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -23,7 +24,7 @@ pub struct CertificatePolicy {
     /// Reference to the customer's processing preparation segment.
     pub reference: u16,
     /// Common parameter limits.
-    pub header: ParameterHeader,
+    pub header: JobParameters,
     /// Overrides the business operation's security class.
     pub priority: bool,
     /// Requires client-side validation and use of bank certificates.
@@ -95,7 +96,7 @@ pub(super) fn decode(s: &ParsedSegment) -> Result<CertificatePolicy, SecurityErr
         reference: s
             .reference()
             .ok_or(SecurityError::Field("bank reference"))?,
-        header: ParameterHeader::decode(s)?,
+        header: read_job(s)?,
         priority: priority == 1,
         processing_required,
         kinds,
@@ -118,7 +119,7 @@ impl CertificatePolicy {
             "certificate procedures",
         )?;
         w.append_with_reference("HICERS", self.number, 1, Some(self.reference), |s| {
-            self.header.write(s)?;
+            self.header.write(s);
             let mut g = s.deg();
             let flag = |v: bool| if v { b"J".as_slice() } else { b"N".as_slice() };
             g.de(u16::from(self.priority))

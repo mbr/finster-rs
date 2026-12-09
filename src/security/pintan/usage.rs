@@ -8,7 +8,8 @@ use super::{
     append, optional,
 };
 use crate::{
-    security::{ParameterHeader, SecurityError, groups, number, shape},
+    field::job::JobParameters,
+    security::{SecurityError, groups, number, read_job, shape},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WireText, WriteError},
@@ -39,7 +40,7 @@ pub enum Payload {
         /// Supported order version.
         version: u16,
         /// Common parameter fields.
-        header: ParameterHeader,
+        header: JobParameters,
     },
 }
 
@@ -313,7 +314,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
             groups(s, 3, 3)?;
             Ok(Payload::Parameters {
                 version: v,
-                header: ParameterHeader::decode(s)?,
+                header: read_job(s)?,
             })
         }
         "HITAZ" => {
@@ -373,7 +374,10 @@ impl Payload {
             Self::Parameters {
                 version: v @ (1 | 2),
                 header,
-            } => append(msg, "HITAZS", n, *v, reference, |seg| header.write(seg)),
+            } => append(msg, "HITAZS", n, *v, reference, |seg| {
+                header.write(seg);
+                Ok(())
+            }),
             _ => Err(SecurityError::Unsupported),
         }
     }
@@ -386,8 +390,12 @@ mod tests {
 
     use super::{Account, Payload, Record, Report, decode};
     use crate::{
+        field::{
+            BankId,
+            job::{JobParameters, SecurityClass},
+        },
         parse_message,
-        security::{ParameterHeader, SecurityError},
+        security::SecurityError,
         wire::writer::MessageWriter,
     };
 
@@ -422,11 +430,8 @@ mod tests {
             fixture(
                 Payload::Parameters {
                     version: v,
-                    header: ParameterHeader {
-                        max_orders: 17,
-                        min_signatures: 1,
-                        security_class: 0,
-                    },
+                    header: JobParameters::new(17, 1, SecurityClass::NoService)
+                        .expect("valid limits"),
                 },
                 format!("HITAZS:7:{v}:3+17+1+0'").as_bytes(),
                 Some(3),
@@ -463,15 +468,17 @@ mod tests {
             Some(3),
         );
         r.fee_account = Some(Secret::new(Account {
-            iban: Some("GB123".into()),
-            bic: Some("BANKGB22".into()),
+            iban: Some("GB123".parse().expect("IBAN")),
+            bic: Some("BANKGB22".parse().expect("BIC")),
             ..Account::default()
         }));
         r.transaction_account = Some(Secret::new(Account {
             number: Some("123".into()),
             subaccount: Some("01".into()),
-            country: Some("280".into()),
-            bank: Some("10000000".into()),
+            bank: Some(BankId {
+                country: "280".parse().expect("country"),
+                code: Some("10000000".into()),
+            }),
             ..Account::default()
         }));
         report = Report {
@@ -508,7 +515,7 @@ mod tests {
             .expect("transaction account")
             .reveal();
         assert_eq!(account.number.as_deref(), Some("123"));
-        assert_eq!(account.country.as_deref(), Some("246"));
+        assert_eq!(account.bank.as_ref().expect("bank").country.as_str(), "246");
         let mut out = Vec::new();
         payload
             .write_to(7, Some(3), &mut MessageWriter::new(&mut out))

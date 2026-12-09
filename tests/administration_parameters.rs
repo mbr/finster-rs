@@ -1,7 +1,8 @@
 //! Wire-level examples and schema boundaries for Formals D.2 and E.2-3.
 
 use finster::{
-    administration::parameters::{ParameterData, ParameterError, UnlistedTransactions},
+    administration::parameters::{LimitKind, ParameterData, ParameterError, UnlistedTransactions},
+    field::Amount,
     parse_message,
     wire::writer::MessageWriter,
 };
@@ -56,6 +57,10 @@ fn account_fields_and_nested_amounts() {
     assert_eq!(a.account.expect("account").number, "000123");
     assert_eq!(a.permissions.len(), 3);
     assert_eq!(
+        a.permissions[1].limit.as_ref().expect("rolling limit").kind,
+        LimitKind::Rolling
+    );
+    assert_eq!(
         a.permissions[1].limit.as_ref().expect("rolling limit").days,
         Some(14)
     );
@@ -65,7 +70,10 @@ fn account_fields_and_nested_amounts() {
             .as_ref()
             .expect("amount limit")
             .amount,
-        Some(("1200,5".into(), "EUR".into()))
+        Some(Amount {
+            value: "1200,5".parse().expect("value"),
+            currency: "EUR".parse().expect("currency")
+        })
     );
     roundtrip(b"HIUPD:4:6:3+++abc+++Meier+++T:0,:EUR'");
 }
@@ -75,18 +83,18 @@ fn account_fields_and_nested_amounts() {
 fn legacy_iban_is_shortened_on_decode() {
     let iban = "1".repeat(35);
     let wire = format!("HIUPD:1:6:1++{iban}+abc+++Meier'");
-    let ParameterData::Account(mut account) = decode(wire.as_bytes()).expect("legacy IBAN") else {
+    let ParameterData::Account(account) = decode(wire.as_bytes()).expect("legacy IBAN") else {
         panic!("account parameters");
     };
-    assert_eq!(account.iban.as_deref(), Some(&iban[..34]));
-    account.iban = Some(iban);
+    assert_eq!(account.iban.as_ref().expect("IBAN").as_str(), &iban[..34]);
     let mut bytes = Vec::new();
-    assert!(
-        ParameterData::Account(account)
-            .encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
-            .is_err()
+    ParameterData::Account(account)
+        .encode(&mut MessageWriter::new(&mut bytes), 1, Some(1))
+        .expect("encode");
+    assert_eq!(
+        bytes,
+        format!("HIUPD:1:6:1++{}+abc+++Meier'", &iban[..34]).as_bytes()
     );
-    assert!(bytes.is_empty());
 }
 
 /// H.1.2 reserves all optional repeated slots before a later populated field.
@@ -117,7 +125,10 @@ fn rejects_unsupported_layouts_and_invalid_fields() {
         "HIUPA:1:4:1+abc:xyz+2+0'",
         "HIUPA:1:4:1+abc+2+0++extension+extra'",
         "HIUPD:1:6:1+++id+++Holder++++HKSAL:4'",
+        "HIUPD:1:6:1+++id+++Holder+++X'",
         "HIUPD:1:6:1+++id+++Holder+++Z:2,:EUR'",
+        "HIUPD:1:6:1+++id+++Holder+++T:2,:eur'",
+        "HIUPD:1:6:1+++id+++Holder+++T:2,'",
         "HIUPD:1:6:1+++id+++Holder+++T:1200,00:EUR'",
         "HIUPD:1:6:1+++id+++Holder+++T:2,:EUR+HKSAL:1:E'",
         "HIUPD:1:6:1+++id+++Holder++++HKSAL:1+short extension'",

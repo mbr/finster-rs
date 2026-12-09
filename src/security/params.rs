@@ -1,9 +1,12 @@
 //! Bank parameters for two-step authorization (Security PIN/TAN B.5 and D).
 
-use super::{ParameterHeader, SecurityError, groups, number, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{DegWriter, MessageWriter, WireText, WriteError},
+use super::{SecurityError, groups, number, read_job, shape, text};
+use crate::{
+    field::job::JobParameters,
+    wire::{
+        ParsedSegment,
+        writer::{DegWriter, MessageWriter, WireText, WriteError},
+    },
 };
 
 /// Describes a versioned HITANS advertisement, not a customer's authorization.
@@ -17,7 +20,7 @@ pub enum Params {
 /// Groups methods with the bank-wide limits in a single advertisement.
 pub struct Advertisement {
     /// Per-order parameter prefix.
-    pub header: ParameterHeader,
+    pub header: JobParameters,
     /// Whether the one-step procedure is allowed.
     pub one_step: bool,
     /// Whether multiple TAN-requiring orders may appear in a message.
@@ -180,7 +183,7 @@ pub fn decode(s: &ParsedSegment) -> Result<Params, SecurityError> {
     shape(s, 3, 3 + 20, 3 + 98 * width)?;
     let len = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
     let ad = Advertisement {
-        header: ParameterHeader::decode(s)?,
+        header: read_job(s)?,
         one_step: flag(s, 0)?,
         multiple_orders: flag(s, 1)?,
         hash_algorithm: number(s, 3, 2, 1)? as u16,
@@ -287,7 +290,7 @@ impl Params {
         let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
         ad.validate(version == 7)?;
         w.append_with_reference("HITANS", seq, version, Some(reference), |seg| {
-            ad.header.write(seg)?;
+            ad.header.write(seg);
             let mut g = seg.deg();
             g.de(yn(ad.one_step))
                 .de(yn(ad.multiple_orders))

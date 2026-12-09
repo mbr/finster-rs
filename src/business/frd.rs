@@ -4,20 +4,12 @@
 
 use crate::{
     business::{Error, check_header, reject_binary},
+    field::BankId,
     wire::{ParsedSegment, RawDe, RawDeg, RawSegment, writer::WireText},
 };
 
 /// Verified tax-exemption inquiry layouts.
 pub const LAYOUTS: &[(&str, u16)] = &[("HKFRD", 4)];
-
-/// Identifies a bank by the country and national code of its `kik` group.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BankId {
-    /// Three-digit FinTS country code, retaining leading zeros.
-    pub country: String,
-    /// National bank identifier where the country uses one.
-    pub code: Option<String>,
-}
 
 /// Names the institution, account and years whose exemption data are sought.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,9 +64,7 @@ fn check_bank(bank: &BankId) -> Result<(), Error> {
     if let Some(s) = &bank.code {
         check_text(s, 30)?;
     }
-    super::institution::valid(&bank.country, bank.code.as_deref().unwrap_or_default())
-        .then_some(())
-        .ok_or(Error::Invalid("invalid HKFRD national bank code"))
+    super::institution::validate(bank)
 }
 
 /// Reads a canonical `num` in the field's inclusive range.
@@ -112,7 +102,7 @@ impl Body {
             None | Some([]) => None,
             Some([country, rest @ ..]) if rest.len() <= 1 => {
                 let bank = BankId {
-                    country: text(&country.0, 3)?,
+                    country: text(&country.0, 3)?.parse()?,
                     code: rest
                         .first()
                         .filter(|d| !d.0.is_empty())
@@ -173,9 +163,9 @@ impl Body {
             put(
                 0,
                 if let Some(code) = &bank.code {
-                    group(&[&bank.country, code])
+                    group(&[bank.country.as_str(), code])
                 } else {
-                    group(&[&bank.country])
+                    group(&[bank.country.as_str()])
                 },
             );
         }

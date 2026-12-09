@@ -4,8 +4,9 @@ use finster::{
     administration::{
         envelope::MessageReference,
         feedback::{FeedbackEntry, FeedbackMessage},
-        status::{Hipro, Hipros, Hklif, Hkpro, Status},
+        status::{Hipro, Hklif, Hkpro, Status},
     },
+    field::job::{JobParameters, SecurityClass},
     parse_message,
     wire::writer::MessageWriter,
 };
@@ -134,11 +135,10 @@ fn historical_status() {
 #[test]
 fn status_parameters() {
     fixture(
-        Status::Hipros(Hipros {
-            max_orders: 12,
-            min_signatures: 3,
-            security_class: 4,
-        }),
+        Status::Hipros(
+            JobParameters::new(12, 3, SecurityClass::CertifiedNonRepudiation)
+                .expect("valid limits"),
+        ),
         Some(1),
         b"HIPROS:3:4:1+12+3+4'",
     );
@@ -149,14 +149,7 @@ fn status_parameters() {
         b"HIPROS:3:4:1+12+@1@3+4'",
         b"HIPROS:3:4:1+12+3+4+0'",
     ]);
-    rejects_write(
-        Status::Hipros(Hipros {
-            max_orders: 12,
-            min_signatures: 4,
-            security_class: 4,
-        }),
-        Some(1),
-    );
+    assert!(JobParameters::new(12, 4, SecurityClass::CertifiedNonRepudiation).is_err());
 }
 
 /// C.9 life indicator consists solely of its unreferenced customer header.
