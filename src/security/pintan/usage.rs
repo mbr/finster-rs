@@ -7,16 +7,11 @@ use sec::Secret;
 use super::{
     Hitaz1, Hitaz2, Hitazs1, Hitazs2, Hktaz1, Hktaz2,
     account::{Account, Layout},
-    check_reference, optional,
 };
 use crate::{
-    security::{SecurityError, groups, number, read_job, shape},
     segments::SegmentPayload,
     serde::value::{Body, Element, Group},
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::{WireText, WriteError},
 };
 
 /// Describes one TAN list and its usage records.
@@ -56,13 +51,13 @@ pub struct Record {
 }
 
 /// Parses a fixed-width local calendar date.
-fn date(value: Option<String>) -> Result<Option<Date>, SecurityError> {
+fn date(value: Option<&str>) -> Result<Option<Date>, WriteError> {
     value
         .map(|s| {
-            if digits(&s, 8) {
-                Date::strptime("%Y%m%d", &s).map_err(|_| SecurityError::Field("date"))
+            if digits(s, 8) {
+                Date::strptime("%Y%m%d", s).map_err(|_| WriteError::InvalidField("date"))
             } else {
-                Err(SecurityError::Field("date"))
+                Err(WriteError::InvalidField("date"))
             }
         })
         .transpose()
@@ -74,13 +69,13 @@ fn digits(s: &str, n: usize) -> bool {
 }
 
 /// Parses a whole-second local time, without normalizing leap seconds.
-fn time(value: Option<String>) -> Result<Option<Time>, SecurityError> {
+fn time(value: Option<&str>) -> Result<Option<Time>, WriteError> {
     value
         .map(|s| {
-            if digits(&s, 6) && &s[4..] < "60" {
-                Time::strptime("%H%M%S", &s).map_err(|_| SecurityError::Field("time"))
+            if digits(s, 6) && &s[4..] < "60" {
+                Time::strptime("%H%M%S", s).map_err(|_| WriteError::InvalidField("time"))
             } else {
-                Err(SecurityError::Field("time"))
+                Err(WriteError::InvalidField("time"))
             }
         })
         .transpose()
@@ -101,76 +96,11 @@ impl Record {
         }
         Ok(())
     }
-
-    /// Decodes the fields in PIN/TAN's versioned TAN information dictionary.
-    fn decode(s: &ParsedSegment, g: usize, v: u16) -> Result<Self, SecurityError> {
-        shape(s, g, 1, if v == 1 { 5 } else { 17 })?;
-        let record = Self {
-            reason: number(s, g, 0, 2)? as u16,
-            explanation: optional(s, g, 1, 99)?.map(Secret::new),
-            tan: optional(s, g, 2, 99)?.map(Secret::new),
-            date: date(optional(s, g, 3, 8)?)?,
-            time: time(optional(s, g, 4, 6)?)?,
-            fee_account: Account::decode(s, g, 5, Layout::Embedded)?.map(Secret::new),
-            transaction_account: Account::decode(s, g, 11, Layout::Embedded)?.map(Secret::new),
-        };
-        record
-            .validate(v)
-            .map_err(|_| SecurityError::Field("TAN information"))?;
-        Ok(record)
-    }
-
-    /// Writes a TAN information group, padding both nested account positions.
-    fn write(&self, v: u16, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate(v)?;
-        let reason = self.reason.to_string();
-        let date = format_date(self.date)?;
-        let time = format_time(self.time)?;
-        let mut fields = vec![
-            (Some(reason.as_str()), 2),
-            (secret(&self.explanation), 99),
-            (secret(&self.tan), 99),
-            (date.as_deref(), 8),
-            (time.as_deref(), 6),
-        ];
-        let empty = Account::default();
-        let accounts = [&self.fee_account, &self.transaction_account];
-        let count = accounts
-            .iter()
-            .rposition(|a| a.is_some())
-            .map_or(0, |i| i + 1);
-        for a in &accounts[..count] {
-            let a = match a {
-                Some(a) => {
-                    a.reveal().validate(Layout::Embedded)?;
-                    a.reveal()
-                }
-                None => &empty,
-            };
-            fields.extend(a.fields(Layout::Embedded));
-        }
-        if count == 0 {
-            fields.truncate(used(&fields));
-        }
-        let mut group = seg.deg();
-        for (s, max) in fields {
-            group.de(wire(s, max)?);
-        }
-        Ok(())
-    }
 }
 
 /// Borrows a sensitive alphanumeric field only while writing.
 fn secret(s: &Option<Secret<String>>) -> Option<&str> {
     s.as_ref().map(|s| s.reveal().as_str())
-}
-
-/// Returns the prefix ending at the last populated position.
-fn used(fields: &[(Option<&str>, usize)]) -> usize {
-    fields
-        .iter()
-        .rposition(|(s, _)| s.is_some())
-        .map_or(0, |i| i + 1)
 }
 
 /// Encodes an optional text slot without silently normalizing invalid content.
@@ -206,18 +136,6 @@ fn format_date(d: Option<Date>) -> Result<Option<String>, WriteError> {
     .transpose()
 }
 
-/// Emits optional scalar groups with positional holes before later data.
-fn scalars(
-    seg: &mut SegmentWriter,
-    fields: &[(Option<&str>, usize)],
-    pad: bool,
-) -> Result<(), WriteError> {
-    for &(s, max) in &fields[..if pad { fields.len() } else { used(fields) }] {
-        seg.deg().de(wire(s, max)?);
-    }
-    Ok(())
-}
-
 impl Report {
     /// Checks metadata presence, status codes, and report limits.
     fn validate(&self, v: u16) -> Result<(), WriteError> {
@@ -234,106 +152,6 @@ impl Report {
             return Err(WriteError::InvalidField("list metadata"));
         }
         Ok(())
-    }
-
-    /// Emits metadata before the repeating information groups.
-    fn write(&self, v: u16, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate(v)?;
-        let status = self.status.map(|c| c.to_string());
-        let created = format_date(self.created)?;
-        let issued = self.issued.map(|i| i.to_string());
-        let consumed = self.consumed.map(|i| i.to_string());
-        scalars(
-            seg,
-            &[
-                (status.as_deref(), 1),
-                (secret(&self.list_number), 20),
-                (created.as_deref(), 8),
-                (issued.as_deref(), 4),
-                (consumed.as_deref(), 4),
-            ],
-            !self.records.is_empty(),
-        )?;
-        for r in &self.records {
-            r.write(v, seg)?;
-        }
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hktaz1 {
-    type DecodeError = SecurityError;
-    const TYPE: &'static str = "HKTAZ";
-    const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference::<Self>(s)?;
-        groups(s, 0, 0)?;
-        Ok(Self)
-    }
-
-    fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hktaz2 {
-    type DecodeError = SecurityError;
-    const TYPE: &'static str = "HKTAZ";
-    const VERSION: u16 = 2;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference::<Self>(s)?;
-        groups(s, 0, 2)?;
-        for g in 0..2 {
-            if s.deg(g).is_some() {
-                shape(s, g, 0, 1)?;
-            }
-        }
-        Ok(Self {
-            from: date(optional(s, 0, 0, 8)?)?,
-            until: date(optional(s, 1, 0, 8)?)?,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        let from = format_date(self.from)?;
-        let until = format_date(self.until)?;
-        scalars(seg, &[(from.as_deref(), 8), (until.as_deref(), 8)], false)
-    }
-}
-
-impl Report {
-    /// Decodes metadata and repeating usage information from a checked header.
-    fn decode(s: &ParsedSegment, v: u16) -> Result<Self, SecurityError> {
-        groups(s, if v == 1 { 2 } else { 0 }, 1004)?;
-        for g in 0..5 {
-            if s.deg(g).is_some() {
-                shape(s, g, 0, 1)?;
-            }
-        }
-        let count = |g| {
-            if !s.is_binary(g, 0) && s.de(g, 0).is_none_or(<[u8]>::is_empty) {
-                Ok(None)
-            } else {
-                number(s, g, 0, 4).map(|n| Some(n as u16))
-            }
-        };
-        let report = Report {
-            status: optional(s, 0, 0, 1)?.and_then(|s| s.chars().next()),
-            list_number: optional(s, 1, 0, 20)?.map(Secret::new),
-            created: date(optional(s, 2, 0, 8)?)?,
-            issued: count(3)?,
-            consumed: count(4)?,
-            records: (5..1004)
-                .take_while(|&g| s.deg(g).is_some())
-                .map(|g| Record::decode(s, g, v))
-                .collect::<Result<_, _>>()?,
-        };
-        report
-            .validate(v)
-            .map_err(|_| SecurityError::Field("list metadata"))?;
-        Ok(report)
     }
 }
 
@@ -386,10 +204,8 @@ impl Record {
             reason: decimal(at(0, 2)?)?.ok_or(WriteError::InvalidField("reason"))?,
             explanation: at(1, 99)?.map(|s| Secret::new(s.to_owned())),
             tan: at(2, 99)?.map(|s| Secret::new(s.to_owned())),
-            date: date(at(3, 8)?.map(str::to_owned))
-                .map_err(|_| WriteError::InvalidField("date"))?,
-            time: time(at(4, 6)?.map(str::to_owned))
-                .map_err(|_| WriteError::InvalidField("time"))?,
+            date: date(at(3, 8)?)?,
+            time: time(at(4, 6)?)?,
             fee_account: account_at(fields, 5)?,
             transaction_account: account_at(fields, 11)?,
         };
@@ -440,8 +256,7 @@ impl Report {
         let report = Self {
             status: at(0, 1)?.and_then(|s| s.chars().next()),
             list_number: at(1, 20)?.map(|s| Secret::new(s.to_owned())),
-            created: date(at(2, 8)?.map(str::to_owned))
-                .map_err(|_| WriteError::InvalidField("date"))?,
+            created: date(at(2, 8)?)?,
             issued: decimal(at(3, 4)?)?,
             consumed: decimal(at(4, 4)?)?,
             records: body
@@ -486,11 +301,11 @@ impl Report {
 
 /// Implements the report codecs with version-specific field validation.
 macro_rules! report_codec {
-    ($name:ident, $v:literal) => {
+    ($name:ident) => {
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 self.report
-                    .to_body($v)
+                    .to_body(Self::VERSION)
                     .map_err(::serde::ser::Error::custom)?
                     .serialize(serializer)
             }
@@ -499,60 +314,33 @@ macro_rules! report_codec {
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 Ok(Self {
-                    report: Report::from_body(Body::deserialize(deserializer)?, $v)
+                    report: Report::from_body(Body::deserialize(deserializer)?, Self::VERSION)
                         .map_err(::serde::de::Error::custom)?,
                 })
             }
         }
+    };
+}
 
+report_codec!(Hitaz1);
+report_codec!(Hitaz2);
+
+/// Associates a usage payload with its wire layout.
+macro_rules! layout {
+    ($name:ident, $id:literal, $v:literal) => {
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
-            const TYPE: &'static str = "HITAZ";
+            const TYPE: &'static str = $id;
             const VERSION: u16 = $v;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                check_reference::<Self>(s)?;
-                Ok(Self {
-                    report: Report::decode(s, Self::VERSION)?,
-                })
-            }
-
-            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                self.report.write(Self::VERSION, seg)
-            }
         }
     };
 }
 
-report_codec!(Hitaz1, 1);
-report_codec!(Hitaz2, 2);
-
-/// Implements the parameter codec for each supported TAN usage order.
-macro_rules! parameter_codec {
-    ($name:ident, $v:literal) => {
-        impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
-            const TYPE: &'static str = "HITAZS";
-            const VERSION: u16 = $v;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                check_reference::<Self>(s)?;
-                groups(s, 3, 3)?;
-                Ok(Self {
-                    header: read_job(s)?,
-                })
-            }
-
-            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                self.header.write(seg);
-                Ok(())
-            }
-        }
-    };
-}
-
-parameter_codec!(Hitazs1, 1);
-parameter_codec!(Hitazs2, 2);
+layout!(Hktaz1, "HKTAZ", 1);
+layout!(Hktaz2, "HKTAZ", 2);
+layout!(Hitaz1, "HITAZ", 1);
+layout!(Hitaz2, "HITAZ", 2);
+layout!(Hitazs1, "HITAZS", 1);
+layout!(Hitazs2, "HITAZS", 2);
 
 mod order;
 
@@ -568,35 +356,26 @@ mod tests {
             job::{JobParameters, SecurityClass},
         },
         parse_message,
-        security::SecurityError,
-        segments::{DecodeError, Segment, SegmentPayload},
+        segments::{DecodeError, SegmentPayload},
         wire::writer::MessageWriter,
     };
 
     /// Decodes an independently supplied wire segment, retaining its framing.
-    fn parse<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError<T::DecodeError>> {
+    fn parse<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
         parse_message(wire).expect("valid lexical fixture")[0].decode_as::<T>()
     }
 
     /// Checks encoding and decoding against independent expectations.
-    fn fixture<T: SegmentPayload<DecodeError = SecurityError> + std::fmt::Debug + PartialEq>(
+    fn fixture<T: SegmentPayload + std::fmt::Debug + PartialEq>(
         value: T,
         wire: &[u8],
         reference: Option<u16>,
     ) {
         let mut out = Vec::new();
         assert_eq!(parse::<T>(wire).expect("decode fixture"), value);
-        let mut msg = MessageWriter::new(&mut out);
-        if let Some(reference) = reference {
-            let mut seg = msg
-                .segment_with_reference(T::TYPE, 7, T::VERSION, reference)
-                .expect("valid header");
-            value.write(&mut seg).expect("encode fixture");
-        } else {
-            Segment::new(7, value)
-                .write_to(&mut msg)
-                .expect("encode fixture");
-        }
+        MessageWriter::new(&mut out)
+            .write_payload(7, reference, &value)
+            .expect("encode fixture");
         assert_eq!(out, wire);
     }
 
@@ -690,7 +469,11 @@ mod tests {
             .reveal();
         assert_eq!(account.number.as_deref(), Some("123"));
         assert_eq!(account.bank.as_ref().expect("bank").country.as_str(), "246");
-        fixture(payload, wire, Some(3));
+        let mut out = Vec::new();
+        MessageWriter::new(&mut out)
+            .write_payload(7, Some(3), &payload)
+            .expect("encode account");
+        assert_eq!(out, wire);
         assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::246'").is_err());
         assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::280:'").is_err());
     }
@@ -737,10 +520,7 @@ mod tests {
         let mut out = b"prefix".to_vec();
         assert!(
             MessageWriter::new(&mut out)
-                .append_with_reference(Hitaz2::TYPE, 7, Hitaz2::VERSION, Some(3), |s| Hitaz2 {
-                    report
-                }
-                .write(s))
+                .write_payload(7, Some(3), &Hitaz2 { report })
                 .is_err()
         );
         assert_eq!(out, b"prefix");

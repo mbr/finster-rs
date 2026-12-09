@@ -38,15 +38,12 @@ use thiserror::Error;
 
 use crate::{
     administration::{
-        envelope::{EnvelopeError, Hisyn4, Hnhbk3, Hnhbs1, SyncData},
-        feedback::{FeedbackError, FeedbackMessage, Hirmg2, Hirms2},
+        envelope::{Hisyn4, Hnhbk3, Hnhbs1, SyncData},
+        feedback::{FeedbackMessage, Hirmg2, Hirms2},
         misc::{Hkidn2, Hksyn3, Hkvvb3},
     },
     parse_message,
-    security::{
-        SecurityError,
-        envelope::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
-    },
+    security::envelope::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
     segments::{DecodeError, Segment, SegmentPayload},
     wire::{
         ParseError, ParsedSegment,
@@ -240,7 +237,7 @@ pub enum DialogError {
 
     /// A message boundary or synchronization segment violates its schema.
     #[error("invalid bank response: {0}")]
-    InvalidEnvelope(#[source] DecodeError<EnvelopeError>),
+    InvalidEnvelope(#[source] DecodeError),
 
     /// The declared message size or trailer number disagrees with the frame.
     #[error("inconsistent message length or trailer number")]
@@ -248,15 +245,15 @@ pub enum DialogError {
 
     /// The binary security container violates its declared schema.
     #[error("invalid bank response container: {0}")]
-    InvalidContainer(#[source] DecodeError<SecurityError>),
+    InvalidContainer(#[source] DecodeError),
 
     /// Bank parameters violate their declared schema.
     #[error("invalid bank parameters: {0}")]
-    InvalidParameter(#[source] DecodeError<crate::administration::parameters::ParameterError>),
+    InvalidParameter(#[source] DecodeError),
 
     /// A bank feedback segment violates its declared schema.
     #[error("invalid bank feedback: {0}")]
-    InvalidFeedback(#[source] DecodeError<FeedbackError>),
+    InvalidFeedback(#[source] DecodeError),
 
     /// Response missing expected segment.
     #[error("missing segment: {0}")]

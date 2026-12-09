@@ -6,15 +6,8 @@
 use jiff::civil::{Date, Time};
 use sec::Secret;
 
-use super::{SecurityError, binary, groups, number, shape, text};
-use crate::{
-    field::job::JobParameters,
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
-};
+use super::SecurityError;
+use crate::{field::job::JobParameters, segments::SegmentPayload, wire::writer::WireText};
 
 mod key_serde;
 pub mod policy;
@@ -160,136 +153,6 @@ fn require(condition: bool, field: &'static str) -> Result<(), SecurityError> {
     condition.then_some(()).ok_or(SecurityError::Field(field))
 }
 
-/// Checks exact code spelling, without numeric coercion or text trimming.
-fn literal(s: &ParsedSegment, g: usize, d: usize, value: &[u8]) -> Result<(), SecurityError> {
-    require(!s.is_binary(g, d) && s.de(g, d) == Some(value), "HBCI code")
-}
-
-/// Reads one numeric element from its own group.
-fn scalar(s: &ParsedSegment, g: usize, digits: usize) -> Result<u16, SecurityError> {
-    shape(s, g, 1, 1)?;
-    Ok(number(s, g, 0, digits)? as u16)
-}
-
-/// Reads an RSA key with fixed purpose and parameter identifiers.
-fn public_key(s: &ParsedSegment, g: usize, kind: char) -> Result<PublicKey, SecurityError> {
-    shape(s, g, 7, 7)?;
-    literal(s, g, 0, if kind == 'V' { b"5" } else { b"6" })?;
-    literal(s, g, 2, b"10")?;
-    literal(s, g, 4, b"12")?;
-    literal(s, g, 6, b"13")?;
-    Ok(PublicKey {
-        mode: number(s, g, 1, 2)? as u16,
-        modulus: Secret::new(binary(s, g, 3, 512)?.to_vec()),
-        exponent: Secret::new(binary(s, g, 5, 512)?.to_vec()),
-    })
-}
-
-/// Reads the type and conditionally present civil date and time.
-fn timestamp(s: &ParsedSegment, g: usize) -> Result<RevocationTime, SecurityError> {
-    shape(s, g, 1, 3)?;
-    literal(s, g, 0, b"6")?;
-    let digits = |d, n| -> Result<Option<&str>, SecurityError> {
-        let Some(v) = s.de(g, d) else { return Ok(None) };
-        if v.is_empty() && !s.is_binary(g, d) {
-            return Ok(None);
-        }
-        require(
-            !s.is_binary(g, d) && v.len() == n && v.iter().all(u8::is_ascii_digit),
-            "revocation timestamp",
-        )?;
-        Ok(Some(std::str::from_utf8(v).map_err(|_| {
-            SecurityError::Field("revocation timestamp")
-        })?))
-    };
-    let date = digits(1, 8)?
-        .map(|v| format!("{}-{}-{}", &v[..4], &v[4..6], &v[6..]).parse::<Date>())
-        .transpose()
-        .map_err(|_| SecurityError::Field("revocation date"))?;
-    let clock = digits(2, 6)?;
-    require(clock.is_none_or(|v| &v[4..] < "60"), "revocation seconds")?;
-    let time = clock
-        .map(|v| format!("{}:{}:{}", &v[..2], &v[2..4], &v[4..]).parse::<Time>())
-        .transpose()
-        .map_err(|_| SecurityError::Field("revocation time"))?;
-    Ok(RevocationTime { date, time })
-}
-
-/// Requires a request reference on responses only.
-fn reference(s: &ParsedSegment, response: bool) -> Result<(), SecurityError> {
-    require(s.reference().is_some() == response, "segment reference")
-}
-
-/// Reads the key name and verifies the fixed operation fields.
-fn key_name(s: &ParsedSegment, response: bool, function: u16) -> Result<KeyName, SecurityError> {
-    require(
-        scalar(s, 0, 1)? == if response { 1 } else { 2 },
-        "message relationship",
-    )?;
-    require(
-        scalar(s, if response { 3 } else { 1 }, 3)? == function,
-        "key management function",
-    )?;
-    let n = if response { 4 } else { 3 };
-    shape(s, n, 6, 6)?;
-    literal(s, n, 0, b"280")?;
-    let name = KeyName {
-        bank: text(s, n, 1, 8)?,
-        owner: Secret::new(text(s, n, 2, 30)?),
-        kind: match s.de(n, 3) {
-            Some(b"S") => 'S',
-            Some(b"D") => 'D',
-            Some(b"V") => 'V',
-            _ => return Err(SecurityError::Field("key type")),
-        },
-        number: number(s, n, 4, 3)? as u16,
-        version: number(s, n, 5, 3)? as u16,
-    };
-    require(!s.is_binary(n, 3), "key type")?;
-    Ok(name)
-}
-/// Reads the request's RAH profile.
-fn profile(s: &ParsedSegment) -> Result<u16, SecurityError> {
-    shape(s, 2, 2, 2)?;
-    literal(s, 2, 0, b"RAH")?;
-    Ok(number(s, 2, 1, 3)? as u16)
-}
-/// Reads the reply correlation fields.
-fn reply(s: &ParsedSegment) -> Result<Reply, SecurityError> {
-    shape(s, 1, 1, 1)?;
-    Ok(Reply {
-        dialog: Secret::new(text(s, 1, 0, 30)?),
-        message: scalar(s, 2, 4)?,
-    })
-}
-/// Reads an optional revocation timestamp.
-fn effective(s: &ParsedSegment) -> Result<Option<RevocationTime>, SecurityError> {
-    Ok(match s.de(5, 0) {
-        None => None,
-        Some(b"") => {
-            shape(s, 5, 1, 1)?;
-            literal(s, 5, 0, b"")?;
-            None
-        }
-        _ => Some(timestamp(s, 5)?),
-    })
-}
-/// Reads the optional certificate group.
-fn certificate(s: &ParsedSegment, g: usize) -> Result<Option<Certificate>, SecurityError> {
-    Ok(if s.de(g, 0) == Some(&[][..]) {
-        shape(s, g, 1, 1)?;
-        literal(s, g, 0, b"")?;
-        None
-    } else if s.deg(g).is_some() {
-        shape(s, g, 2, 2)?;
-        Some(Certificate {
-            format: number(s, g, 0, 1)? as u16,
-            contents: Secret::new(binary(s, g, 1, 4096)?.to_vec()),
-        })
-    } else {
-        None
-    })
-}
 /// Distinguishes the customer profile from the bank correlation fields.
 enum Origin<'a> {
     /// A customer request using a RAH profile.
@@ -383,61 +246,6 @@ impl KeyBody<'_> {
         }
         Ok(())
     }
-
-    /// Emits the operation-specific fields in their shared wire order.
-    fn write(&self, s: &mut SegmentWriter, function: u16) -> Result<(), WriteError> {
-        self.validate()?;
-        match self.origin {
-            Origin::Customer(profile) => {
-                s.deg().de(2u16);
-                s.deg().de(function);
-                s.deg().de(b"RAH".as_slice()).de(profile);
-            }
-            Origin::Bank(reply) => {
-                s.deg().de(1u16);
-                s.deg().de(WireText::an(reply.dialog.reveal())?);
-                s.deg().de(reply.message);
-                s.deg().de(function);
-            }
-        }
-        let n = self.name;
-        s.deg()
-            .de(b"280".as_slice())
-            .de(n.bank.as_bytes())
-            .de(WireText::an(n.owner.reveal())?)
-            .de([n.kind as u8].as_slice())
-            .de(n.number)
-            .de(n.version);
-        if let Some(k) = self.key {
-            s.deg()
-                .de(if n.kind == 'V' { 5u16 } else { 6 })
-                .de(k.mode)
-                .de(10u16)
-                .de_binary(k.modulus.reveal())
-                .de(12u16)
-                .de_binary(k.exponent.reveal())
-                .de(13u16);
-        }
-        if let Some((reason, effective)) = self.revocation {
-            s.deg().de(reason);
-            if let Some(t) = effective {
-                let mut g = s.deg();
-                g.de(6u16);
-                if let Some(d) = t.date {
-                    g.de(d.strftime("%Y%m%d").to_string().as_bytes());
-                }
-                if let Some(time) = t.time {
-                    g.de(time.strftime("%H%M%S").to_string().as_bytes());
-                }
-            } else if self.certificate.is_some() {
-                s.deg();
-            }
-        }
-        if let Some(cert) = &self.certificate {
-            s.deg().de(cert.format).de_binary(cert.contents.reveal());
-        }
-        Ok(())
-    }
 }
 impl Hkisa3 {
     /// Borrows the fields used by the shared wire layout.
@@ -452,26 +260,8 @@ impl Hkisa3 {
     }
 }
 impl SegmentPayload for Hkisa3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKISA";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        reference(s, false)?;
-        groups(s, 4, 5)?;
-        let name = key_name(s, false, 124)?;
-        let value = Self {
-            profile: profile(s)?,
-            name,
-            certificate: certificate(s, 4)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 124)
-    }
 }
 impl Hksak3 {
     /// Borrows the fields used by the shared wire layout.
@@ -486,27 +276,8 @@ impl Hksak3 {
     }
 }
 impl SegmentPayload for Hksak3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKSAK";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        reference(s, false)?;
-        groups(s, 5, 6)?;
-        let name = key_name(s, false, 112)?;
-        let value = Self {
-            profile: profile(s)?,
-            key: public_key(s, 4, name.kind)?,
-            name,
-            certificate: certificate(s, 5)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 112)
-    }
 }
 impl Hiisa3 {
     /// Borrows the fields used by the shared wire layout.
@@ -521,27 +292,8 @@ impl Hiisa3 {
     }
 }
 impl SegmentPayload for Hiisa3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIISA";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        reference(s, true)?;
-        groups(s, 6, 7)?;
-        let name = key_name(s, true, 224)?;
-        let value = Self {
-            reply: reply(s)?,
-            key: public_key(s, 5, name.kind)?,
-            name,
-            certificate: certificate(s, 6)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 224)
-    }
 }
 impl Hkssp3 {
     /// Borrows the fields used by the shared wire layout.
@@ -556,28 +308,8 @@ impl Hkssp3 {
     }
 }
 impl SegmentPayload for Hkssp3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKSSP";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        reference(s, false)?;
-        groups(s, 5, 7)?;
-        let name = key_name(s, false, 130)?;
-        let value = Self {
-            profile: profile(s)?,
-            reason: scalar(s, 4, 3)?,
-            effective: effective(s)?,
-            name,
-            certificate: certificate(s, 6)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 130)
-    }
 }
 impl Hissp3 {
     /// Borrows the fields used by the shared wire layout.
@@ -592,26 +324,6 @@ impl Hissp3 {
     }
 }
 impl SegmentPayload for Hissp3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HISSP";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        reference(s, true)?;
-        groups(s, 7, 8)?;
-        let name = key_name(s, true, 231)?;
-        let value = Self {
-            reply: reply(s)?,
-            reason: scalar(s, 5, 3)?,
-            effective: timestamp(s, 6)?,
-            name,
-            certificate: certificate(s, 7)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 231)
-    }
 }

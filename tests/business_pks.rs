@@ -2,7 +2,7 @@
 
 use finster::{
     business::{
-        Error, encode,
+        encode,
         pks::{Choice, Hipkss1},
     },
     field::job::{JobParameters, SecurityClass},
@@ -13,19 +13,8 @@ use finster::{
 use serde::{Deserialize, de::value::StrDeserializer};
 
 /// Parses one syntactically valid segment before applying its layout.
-fn decode(wire: &[u8]) -> Result<Hipkss1, DecodeError<Error>> {
-    let segment = &parse_message(wire).expect("valid FinTS framing")[0];
-    let legacy = segment.decode_as::<Hipkss1>();
-    let derived = segment.decode_serde_as::<Hipkss1>();
-    assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
-    if let Ok(value) = derived {
-        let start = wire.iter().position(|b| *b == b'+').expect("body");
-        assert_eq!(
-            to_body(&value).expect("encode body"),
-            wire[start..wire.len() - 1]
-        );
-    }
-    legacy
+fn decode(wire: &[u8]) -> Result<Hipkss1, DecodeError> {
+    parse_message(wire).expect("valid FinTS framing")[0].decode_as()
 }
 
 /// Constructs a typed choice independently of the parser.
@@ -67,7 +56,7 @@ fn standalone_choice_uses_first_semicolon() {
         body.contact_methods[0]
     );
     assert_eq!(body.contact_methods, [choice(9, "A+B;C")]);
-    assert_eq!(encode(&body, 9, Some(3)).expect("legacy choices"), wire);
+    assert_eq!(encode(&body, 9, Some(3)).expect("valid choices"), wire);
     assert_eq!(
         to_body(&body.contact_methods[0]).expect("valid choice"),
         b"+9;A?+B;C"
@@ -138,8 +127,6 @@ fn repeated_choice_bounds_apply_independently() {
     assert!(encode(&body, 1, None).is_err());
     body.contact_methods[0].label = "\u{20ac}".into();
     assert!(encode(&body, 1, Some(1)).is_err());
-    assert!(to_body(&body).is_err());
     body.contact_methods.clear();
-    assert!(to_body(&body).is_err());
     assert!(encode(&body, 1, Some(1)).is_err());
 }

@@ -4,16 +4,10 @@ mod body;
 
 use std::collections::HashMap;
 
-use super::{
-    super::{SecurityError, groups, read_job, shape, text},
-    Hiazss1, Hiviss1, check_reference,
-};
+use super::{Hiazss1, Hiviss1, SecurityError};
 use crate::{
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::{WireText, WriteError},
 };
 
 /// First transaction record after the fillers, SAK slot and nine EMV slots.
@@ -131,103 +125,13 @@ fn field(s: &str, max: usize) -> Result<WireText<'_>, WriteError> {
 }
 
 impl SegmentPayload for Hiazss1 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIAZSS";
     const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference(s, true)?;
-        groups(s, 4, 4)?;
-        let header = read_job(s)?;
-        let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
-        shape(s, 3, AZS_FIRST + 1, usize::MAX)?;
-        if text(s, 3, 0, 1)? != "1"
-            || text(s, 3, 1, 1)? != "N"
-            || (2..AZS_FIRST).any(|i| s.is_binary(3, i) || s.de(3, i) != Some(&[]))
-        {
-            return Err(SecurityError::Field("AZS fillers"));
-        }
-        let transactions = (AZS_FIRST..group.0.len())
-            .map(|i| {
-                let record = text(s, 3, i, 512)?;
-                check_permission(&record)?;
-                Ok(record)
-            })
-            .collect::<Result<_, SecurityError>>()?;
-        Ok(Self {
-            header,
-            transactions,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if self.transactions.is_empty() {
-            return Err(WriteError::InvalidField("AZS transactions"));
-        }
-        let mut fields = Vec::new();
-        for record in &self.transactions {
-            check_permission(record)?;
-            fields.push(field(record, 512)?);
-        }
-        self.header.write(seg);
-        let mut deg = seg.deg();
-        deg.de(1u16).de(b"N".as_slice());
-        for _ in 2..AZS_FIRST {
-            deg.de(b"".as_slice());
-        }
-        for record in fields {
-            deg.de(record);
-        }
-        Ok(())
-    }
 }
 
 impl SegmentPayload for Hiviss1 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIVISS";
     const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference(s, true)?;
-        groups(s, 4, 4)?;
-        let header = read_job(s)?;
-        let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
-        shape(s, 3, 2, usize::MAX)?;
-        let display_table = text(s, 3, 0, 16384)?;
-        let indices = display_indices(&display_table)?;
-        let rules = (1..group.0.len())
-            .map(|i| {
-                let rule = text(s, 3, i, RULE_LIMIT)?;
-                check_rule(&rule, &indices)?;
-                Ok(rule)
-            })
-            .collect::<Result<_, SecurityError>>()?;
-        Ok(Self {
-            header,
-            display_table,
-            rules,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if self.rules.is_empty() {
-            return Err(WriteError::InvalidField("Secoder rules"));
-        }
-        let table = field(&self.display_table, 16384)?;
-        let indices = display_indices(&self.display_table)?;
-        let mut fields = Vec::new();
-        for rule in &self.rules {
-            check_rule(rule, &indices)?;
-            fields.push(field(rule, RULE_LIMIT)?);
-        }
-        self.header.write(seg);
-        let mut deg = seg.deg();
-        deg.de(table);
-        for rule in fields {
-            deg.de(rule);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -236,7 +140,6 @@ mod tests {
     use crate::{
         field::job::{JobParameters, SecurityClass},
         parse_message,
-        security::SecurityError,
         segments::SegmentPayload,
         wire::writer::MessageWriter,
     };
@@ -265,10 +168,7 @@ mod tests {
     /// Checks the typed fields and exact bank segment encoding.
     fn fixture<T>(wire: &[u8], value: T)
     where
-        T: SegmentPayload<DecodeError = SecurityError>
-            + PartialEq
-            + ::serde::Serialize
-            + ::serde::de::DeserializeOwned,
+        T: SegmentPayload + PartialEq,
     {
         let prefix = format!("{}:3:1:2", T::TYPE);
         assert_eq!(
@@ -280,19 +180,9 @@ mod tests {
         );
         let parsed = parse_message(wire).expect("wire fixture");
         assert!(parsed[0].decode_as::<T>().expect("parameters") == value);
-        assert!(
-            parsed[0]
-                .decode_serde_as::<T>()
-                .expect("derived parameters")
-                == value
-        );
         let mut out = Vec::new();
-        value
-            .write(
-                &mut MessageWriter::new(&mut out)
-                    .segment_with_reference(T::TYPE, 3, T::VERSION, 2)
-                    .expect("header"),
-            )
+        MessageWriter::new(&mut out)
+            .write_payload(3, Some(2), &value)
             .expect("write");
         assert_eq!(out, wire);
     }
@@ -309,8 +199,7 @@ mod tests {
         let mut out = b"prefix".to_vec();
         assert!(
             MessageWriter::new(&mut out)
-                .append_with_reference(Hiviss1::TYPE, 3, Hiviss1::VERSION, Some(1), |s| value
-                    .write(s))
+                .write_payload(3, Some(1), &value)
                 .is_err()
         );
         assert_eq!(out, b"prefix");
@@ -333,9 +222,7 @@ mod tests {
             let parsed = parse_message(format!("{wire}'").as_bytes()).expect("valid wire");
             assert!(
                 parsed[0].decode_as::<Hiazss1>().is_err()
-                    && parsed[0].decode_as::<Hiviss1>().is_err()
-                    && parsed[0].decode_serde_as::<Hiazss1>().is_err()
-                    && parsed[0].decode_serde_as::<Hiviss1>().is_err(),
+                    && parsed[0].decode_as::<Hiviss1>().is_err(),
                 "{wire}"
             );
         }

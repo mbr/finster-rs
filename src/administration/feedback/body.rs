@@ -3,14 +3,9 @@
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
 use super::{FeedbackEntry, FeedbackError, FeedbackMessage, Hirmg2, Hirms2, Scope};
-use crate::{
-    segments::SerdeSegmentPayload,
-    serde::{
-        Error,
-        de::from_body,
-        value::{Body, Element, Group},
-    },
-    wire::ParsedSegment,
+use crate::serde::{
+    de::WithHeader,
+    value::{Body, Element, Group},
 };
 
 /// Maps an empty optional position to an explicit wire omission.
@@ -126,12 +121,12 @@ impl<'de> Deserialize<'de> for Hirmg2 {
     }
 }
 
-impl SerdeSegmentPayload for Hirms2 {
-    fn decode_serde_body(segment: &ParsedSegment) -> Result<Self, Error> {
-        let reference = segment
-            .reference()
-            .ok_or(Error::Invalid("missing feedback reference"))?;
-        let body = from_body(segment)?;
+impl<'de> Deserialize<'de> for Hirms2 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let WithHeader {
+            reference, body, ..
+        } = WithHeader::deserialize(deserializer)?;
+        let reference = reference.ok_or_else(|| de::Error::custom(FeedbackError::Reference))?;
         let entries = entries(body, Scope::Segment(reference)).map_err(de::Error::custom)?;
         Ok(Self { reference, entries })
     }

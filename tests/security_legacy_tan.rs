@@ -2,18 +2,13 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        legacy_tan::{
-            Hitan1, Hitan2, Hitan3, Hitan4, Hitan5, Hktan1, Hktan2, Hktan3, Hktan4, Hktan5,
-        },
+    security::legacy_tan::{
+        Hitan1, Hitan2, Hitan3, Hitan4, Hitan5, Hktan1, Hktan2, Hktan3, Hktan4, Hktan5,
     },
     segments::{DecodeError, Segment, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses one independent fixture.
 fn parse(bytes: &[u8]) -> ParsedSegment {
@@ -23,36 +18,16 @@ fn parse(bytes: &[u8]) -> ParsedSegment {
 /// Checks that decoding and writing preserve field positions and framing.
 fn round_trip<T>(bytes: &[u8])
 where
-    T: SegmentPayload<DecodeError = SecurityError> + std::fmt::Debug + DeserializeOwned + Serialize,
+    T: SegmentPayload + std::fmt::Debug,
 {
     let s = parse(bytes);
     let payload = s.decode_as::<T>().expect("valid payload");
     assert!(!format!("{payload:?}").contains("private"));
-    let body_start = bytes.iter().position(|&b| b == b'+').expect("body");
-    let body = &bytes[body_start..bytes.len() - 1];
-    assert_eq!(to_body(&payload).expect("encode legacy value"), body);
-    let decoded: T = from_body(&s).expect("serde decode");
-    assert_eq!(to_body(&decoded).expect("encode serde value"), body);
-    assert_eq!(legacy_wire(&s, payload), bytes);
-    assert_eq!(legacy_wire(&s, decoded), bytes);
-    assert!(s.decode_serde_as::<T>().is_ok());
-}
-
-/// Encodes either decoder's result using the reference codec and fixture header.
-fn legacy_wire<T: SegmentPayload>(s: &ParsedSegment, payload: T) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut writer = MessageWriter::new(&mut out);
-    if let Some(reference) = s.reference() {
-        let mut segment = writer
-            .segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, reference)
-            .expect("valid header");
-        payload.write(&mut segment).expect("valid fields");
-    } else {
-        Segment::new(s.seg_num(), payload)
-            .write_to(&mut writer)
-            .expect("valid request");
-    }
-    out
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &payload)
+        .expect("valid payload and header");
+    assert_eq!(out, bytes);
 }
 
 /// Checks wire round trips for each archived layout.
@@ -75,37 +50,34 @@ fn archived_layouts_match_independent_fixtures() {
     round_trip::<Hitan5>(b"HITAN:9:5:7+2++private-ref+++20250101:010203+list+compare+reader'");
 }
 
-/// Requires a field error rather than a header identity mismatch.
-fn invalid<T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned>(bytes: &[u8]) {
-    let segment = parse(bytes);
-    assert!(segment.decode_serde_as::<T>().is_err(), "{bytes:?}");
+/// Requires a payload error rather than a layout mismatch.
+fn invalid_body<T: SegmentPayload>(bytes: &[u8]) {
+    assert!(
+        matches!(parse(bytes).decode_as::<T>(), Err(DecodeError::Payload(_))),
+        "{bytes:?}"
+    );
+}
+
+/// Requires a header policy error for an otherwise valid layout and body.
+fn invalid_reference<T: SegmentPayload>(bytes: &[u8]) {
     assert!(
         matches!(
-            segment.decode_as::<T>(),
-            Err(DecodeError::Payload(SecurityError::Field(_)))
+            parse(bytes).decode_as::<T>(),
+            Err(DecodeError::Payload(finster::serde::Error::Invalid(_)))
         ),
         "{bytes:?}"
     );
 }
 
-/// Requires both decoders to reject a malformed body under a valid header.
-fn invalid_body<T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned>(bytes: &[u8]) {
-    invalid::<T>(bytes);
-    assert!(from_body::<T>(&parse(bytes)).is_err(), "{bytes:?}");
-}
-
 /// Checks header references and the version-specific Latin-1 challenge bound.
 fn check_version<Request, Response>(limit: usize)
 where
-    Request: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned,
-    Response: SegmentPayload<DecodeError = SecurityError>
-        + std::fmt::Debug
-        + DeserializeOwned
-        + Serialize,
+    Request: SegmentPayload,
+    Response: SegmentPayload + std::fmt::Debug,
 {
     let version = Request::VERSION;
-    invalid::<Request>(format!("HKTAN:7:{version}:1+4'").as_bytes());
-    invalid::<Response>(format!("HITAN:9:{version}+2++order'").as_bytes());
+    invalid_reference::<Request>(format!("HKTAN:7:{version}:1+4'").as_bytes());
+    invalid_reference::<Response>(format!("HITAN:9:{version}+2++order'").as_bytes());
     let mut bytes = format!("HITAN:2:{version}:1+1+++").into_bytes();
     bytes.extend(std::iter::repeat_n(0xe4, limit));
     bytes.push(b'\'');
@@ -130,8 +102,6 @@ fn concrete_decoders_check_identifier_and_version() {
     let request = parse(b"HKTAN:7:2+4'");
     let response = parse(b"HITAN:8:1:7+1+++challenge'");
     for segment in [request, response] {
-        assert!(segment.decode_serde_as::<Hktan1>().is_err());
-        assert!(segment.decode_serde_as::<Hitan2>().is_err());
         assert!(matches!(
             segment.decode_as::<Hktan1>(),
             Err(DecodeError::WrongLayout { .. })
@@ -167,8 +137,6 @@ fn writer_rejects_fields_for_the_wrong_process() {
         "compare"
     );
     response.order_hash = Some(Secret::new(vec![0]));
-    assert!(to_body(&request).is_err());
-    assert!(to_body(&response).is_err());
     let mut buf = b"prefix".to_vec();
     assert!(
         Segment::new(3, request)
@@ -176,11 +144,12 @@ fn writer_rejects_fields_for_the_wrong_process() {
             .is_err()
     );
     assert_eq!(buf, b"prefix");
-    let mut writer = MessageWriter::new(&mut buf);
-    let mut segment = writer
-        .segment_with_reference(Hitan2::TYPE, 4, Hitan2::VERSION, 3)
-        .expect("valid header");
-    assert!(response.write(&mut segment).is_err());
+    assert!(
+        MessageWriter::new(&mut buf)
+            .write_payload(4, Some(3), &response)
+            .is_err()
+    );
+    assert_eq!(buf, b"prefix");
 }
 
 /// Archived account slots must reject padding rather than trim an identifier.
@@ -190,7 +159,6 @@ fn write_rejects_account_padding() {
         .decode_as::<Hktan4>()
         .expect("valid account");
     request.sms_account.as_mut().expect("SMS account").iban = Some(Secret::new(" IBAN".into()));
-    assert!(to_body(&request).is_err());
     let mut out = Vec::new();
     assert!(
         Segment::new(7, request)
@@ -208,7 +176,7 @@ fn rejects_mismatched_archived_fields() {
     invalid_body::<Hktan2>(b"HKTAN:1:2+2++ref++N++1'");
     invalid_body::<Hktan2>(b"HKTAN:1:2+2++ref++N+1'");
     invalid_body::<Hktan2>(b"HKTAN:1:2+2++ref++N+++x+reader'");
-    invalid::<Hktan3>(b"HKTAN:2:3:1+4'");
+    invalid_reference::<Hktan3>(b"HKTAN:2:3:1+4'");
     invalid_body::<Hktan3>(b"HKTAN:1:3+@1@4'");
     invalid_body::<Hktan4>(b"HKTAN:1:4+1++++N+++01'");
     invalid_body::<Hktan5>(b"HKTAN:1:5+1+++++++N'");

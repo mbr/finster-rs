@@ -1,4 +1,4 @@
-//! Differential fixtures for the `HIVPP` response and its result choices.
+//! Wire fixtures for the `HIVPP` response and its result choices.
 
 #[path = "extensions/fixture.rs"]
 mod fixture;
@@ -8,16 +8,15 @@ use finster::{
         Expiry,
         vop::result::{Hivpp1, ResultCode, SingleResult, VerificationResult},
     },
-    segments::SegmentPayload,
     serde::{de::from_body, ser::to_body},
     wire::writer::{MessageWriter, WriteError},
 };
 use fixture::parsed;
 
-/// Encodes the legacy response with a referenced header.
-fn legacy(value: &Hivpp1) -> Result<Vec<u8>, WriteError> {
+/// Encodes the response with the fixture's segment number.
+fn encode(value: &Hivpp1, reference: Option<u16>) -> Result<Vec<u8>, WriteError> {
     let mut bytes = vec![];
-    value.write(&mut MessageWriter::new(&mut bytes).segment_with_reference("HIVPP", 4, 1, 3)?)?;
+    MessageWriter::new(&mut bytes).write_payload(4, reference, value)?;
     Ok(bytes)
 }
 
@@ -38,36 +37,34 @@ fn exact_response_bodies() {
         b"+@1@x++@1@y+report+@1@\0++note+9",
     ] {
         let wire = [b"HIVPP:4:1:3".as_slice(), body, b"'"].concat();
-        let segment = parsed(&wire);
-        let old = segment.decode_as::<Hivpp1>().expect("legacy response");
-        let value = segment
-            .decode_serde_as::<Hivpp1>()
-            .expect("derived response");
-        assert_eq!(old, value);
-        assert_eq!(legacy(&value).expect("legacy encoding"), wire);
-        let mut encoded = Vec::new();
-        MessageWriter::new(&mut encoded)
-            .write_payload(4, Some(3), &old)
-            .expect("derived encoding");
-        assert_eq!(encoded, wire);
+        let value = parsed(&wire).decode_as::<Hivpp1>().expect("valid response");
+        assert_eq!(encode(&value, Some(3)).expect("response encoding"), wire);
     }
 }
 
 /// The result choice is a three-group fragment, including its leading omissions.
 #[test]
 fn result_fragments_preserve_positions() {
-    for (response, fragment) in [
+    for (expected, fragment) in [
         (
-            b"HIVPP:4:1:3++++pain.002+@2@\x00'\x27".as_slice(),
+            VerificationResult::Report {
+                descriptor: "pain.002".into(),
+                data: b"\x00'".to_vec(),
+            },
             b"+pain.002+@2@\x00'".as_slice(),
         ),
-        (b"HIVPP:4:1:3++++++DE::::PDNG'", b"+++DE::::PDNG"),
+        (
+            VerificationResult::Single(SingleResult {
+                iban: "DE".parse().expect("IBAN"),
+                iban_details: None,
+                differing_name: None,
+                other_identifier: None,
+                code: ResultCode::Pending,
+                reason: None,
+            }),
+            b"+++DE::::PDNG".as_slice(),
+        ),
     ] {
-        let expected = parsed(response)
-            .decode_as::<Hivpp1>()
-            .expect("response")
-            .result
-            .expect("result");
         assert_eq!(to_body(&expected).expect("result fragment"), fragment);
         let wire = [b"HKTEST:1:1".as_slice(), fragment, b"'"].concat();
         assert_eq!(
@@ -77,28 +74,21 @@ fn result_fragments_preserve_positions() {
     }
 }
 
-/// Both decoders accept explicit trailing omissions and both encoders shorten them.
+/// Accepts explicit trailing omissions and shortens them on output.
 #[test]
 fn explicit_omissions_are_shortened() {
-    let body = b"++++++DE123::::PDNG";
-    let segment = parsed(b"HIVPP:4:1++++++DE123::::PDNG:++'");
-    let old = segment
+    let value = parsed(b"HIVPP:4:1++++++DE123::::PDNG:++'")
         .decode_as::<Hivpp1>()
         .expect("unreferenced response");
-    let new = segment
-        .decode_serde_as::<Hivpp1>()
-        .expect("unshortened response");
-    assert_eq!(new, old);
-    assert_eq!(to_body(&new).expect("canonical encoding"), body);
     assert_eq!(
-        legacy(&old).expect("legacy encoding"),
-        [b"HIVPP:4:1:3".as_slice(), body, b"'"].concat()
+        encode(&value, None).expect("canonical encoding"),
+        b"HIVPP:4:1++++++DE123::::PDNG'"
     );
 }
 
 /// Checks binary framing, alternatives, conditional fields, arity and bounds.
 #[test]
-fn malformed_response_parity() {
+fn rejects_malformed_responses() {
     for body in [
         "+plain",
         "+@0@",
@@ -132,18 +122,16 @@ fn malformed_response_parity() {
         let wire = format!("HIVPP:4:1:3{body}'");
         let segment = parsed(wire.as_bytes());
         assert!(segment.decode_as::<Hivpp1>().is_err(), "{body}");
-        assert!(segment.decode_serde_as::<Hivpp1>().is_err(), "{body}");
     }
     for wire in [b"HIVPP:4:2'", b"HIVPA:4:1'"] {
         let segment = parsed(wire);
         assert!(segment.decode_as::<Hivpp1>().is_err());
-        assert!(segment.decode_serde_as::<Hivpp1>().is_err());
     }
 }
 
 /// Invalid domain values must fail before producing a usable encoding.
 #[test]
-fn invalid_response_encoding_parity() {
+fn rejects_invalid_response_values() {
     let single = SingleResult {
         iban: "DE".parse().expect("IBAN"),
         iban_details: Some("x".repeat(141)),
@@ -184,7 +172,6 @@ fn invalid_response_encoding_parity() {
             ..Default::default()
         },
     ] {
-        assert!(legacy(&value).is_err());
-        assert!(to_body(&value).is_err());
+        assert!(encode(&value, Some(3)).is_err());
     }
 }

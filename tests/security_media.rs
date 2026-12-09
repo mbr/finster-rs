@@ -2,53 +2,26 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        media::{
-            Hihsi1, Hihsis1, Hitab1, Hitab2, Hitab3, Hitab4, Hitab5, Hitabs1, Hitabs2, Hitabs3,
-            Hitabs4, Hitabs5, Hkhsi1, Hktab1, Hktab2, Hktab3, Hktab4, Hktab5, Selection,
-        },
+    security::media::{
+        Hihsi1, Hihsis1, Hitab1, Hitab2, Hitab3, Hitab4, Hitab5, Hitabs1, Hitabs2, Hitabs3,
+        Hitabs4, Hitabs5, Hkhsi1, Hktab1, Hktab2, Hktab3, Hktab4, Hktab5, Selection,
     },
-    segments::{Segment, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
-    wire::{ParsedSegment, writer::MessageWriter},
+    segments::SegmentPayload,
+    serde::de::from_body,
+    wire::writer::MessageWriter,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
-/// Checks both decoders' values against the fixture using the opposite writer.
-fn fixture<T>(bytes: &[u8]) -> T
-where
-    T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned + Serialize,
-{
+/// Decodes a canonical fixture and checks the full outgoing segment against it.
+fn fixture<T: SegmentPayload>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("syntactically valid fixture");
     let s = &segments[0];
     let value = s.decode_as::<T>().expect("valid media segment");
-    let segment = bytes.strip_suffix(b"'").expect("segment terminator");
-    let start = segment
-        .iter()
-        .position(|&b| b == b'+')
-        .unwrap_or(segment.len());
-    let body = &segment[start..];
-    assert_eq!(to_body(&value).expect("encode legacy value"), body);
-    let decoded = s.decode_serde_as::<T>().expect("valid serde media segment");
-    assert_eq!(legacy_wire(s, &decoded), bytes);
-    assert_eq!(legacy_wire(s, &value), bytes);
-    decoded
-}
-
-/// Rebuilds the fixture header and writes the payload with the legacy codec.
-fn legacy_wire<T: SegmentPayload>(s: &ParsedSegment, value: &T) -> Vec<u8> {
     let mut out = Vec::new();
-    {
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = match s.reference() {
-            Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
-            None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
-        }
-        .expect("valid header");
-        value.write(&mut seg).expect("valid outbound data");
-    }
-    out
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &value)
+        .expect("valid outbound data");
+    assert_eq!(out, bytes);
+    value
 }
 
 /// Checks the change of meaning of code 2 and the introduction of class filters.
@@ -187,30 +160,22 @@ fn reader_segments() {
     assert!(!params.reader_id_required && params.confirmation_required);
 }
 
-/// Requires both decoders to reject a malformed body under its proper header.
-fn reject<T: SegmentPayload + DeserializeOwned>(bytes: &[u8]) {
+/// Rejects a malformed body under its proper header.
+fn reject<T: SegmentPayload>(bytes: &[u8]) {
     let parsed = parse_message(bytes).expect("wire syntax valid");
     assert!(
         parsed[0].decode_as::<T>().is_err(),
-        "legacy accepted invalid body: {bytes:?}"
-    );
-    assert!(
-        parsed[0].decode_serde_as::<T>().is_err(),
-        "serde accepted invalid body: {bytes:?}"
+        "accepted invalid body: {bytes:?}"
     );
 }
 
 /// Verifies that only the header, not the body, prevents checked decoding.
-fn reject_header<T: SegmentPayload + DeserializeOwned>(bytes: &[u8]) {
+fn reject_header<T: SegmentPayload>(bytes: &[u8]) {
     let parsed = parse_message(bytes).expect("wire syntax valid");
     from_body::<T>(&parsed[0]).expect("valid body independent of header");
     assert!(
         parsed[0].decode_as::<T>().is_err(),
-        "legacy accepted invalid header: {bytes:?}"
-    );
-    assert!(
-        parsed[0].decode_serde_as::<T>().is_err(),
-        "serde accepted invalid header: {bytes:?}"
+        "accepted invalid header: {bytes:?}"
     );
 }
 
@@ -282,11 +247,10 @@ fn outbound_version_guards() {
         selection: Selection::Active,
         class: 'B',
     };
-    assert!(to_body(&request).is_err());
     let mut out = b"prefix".to_vec();
     assert!(
-        Segment::new(2, request)
-            .write_to(&mut MessageWriter::new(&mut out))
+        MessageWriter::new(&mut out)
+            .write_payload(2, None, &request)
             .is_err()
     );
     assert_eq!(out, b"prefix");

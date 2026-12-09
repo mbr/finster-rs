@@ -17,22 +17,12 @@ use finster::{
 };
 
 /// Checks that decoding and writing a concrete payload preserves its wire form.
-fn round_trip<T: SegmentPayload>(raw: &ParsedSegment, expected: &[u8]) -> T
-where
-    T::DecodeError: std::fmt::Debug,
-{
+fn round_trip<T: SegmentPayload>(raw: &ParsedSegment, expected: &[u8]) -> T {
     let body = raw.decode_as::<T>().expect("valid payload");
     let mut bytes = Vec::new();
-    let mut writer = MessageWriter::new(&mut bytes);
-    let mut segment = match raw.reference() {
-        Some(reference) => {
-            writer.segment_with_reference(T::TYPE, raw.seg_num(), T::VERSION, reference)
-        }
-        None => writer.segment(T::TYPE, raw.seg_num(), T::VERSION),
-    }
-    .expect("valid header");
-    body.write(&mut segment).expect("valid payload");
-    drop(segment);
+    MessageWriter::new(&mut bytes)
+        .write_payload(raw.seg_num(), raw.reference(), &body)
+        .expect("valid segment");
     assert_eq!(bytes, expected);
     body
 }

@@ -64,26 +64,15 @@ pub mod turnover;
 #[error("invalid business segment field or framing")]
 pub struct CatalogError;
 
-/// Enforces the GV table's `Bezugssegment` declaration.
-fn check_reference(reference: Option<u16>, required: bool) -> Result<(), CatalogError> {
-    if reference.is_some() == required {
-        Ok(())
-    } else {
-        Err(CatalogError)
-    }
-}
-
 /// Frames a concrete catalog payload with the table's reference policy.
 fn encode<P: SegmentPayload>(
     payload: &P,
     number: u16,
     reference: Option<u16>,
-    requires_reference: bool,
 ) -> Result<Vec<u8>, CatalogError> {
-    check_reference(reference, requires_reference)?;
     let mut out = Vec::new();
     MessageWriter::new(&mut out)
-        .append_with_reference(P::TYPE, number, P::VERSION, reference, |s| payload.write(s))
+        .write_payload(number, reference, payload)
         .map_err(|_| CatalogError)?;
     Ok(out)
 }
@@ -96,22 +85,14 @@ macro_rules! layouts {
         #[serde(transparent)]
         pub struct $name(#[doc = "Business fields in wire order."] pub $body);
         impl crate::segments::SegmentPayload for $name {
-            type DecodeError = CatalogError;
             const TYPE: &'static str = $id;
             const VERSION: u16 = $ver;
             fn accepts_reference(reference: Option<u16>) -> bool { reference.is_some() == $required }
-            fn write(&self, s: &mut crate::wire::writer::SegmentWriter<'_>) -> Result<(), crate::wire::writer::WriteError> {
-                self.0.write(s).map_err(|_| crate::wire::writer::WriteError::InvalidField($id))
-            }
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                super::check_reference(s.reference(), $required)?;
-                Ok(Self(<$body>::read(s)?))
-            }
         }
         impl $name {
             /// Encodes the body with its checked common header.
             pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, CatalogError> {
-                super::encode(self, number, reference, $required)
+                super::encode(self, number, reference)
             }
         })+
     };

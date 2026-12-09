@@ -2,10 +2,13 @@
 
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
-use super::{Access, Hikim2, Hikom4, Hkend1, Hkidn2, Hkkom4, Hkvvb3, MiscError, number};
+use super::{Access, Hikim2, Hikom4, Hkend1, Hkidn2, Hkkom4, Hkvvb3};
 use crate::{
     field::{BankId, CountryCode},
-    serde::value::{Body, Element, Group},
+    serde::{
+        Error,
+        value::{Body, Element, Group},
+    },
 };
 
 /// Derives positional field traversal and checks domain invariants in both directions.
@@ -146,26 +149,34 @@ fn access_group(access: &Access) -> Group {
     })
 }
 
+/// Reads an unsigned `num` without signs or redundant leading zeroes.
+fn number(s: &str) -> Result<u16, Error> {
+    if s.len() > 1 && s.starts_with('0') || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Invalid("invalid num"));
+    }
+    s.parse().map_err(|_| Error::Invalid("invalid num"))
+}
+
 /// Reads bounded text slots, normalizing shortened and explicitly omitted tails.
-fn slots<const N: usize>(group: Group) -> Result<[Option<String>; N], MiscError> {
+fn slots<const N: usize>(group: Group) -> Result<[Option<String>; N], Error> {
     if group.0.len() > N {
-        return Err(MiscError::Layout);
+        return Err(Error::Invalid("unexpected communication fields"));
     }
     let mut slots = std::array::from_fn(|_| None);
     for (slot, value) in slots.iter_mut().zip(group.0) {
         match value {
             Element::Text(v) => *slot = Some(v),
             Element::Omitted => (),
-            Element::Binary(_) => return Err(MiscError::Field("binary in communication details")),
+            Element::Binary(_) => return Err(Error::Invalid("binary in communication details")),
         }
     }
     Ok(slots)
 }
 
 /// Interprets conditional slots using the service discriminator.
-fn read_access(group: Group) -> Result<Access, MiscError> {
+fn read_access(group: Group) -> Result<Access, Error> {
     let [service, address, suffix, filter, version] = slots(group)?;
-    let address = address.ok_or(MiscError::Field("address"))?;
+    let address = address.ok_or(Error::Invalid("missing address"))?;
     match (service.as_deref(), suffix, filter, version) {
         (Some("1"), Some(suffix), None, None) => Ok(Access::TOnline { address, suffix }),
         (Some("2"), None, Some(filter), version) => Ok(Access::Tcp {
@@ -174,7 +185,7 @@ fn read_access(group: Group) -> Result<Access, MiscError> {
             version: version.as_deref().map(number).transpose()?,
         }),
         (Some("3"), None, None, None) => Ok(Access::Https(address)),
-        _ => Err(MiscError::Field("communication parameters")),
+        _ => Err(Error::Invalid("communication parameters")),
     }
 }
 

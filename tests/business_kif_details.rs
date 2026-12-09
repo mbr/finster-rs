@@ -1,10 +1,8 @@
 //! Checks product-specific HIKIF fields against independent positional fixtures.
 
-use std::fmt::Debug;
-
 use finster::{
     business::{
-        Error, encode,
+        encode,
         kif::{
             Hikif4, Hikif5, Hikif6, Hikif7,
             codes::Period,
@@ -13,10 +11,9 @@ use finster::{
     },
     parse_message,
     segments::SegmentPayload,
-    serde::{de::from_body, ser::to_body},
+    serde::ser::to_body,
     wire::ParsedSegment,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Places a product group at its one-based wire position (header is one).
 fn body(kind: u8, position: usize, detail: &str) -> String {
@@ -36,15 +33,10 @@ fn segment<T: SegmentPayload>(body: &str) -> (String, ParsedSegment) {
     (wire, seg)
 }
 
-/// Requires both decoders to agree and both encoders to retain all positions.
-fn check<T>(body: &str) -> T
-where
-    T: SegmentPayload<DecodeError = Error> + Debug + Eq + Serialize + DeserializeOwned,
-{
+/// Requires the report to retain all populated product detail positions.
+fn check<T: SegmentPayload>(body: &str) -> T {
     let (wire, seg) = segment::<T>(body);
-    let value = from_body::<T>(&seg).expect("valid Serde product details");
-    assert_eq!(seg.decode_as::<T>().expect("valid report"), value);
-    assert_eq!(to_body(&value).expect("encode body"), body.as_bytes());
+    let value = seg.decode_as::<T>().expect("valid product details");
     assert_eq!(
         encode(&value, 8, Some(3)).expect("encode report"),
         wire.as_bytes()
@@ -52,16 +44,15 @@ where
     value
 }
 
-/// Checks that invalid product fields do not survive either decoder.
-fn reject<T: SegmentPayload<DecodeError = Error> + DeserializeOwned>(body: &str) {
+/// Rejects a report with invalid product fields.
+fn reject<T: SegmentPayload>(body: &str) {
     let (_, seg) = segment::<T>(body);
-    assert!(from_body::<T>(&seg).is_err(), "Serde accepted {body}");
     assert!(seg.decode_as::<T>().is_err(), "report accepted {body}");
 }
 
 /// Distinguishes shortened savings terms from complete two-position bonus rows.
 #[test]
-fn legacy_savings_bonus_rows() {
+fn version_four_savings_bonus_rows() {
     let terms = "20240229::20,:EUR::::::Bonus?+plan:1,5:6:12";
     let report = check::<Hikif4>(&body(10, 29, &format!("{terms}:1:2,5:2:")));
     let savings = report.contract.savings.expect("savings");

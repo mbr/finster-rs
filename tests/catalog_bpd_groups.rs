@@ -8,15 +8,12 @@ use finster::{
     catalog::{CatalogError, parameters},
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    wire::{ParsedSegment, writer::MessageWriter},
+    wire::ParsedSegment,
 };
 
-/// Checks that this layout, not merely its header, rejected the fixture.
-fn rejects<T: SegmentPayload<DecodeError = CatalogError>>(parsed: &ParsedSegment) -> bool {
-    matches!(
-        parsed.decode_as::<T>(),
-        Err(DecodeError::Payload(CatalogError))
-    )
+/// Distinguishes invalid fields or references from a mismatched layout.
+fn rejects<T: SegmentPayload>(parsed: &ParsedSegment) -> bool {
+    matches!(parsed.decode_as::<T>(), Err(DecodeError::Payload(_)))
 }
 
 /// Describes a segment and projects its named fields into dictionary order.
@@ -31,8 +28,6 @@ struct Group {
     check: fn(&ParsedSegment, &[bool], &str),
     /// Checks malformed fields and missing references.
     rejects: fn(&ParsedSegment) -> bool,
-    /// Checks the independent Serde decoder on malformed segments.
-    serde_rejects: fn(&ParsedSegment) -> bool,
 }
 
 /// Binds a PDF row list to its typed fields without using codec metadata.
@@ -42,18 +37,10 @@ macro_rules! group {
             check: |parsed, flags, packet| {
                 let body = parsed.decode_as::<parameters::$variant>().expect("valid parameters");
                 assert_eq!(&[$(body.$field),+], flags, "{packet} {:?}", &[$(stringify!($field)),+]);
-                let legacy = body.encode(7, Some(5)).expect("encode parameters");
-                let mut framed = Vec::new();
-                let mut writer = MessageWriter::new(&mut framed);
-                assert!(writer.write_payload(7, None, &body).is_err());
-                writer.write_payload(7, Some(5), &body).expect("encode Serde parameters");
-                assert_eq!(framed, legacy, "{packet}");
-                assert_eq!(framed, packet.as_bytes());
-                assert_eq!(parsed.decode_serde_as::<parameters::$variant>().expect("decode Serde parameters"), body);
+                assert_eq!(body.encode(7, Some(5)).expect("encode parameters"), packet.as_bytes());
                 assert_eq!(body.encode(7, None), Err(CatalogError), "{packet}");
             },
             rejects: rejects::<parameters::$variant>,
-            serde_rejects: |s| s.decode_serde_as::<parameters::$variant>().is_err(),
         }
     };
 }
@@ -313,7 +300,6 @@ fn decoding_groups_requires_a_reference() {
         let packet = format!("{}:7:{}+2+1+3+{flags}'", g.id, g.version);
         let parsed = parse(&packet);
         assert!((g.rejects)(&parsed), "{packet}");
-        assert!((g.serde_rejects)(&parsed), "{packet}");
     }
 }
 
@@ -340,7 +326,6 @@ fn malformed_groups_are_rejected() {
             let packet = format!("{prefix}{tail}'");
             let parsed = parse(&packet);
             assert!((g.rejects)(&parsed), "accepted {packet}");
-            assert!((g.serde_rejects)(&parsed), "Serde accepted {packet}");
         }
     }
 }

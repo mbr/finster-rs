@@ -4,7 +4,6 @@ mod schema_support;
 
 use finster::{
     field::{Amount, BankId, NationalAccount},
-    parse_message,
     schema::{
         codes::{CustomerDecision, DirectDebitReturnReason, SepaCancellation},
         layouts::{
@@ -12,7 +11,6 @@ use finster::{
             KontoverbindungInternationalV1, PositiverBetragV1,
         },
     },
-    segments::Segment,
     wire::writer::MessageWriter,
 };
 use schema_support::{decode, encoded};
@@ -43,15 +41,13 @@ fn frames_generated_transfer() {
         (&b""[..], &b"@0@"[..]),
         (&b"@+:'\x00\xff"[..], &b"@6@@+:'\x00\xff"[..]),
     ] {
-        let mut encoded = Vec::new();
-        Segment::new(7, transfer(data.to_vec()))
-            .write_to(&mut MessageWriter::new(&mut encoded))
-            .expect("valid transfer");
         let expected = [&b"HKIPE:7:1+::::028:++\xe4?+?@+"[..], frame, b"'"].concat();
-        assert_eq!(encoded, expected);
-        let message = parse_message(&encoded).expect("generated wire");
-        assert!(message[0].decode_as::<Hiipe1>().is_err());
-        let payload = message[0].decode_as::<Hkipe1>().expect("transfer layout");
+        assert_eq!(
+            encoded(&transfer(data.to_vec()), 7, None).expect("valid transfer"),
+            expected
+        );
+        assert!(decode::<Hiipe1>(&expected).is_err());
+        let payload = decode::<Hkipe1>(&expected).expect("transfer layout");
         assert_eq!(payload.sepa_pain_message, data);
     }
 }
@@ -67,7 +63,7 @@ fn transfer_with_amount_and_account() {
         currency: "EUR".parse().expect("currency"),
     });
     let wire = b"HKIPE:7:1+DE001:TESTDEBB:::028:+0,001:EUR+\xe4?+?@+@1@*'";
-    assert_eq!(encoded!(layout, 7, None).expect("transfer"), wire);
+    assert_eq!(encoded(&layout, 7, None).expect("transfer"), wire);
     let amount = decode::<Hkipe1>(wire)
         .expect("transfer layout")
         .summenfeld
@@ -85,7 +81,7 @@ fn preserves_reviewed_domains() {
         auftragsreferenz: None,
     };
     assert_eq!(
-        encoded!(decision, 3, None).expect("decision"),
+        encoded(&decision, 3, None).expect("decision"),
         b"HKWEK:3:1+2+Text'"
     );
     let mut objection = Hkdsw1 {
@@ -105,13 +101,10 @@ fn preserves_reviewed_domains() {
         verwendungszweck_sepa: None,
         auftragsidentifikation: Some("ID".into()),
     };
-    let mut buf = vec![];
-    objection
-        .encode(&mut MessageWriter::new(&mut buf), 3, None)
-        .expect("objection");
+    let buf = encoded(&objection, 3, None).expect("objection");
     assert_eq!(buf, b"HKDSW:3:1+++1,:EUR+++++++MD01++ID'");
     objection.betrag.as_mut().expect("amount").wert = "0,".parse().expect("decimal");
-    assert!(encoded!(objection, 3, None).is_err());
+    assert!(encoded(&objection, 3, None).is_err());
 }
 
 /// HIIPE permits deletion and recall, not every dictionary cancellation code.
@@ -125,7 +118,7 @@ fn enforces_cancellation_subset_in_both_directions() {
             auftragsidentifikation: "ID".into(),
             sepaccode: Some(code),
         };
-        let bytes = encoded!(response, 2, Some(1));
+        let bytes = encoded(&response, 2, Some(1));
         let decoded = decode::<Hiipe1>(wire);
         if accepted {
             assert_eq!(bytes.expect("permitted method"), wire);
@@ -142,9 +135,9 @@ fn enforces_cancellation_subset_in_both_directions() {
 fn preserves_bank_reference() {
     let wire = b"HIEKA:4:3:2+1+20240229+@1@'+line\r\nline'";
     let body = decode::<Hieka3>(wire).expect("statement layout");
-    assert_eq!(encoded!(body, 4, Some(2)).expect("response"), wire);
-    assert!(encoded!(body, 4, Some(1000)).is_err());
-    assert!(encoded!(body, 4, None).is_err());
+    assert_eq!(encoded(&body, 4, Some(2)).expect("response"), wire);
+    assert!(encoded(&body, 4, Some(1000)).is_err());
+    assert!(encoded(&body, 4, None).is_err());
 }
 
 /// Interior repetitions reserve their full table width before a later field.
@@ -165,7 +158,7 @@ fn pads_bounded_repetitions() {
     let mut expected = b"HKSPA:7:2+123::280:10020030".to_vec();
     expected.extend_from_slice(&[b'+'; 998]);
     expected.extend_from_slice(b"+5'");
-    assert_eq!(encoded!(body, 7, None).expect("bounded accounts"), expected);
+    assert_eq!(encoded(&body, 7, None).expect("bounded accounts"), expected);
 }
 
 /// Rejection after several successful fields must not append a partial segment.
@@ -174,13 +167,13 @@ fn validation_is_atomic() {
     let mut buffer = b"preceding message".to_vec();
     let mut writer = MessageWriter::new(&mut buffer);
     let mut layout = transfer(Vec::new());
-    assert!(layout.encode(&mut writer, 0, None).is_err());
-    assert!(layout.encode(&mut writer, 1, Some(1)).is_err());
+    assert!(writer.write_payload(0, None, &layout).is_err());
+    assert!(writer.write_payload(1, Some(1), &layout).is_err());
     layout.sepa_descriptor = "\u{20ac}".into();
-    assert!(layout.encode(&mut writer, 1, None).is_err());
+    assert!(writer.write_payload(1, None, &layout).is_err());
     layout.kontoverbindung_international.kreditinstitutskennung = None;
     layout.sepa_descriptor = "valid".into();
-    assert!(layout.encode(&mut writer, 1, None).is_err());
+    assert!(writer.write_payload(1, None, &layout).is_err());
     assert_eq!(buffer, b"preceding message");
 }
 
@@ -192,7 +185,7 @@ fn rejects_unrepresentable_fields() {
         konto_depotnummer: None,
         jahr_der_gueltigkeit: vec![2024; 10],
     };
-    assert!(encoded!(years, 1, None).is_err());
+    assert!(encoded(&years, 1, None).is_err());
     for limit in [0, 10000] {
         let rate = Hkdvk2 {
             fremdwaehrung: None,
@@ -200,6 +193,6 @@ fn rejects_unrepresentable_fields() {
             maximale_anzahl_eintraege: Some(limit),
             aufsetzpunkt: None,
         };
-        assert!(encoded!(rate, 1, None).is_err());
+        assert!(encoded(&rate, 1, None).is_err());
     }
 }

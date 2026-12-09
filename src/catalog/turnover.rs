@@ -8,10 +8,7 @@ use crate::{
     business::sal::{Account, International},
     field::job::JobParameters,
     serde::value::{Body, Element, Group},
-    wire::{
-        MAX_BINARY_LENGTH, ParsedSegment, RawDe,
-        writer::{SegmentWriter, WireText},
-    },
+    wire::{MAX_BINARY_LENGTH, writer::WireText},
 };
 
 /// Describes a bank's CAMT turnover capabilities.
@@ -54,28 +51,6 @@ pub struct CamtReport {
     pub pending: Option<Vec<u8>>,
 }
 
-/// Reads the fields of a mandatory group.
-fn group(s: &ParsedSegment, i: usize) -> Result<&[RawDe], CatalogError> {
-    s.deg(i).map(|d| d.0.as_slice()).ok_or(CatalogError)
-}
-
-/// Requires a group of text-framed elements.
-fn text_group(s: &ParsedSegment, i: usize) -> Result<&[RawDe], CatalogError> {
-    let fields = group(s, i)?;
-    if (0..fields.len()).any(|j| s.is_binary(i, j)) {
-        return Err(CatalogError);
-    }
-    Ok(fields)
-}
-
-/// Reads one standalone nonbinary element.
-fn scalar(s: &ParsedSegment, i: usize) -> Result<&[u8], CatalogError> {
-    let [v] = text_group(s, i)? else {
-        return Err(CatalogError);
-    };
-    Ok(&v.0)
-}
-
 /// Parses an unsigned canonical decimal of bounded width.
 fn number(v: &[u8], width: usize) -> Result<u16, CatalogError> {
     if v.is_empty()
@@ -105,16 +80,6 @@ fn an(value: &str, width: usize) -> Result<WireText<'_>, CatalogError> {
     WireText::an_required(value, width, "CAMT field").map_err(|_| CatalogError)
 }
 
-/// Decodes a bounded Latin-1 text element.
-fn text(bytes: &[u8], width: usize) -> Result<String, CatalogError> {
-    if bytes.len() > width {
-        return Err(CatalogError);
-    }
-    let value = bytes.iter().copied().map(char::from).collect::<String>();
-    an(&value, width)?;
-    Ok(value)
-}
-
 impl CamtParameters {
     /// Checks the numeric domains and format repetition count.
     fn validate(&self) -> Result<(), CatalogError> {
@@ -123,114 +88,9 @@ impl CamtParameters {
         }
         Ok(())
     }
-
-    /// Reads the three scalar limits and the grouped date-range parameters.
-    fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        let [days, limit, all, formats @ ..] = text_group(s, 3)? else {
-            return Err(CatalogError);
-        };
-        if s.deg(4).is_some() || !(1..=99).contains(&formats.len()) {
-            return Err(CatalogError);
-        }
-        let result = Self {
-            common: JobParameters::read(s).map_err(|_| CatalogError)?,
-            retention_days: number(&days.0, 4)?,
-            permits_entry_limit: flag(&limit.0)?,
-            permits_all_accounts: flag(&all.0)?,
-            formats: formats
-                .iter()
-                .map(|f| text(&f.0, 256))
-                .collect::<Result<_, _>>()?,
-        };
-        result.validate()?;
-        Ok(result)
-    }
-
-    /// Emits all format descriptors within the parameter group.
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
-        self.validate()?;
-        self.common.write(s);
-        let yn = |b| if b { b"J".as_slice() } else { b"N".as_slice() };
-        let mut group = s.deg();
-        group
-            .de(self.retention_days)
-            .de(yn(self.permits_entry_limit))
-            .de(yn(self.permits_all_accounts));
-        for f in &self.formats {
-            group.de(an(f, 256)?);
-        }
-        Ok(())
-    }
-}
-
-impl ReportAccount {
-    /// Reads a KTI, including the country-only suffix in the E.7 examples.
-    fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        if let [iban, bic, number, sub, country, bank] = text_group(s, 0)?
-            && number.0.is_empty()
-            && sub.0.is_empty()
-            && country.0 == b"280"
-            && bank.0.is_empty()
-        {
-            return Ok(Self::InternationalWithGermanCountry(International {
-                iban: text(&iban.0, 34)?.parse().map_err(|_| CatalogError)?,
-                bic: text(&bic.0, 11)?.parse().map_err(|_| CatalogError)?,
-            }));
-        }
-        Ok(Self::Standard(
-            Account::decode_kti(s, 0).map_err(|_| CatalogError)?,
-        ))
-    }
-
-    /// Emits the account components as one group.
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
-        let mut g = s.deg();
-        match self {
-            Self::Standard(a) => {
-                for v in a.encode_kti().map_err(|_| CatalogError)?.0 {
-                    g.de(v.0.as_slice());
-                }
-            }
-            Self::InternationalWithGermanCountry(a) => {
-                g.de(an(a.iban.as_str(), 34)?)
-                    .de(an(a.bic.as_str(), 11)?)
-                    .de(b"".as_slice())
-                    .de(b"".as_slice())
-                    .de(b"280".as_slice())
-                    .de(b"".as_slice());
-            }
-        }
-        Ok(())
-    }
 }
 
 impl CamtReport {
-    /// Reads framed binary documents without interpreting their payloads.
-    fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        let account = ReportAccount::read(s)?;
-        let descriptor = text(scalar(s, 1)?, 256)?;
-        let g = group(s, 2)?;
-        if g.is_empty()
-            || g.iter()
-                .enumerate()
-                .any(|(j, v)| !s.is_binary(2, j) || v.0.is_empty())
-            || s.deg(4).is_some()
-        {
-            return Err(CatalogError);
-        }
-        let pending = match s.deg(3).map(|g| g.0.as_slice()) {
-            None | Some([]) => None,
-            Some([v]) if s.is_binary(3, 0) && !v.0.is_empty() => Some(v.0.clone()),
-            _ => return Err(CatalogError),
-        };
-        Ok(Self {
-            account,
-            descriptor,
-            booked: g.iter().map(|v| v.0.clone()).collect(),
-            pending,
-        })
-    }
-
     /// Checks the presence and representable size of the documents.
     fn validate_documents(&self) -> Result<(), CatalogError> {
         if self.booked.is_empty()
@@ -241,21 +101,6 @@ impl CamtReport {
                 .any(|doc| !(1..=MAX_BINARY_LENGTH).contains(&doc.len()))
         {
             return Err(CatalogError);
-        }
-        Ok(())
-    }
-
-    /// Writes the booked group followed by the optional pending document.
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
-        self.validate_documents()?;
-        self.account.write(s)?;
-        s.deg().de(an(&self.descriptor, 256)?);
-        let mut g = s.deg();
-        for doc in &self.booked {
-            g.de_binary(doc);
-        }
-        if let Some(doc) = &self.pending {
-            s.deg().de_binary(doc);
         }
         Ok(())
     }

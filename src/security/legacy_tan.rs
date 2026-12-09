@@ -5,22 +5,11 @@ use jiff::civil::DateTime;
 use sec::Secret;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use self::{
-    body::{BodySlot, Populated},
-    fields::Slot,
-};
-use super::{SecurityError, groups, number, shape, tan::Account};
-use crate::{
-    segments::SegmentPayload,
-    serde::value::Body,
-    wire::{
-        MAX_BINARY_LENGTH, ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
-};
+use self::body::{BodySlot, Populated};
+use super::{SecurityError, tan::Account};
+use crate::{segments::SegmentPayload, serde::value::Body, wire::MAX_BINARY_LENGTH};
 
 mod body;
-mod fields;
 
 /// Defines a concrete archived layout in wire order, after the process code.
 macro_rules! layout {
@@ -74,31 +63,8 @@ macro_rules! layout {
         }
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = $kind;
             const VERSION: u16 = $version;
-
-            fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                if segment.reference().is_some() != (Self::TYPE == "HITAN") {
-                    return Err(SecurityError::Field("TAN header reference"));
-                }
-                groups(segment, 1, $width)?;
-                shape(segment, 0, 1, 1)?;
-                let payload = Self {
-                    process: number(segment, 0, 0, 1)? as u16,
-                    $($field: Slot::read(segment, $idx, $max)?,)+
-                };
-                payload.validate()?;
-                Ok(payload)
-            }
-
-            fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-                self.validate()?;
-                out.deg().de(WireText::an(&self.process.to_string())?);
-                let mut next = 1;
-                $(self.$field.write_at(out, &mut next, $idx, $max)?;)+
-                Ok(())
-            }
         }
     };
 }

@@ -5,11 +5,8 @@ use finster::{
     catalog::sepa::{self, Order},
     field::{BankId, NationalAccount},
     parse_message,
-    segments::{DecodeError, SegmentPayload},
-    wire::{
-        ParsedSegment,
-        writer::{MessageWriter, WriteError},
-    },
+    segments::DecodeError,
+    wire::ParsedSegment,
 };
 
 /// Parses one fixture while retaining binary markers.
@@ -18,16 +15,6 @@ fn segment(wire: &[u8]) -> ParsedSegment {
         .expect("wire grammar")
         .pop()
         .expect("segment")
-}
-
-/// Frames a typed order using the Serde writer.
-fn serde_wire<T: SegmentPayload + serde::Serialize>(
-    order: &T,
-    reference: Option<u16>,
-) -> Result<Vec<u8>, WriteError> {
-    let mut wire = Vec::new();
-    MessageWriter::new(&mut wire).write_payload(3, reference, order)?;
-    Ok(wire)
 }
 
 /// Exercises each registered table against independently specified wire fields.
@@ -59,26 +46,10 @@ fn single_order_tables() {
             let referenced = [$header.as_bytes(), b":2", body].concat();
             let referenced = segment(&referenced);
             assert!(referenced.decode_as::<sepa::$layout>().is_err());
-            assert!(referenced.decode_serde_as::<sepa::$layout>().is_err());
-            let parsed = segment(&wire);
-            let value = parsed.decode_as::<sepa::$layout>().expect($header);
-            let derived = parsed.decode_serde_as::<sepa::$layout>().expect($header);
+            let value = segment(&wire).decode_as::<sepa::$layout>().expect($header);
             assert_eq!(value.0, order);
-            assert_eq!(derived, value);
             assert!(value.encode(3, Some(2)).is_err());
-            let legacy = value.encode(3, None).expect("encode");
-            assert!(serde_wire(&derived, Some(2)).is_err());
-            let framed = serde_wire(&derived, None).expect("Serde encode");
-            assert_eq!(framed, legacy);
-            assert_eq!(framed, wire);
-
-            let malformed = segment(&[$header.as_bytes(), b"+I:B+desc+text'"].concat());
-            assert!(malformed.decode_as::<sepa::$layout>().is_err());
-            assert!(malformed.decode_serde_as::<sepa::$layout>().is_err());
-            let mut invalid = value;
-            invalid.0.document.clear();
-            assert!(invalid.encode(3, None).is_err());
-            assert!(serde_wire(&invalid, None).is_err());
+            assert_eq!(value.encode(3, None).expect("encode"), wire);
         }};
     }
     check!(Hkccs1, "HKCCS:3:1");
@@ -109,9 +80,11 @@ fn malformed_known_layouts() {
     ] {
         let wire = format!("HKCCS:1:1{body}");
         let parsed = segment(wire.as_bytes());
-        assert!(parsed.decode_as::<sepa::Hkccs1>().is_err(), "{body:?}");
         assert!(
-            parsed.decode_serde_as::<sepa::Hkccs1>().is_err(),
+            matches!(
+                parsed.decode_as::<sepa::Hkccs1>(),
+                Err(DecodeError::Payload(_))
+            ),
             "{body:?}"
         );
     }
@@ -130,20 +103,24 @@ fn optional_kti_slots_and_latin1_length() {
         .expect("scheduled order");
     assert!(matches!(order.0.account, Account::National(_)));
     assert_eq!(order.0.descriptor, "\u{e4}");
-    assert_eq!(
-        segment(wire).decode_serde_as::<sepa::Hkcse1>(),
-        Ok(order.clone())
-    );
     assert_eq!(order.encode(3, None).expect("encode"), wire);
-    assert_eq!(serde_wire(&order, None).expect("Serde encode"), wire);
     order.0.descriptor = "\u{e4}".repeat(256);
-    let bounded = order.encode(3, None).expect("256 Latin-1 bytes");
+    let bounded = [
+        b"HKCSE:3:1+::001::280:12345678+".as_slice(),
+        &[0xe4; 256],
+        b"+@1@x'",
+    ]
+    .concat();
+    assert_eq!(order.encode(3, None).expect("256 Latin-1 bytes"), bounded);
     assert_eq!(
-        segment(&bounded).decode_serde_as::<sepa::Hkcse1>(),
-        Ok(order.clone())
+        segment(&bounded)
+            .decode_as::<sepa::Hkcse1>()
+            .expect("bounded descriptor"),
+        order
     );
-    assert_eq!(serde_wire(&order, None).expect("Serde encode"), bounded);
     order.0.descriptor.push('x');
     assert!(order.encode(3, None).is_err());
-    assert!(serde_wire(&order, None).is_err());
+    order.0.descriptor.pop();
+    order.0.document.clear();
+    assert!(order.encode(3, None).is_err());
 }

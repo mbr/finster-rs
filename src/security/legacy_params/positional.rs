@@ -2,11 +2,28 @@
 
 use std::{iter::Peekable, vec::IntoIter};
 
-use super::fields::{An, Flag, Mode, Num, Opt, ZeroOrTwo};
 use crate::{
     serde::value::Element,
     wire::writer::{WireText, WriteError},
 };
+
+/// A canonical numeric range.
+pub(super) struct Num<const MIN: u16, const MAX: u16>;
+
+/// A bounded Latin-1 text element.
+pub(super) struct An<const MAX: usize>;
+
+/// A positional optional field, possibly truncated at end of group.
+pub(super) struct Opt<C>(std::marker::PhantomData<C>);
+
+/// A FinTS yes/no flag.
+pub(super) struct Flag;
+
+/// A coded value whose middle digit is reserved.
+pub(super) struct ZeroOrTwo;
+
+/// A two-digit initialization mode.
+pub(super) struct Mode;
 
 /// Remaining fields, with lookahead for optional positional elements.
 pub(super) type Slots = Peekable<IntoIter<Element>>;

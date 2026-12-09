@@ -14,6 +14,9 @@ pub enum WriteError {
     /// A named schema field cannot represent its value.
     #[error("invalid FinTS field: {0}")]
     InvalidField(&'static str),
+    /// The typed payload cannot be represented in its layout.
+    #[error("invalid segment payload: {0}")]
+    Payload(#[source] crate::serde::Error),
     /// The segment header is not representable.
     #[error("invalid FinTS segment header")]
     InvalidHeader,
@@ -145,8 +148,8 @@ pub(crate) fn write_binary(data: &[u8], out: &mut Vec<u8>) {
 
 /// Writer for constructing FinTS messages.
 ///
-/// Provides a type-safe API for writing segments. Obtain a [`SegmentWriter`] via
-/// [`MessageWriter::segment()`], then write DEGs via [`SegmentWriter::deg()`].
+/// Use [`Self::write_payload`] to append a typed segment. For low-level
+/// encoding, obtain a [`SegmentWriter`] via [`Self::segment`].
 pub struct MessageWriter<'a> {
     out: &'a mut Vec<u8>,
 }
@@ -207,7 +210,7 @@ impl<'a> MessageWriter<'a> {
     ///
     /// A reference, when required, is supplied by the caller. An encoding
     /// error leaves previously written segments untouched.
-    pub fn write_payload<T: crate::segments::SegmentPayload + ::serde::Serialize>(
+    pub fn write_payload<T: crate::segments::SegmentPayload>(
         &mut self,
         number: u16,
         reference: Option<u16>,
@@ -218,40 +221,19 @@ impl<'a> MessageWriter<'a> {
         {
             return Err(WriteError::InvalidHeader);
         }
-        self.append_with_reference(T::TYPE, number, T::VERSION, reference, |seg| {
-            let body = crate::serde::ser::to_body(payload)
-                .map_err(|_| WriteError::InvalidField("segment body"))?;
-            seg.out.extend_from_slice(&body);
-            Ok(())
-        })
-    }
-
-    /// Appends a complete segment, restoring the buffer on encoding errors.
-    pub(crate) fn append_segment(
-        &mut self,
-        kind: &str,
-        number: u16,
-        version: u16,
-        write: impl FnOnce(&mut SegmentWriter) -> Result<(), WriteError>,
-    ) -> Result<(), WriteError> {
-        self.append_with_reference(kind, number, version, None, write)
-    }
-
-    /// Appends a complete segment with an optional reference, or restores the buffer.
-    pub(crate) fn append_with_reference(
-        &mut self,
-        kind: &str,
-        number: u16,
-        version: u16,
-        reference: Option<u16>,
-        write: impl FnOnce(&mut SegmentWriter) -> Result<(), WriteError>,
-    ) -> Result<(), WriteError> {
         let start = self.out.len();
-        let result = write(&mut self.start_segment(kind, number, version, reference)?);
-        if result.is_err() {
-            self.out.truncate(start);
+        let segment = self.start_segment(T::TYPE, number, T::VERSION, reference)?;
+        match crate::serde::ser::to_body(payload) {
+            Ok(body) => {
+                segment.out.extend_from_slice(&body);
+                Ok(())
+            }
+            Err(error) => {
+                drop(segment);
+                self.out.truncate(start);
+                Err(WriteError::Payload(error))
+            }
         }
-        result
     }
 
     /// Returns the underlying buffer.
@@ -278,15 +260,6 @@ impl<'a> SegmentWriter<'a> {
             out: self.out,
             de_count: 0,
         }
-    }
-
-    /// Appends validated text-only groups. Binary elements require `de_binary`.
-    pub(crate) fn write_raw_body(&mut self, body: &[super::RawDeg]) -> Result<(), WriteError> {
-        for group in body {
-            self.out.push(b'+');
-            group.write(self.out);
-        }
-        Ok(())
     }
 
     /// Writes a complete DEG using a [`WriteDeg`] implementor.

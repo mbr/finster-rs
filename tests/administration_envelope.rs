@@ -1,10 +1,9 @@
 //! Single-segment fixtures for Formals B.5.2, B.5.3 and C.8.2.2.
 
 use finster::{
-    administration::envelope::{EnvelopeError, Hisyn4, Hnhbk3, Hnhbs1, MessageReference, SyncData},
+    administration::envelope::{Hisyn4, Hnhbk3, Hnhbs1, MessageReference, SyncData},
     parse_message,
     segments::{Segment, SegmentPayload},
-    serde::ser::to_body,
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -19,26 +18,11 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 /// Checks a complete message boundary in both directions.
 fn boundary<T>(wire: &[u8], number: u16, value: T)
 where
-    T: SegmentPayload<DecodeError = EnvelopeError>
-        + serde::de::DeserializeOwned
-        + serde::Serialize
-        + std::fmt::Debug
-        + PartialEq,
+    T: SegmentPayload + std::fmt::Debug + PartialEq,
 {
     assert_eq!(
         segment(wire).decode_as::<T>().expect("valid typed segment"),
         value
-    );
-    assert_eq!(
-        segment(wire)
-            .decode_serde_as::<T>()
-            .expect("valid serde boundary"),
-        value
-    );
-    let body = to_body(&value).expect("encode serde boundary");
-    assert_eq!(
-        body,
-        wire[wire.iter().position(|&b| b == b'+').expect("body")..wire.len() - 1]
     );
     let mut bytes = Vec::new();
     Segment::new(number, value)
@@ -109,16 +93,6 @@ fn distinct_sync_modes_preserve_field_positions() {
                 .expect("valid synchronization reply"),
             reply
         );
-        assert_eq!(
-            segment(wire)
-                .decode_serde_as::<Hisyn4>()
-                .expect("header-bound reply"),
-            reply
-        );
-        assert_eq!(
-            to_body(&reply).expect("encode serde reply"),
-            &wire[b"HISYN:10:4:8".len()..wire.len() - 1]
-        );
         let mut bytes = Vec::new();
         reply
             .write_to(&mut MessageWriter::new(&mut bytes))
@@ -141,7 +115,6 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HNHBK:1:3+000000000100+300+0+1+4711:1:2'",
         b"HNHBK:1:3+000000000100+300+0+1+4711:1+extra'",
     ] {
-        assert!(segment(wire).decode_serde_as::<Hnhbk3>().is_err());
         assert!(segment(wire).decode_as::<Hnhbk3>().is_err(), "{wire:?}");
     }
     for wire in [
@@ -152,7 +125,6 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HNHBS:2:1+1:2'",
         b"HNHBS:2:1+1+'",
     ] {
-        assert!(segment(wire).decode_serde_as::<Hnhbs1>().is_err());
         assert!(segment(wire).decode_as::<Hnhbs1>().is_err(), "{wire:?}");
     }
     for wire in [
@@ -168,7 +140,6 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HISYN:3:4:8+++1+-1'",
         b"HISYN:3:4:8+++1+2+'",
     ] {
-        assert!(segment(wire).decode_serde_as::<Hisyn4>().is_err());
         assert!(segment(wire).decode_as::<Hisyn4>().is_err(), "{wire:?}");
     }
 }

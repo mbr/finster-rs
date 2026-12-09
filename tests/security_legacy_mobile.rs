@@ -2,61 +2,28 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        legacy_mobile::{
-            Himtas1, Himtas2, Himtfs1, Himtfs2, Himtrs1, Himtrs2, Hitmls1, Hkmta1, Hkmta2, Hkmtb1,
-            Hkmtb2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1, Hkmts2, Hktml1,
-        },
+    security::legacy_mobile::{
+        Himtas1, Himtas2, Himtfs1, Himtfs2, Himtrs1, Himtrs2, Hitmls1, Hkmta1, Hkmta2, Hkmtb1,
+        Hkmtb2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1, Hkmts2, Hktml1,
     },
-    segments::{Segment, SegmentPayload, SerdeSegmentPayload},
-    serde::ser::to_body,
+    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 
 /// Decodes a single hand-built segment and checks its exact serialization.
-fn fixture<T>(bytes: &[u8]) -> T
-where
-    T: SegmentPayload<DecodeError = SecurityError>
-        + SerdeSegmentPayload
-        + serde::Serialize
-        + PartialEq,
-{
+fn fixture<T: SegmentPayload>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("single segment expected")
     };
     let value = s.decode_as::<T>().expect("archived mobile segment");
     let mut out = Vec::new();
-    {
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = match s.reference() {
-            Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
-            None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
-        }
-        .expect("valid header");
-        value.write(&mut seg).expect("valid schema");
-    }
-    assert!(out == bytes, "legacy body mismatch");
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &value)
+        .expect("valid mobile segment");
+    assert!(out == bytes, "mobile fixture mismatch");
     let start = bytes.iter().position(|&b| b == b'+').expect("body fields");
     let body = &bytes[start..];
-    let encoded = to_body(&value).expect("Serde encode");
-    assert!(encoded == out[start..out.len() - 1], "Serde body mismatch");
-    let wire = [&out[..start], &encoded, b"'"].concat();
-    let parsed = parse_message(&wire).expect("Serde output syntax");
-    assert!(
-        parsed[0]
-            .decode_as::<T>()
-            .expect("legacy decodes Serde output")
-            == value
-    );
-    let legacy = parse_message(&out).expect("legacy output syntax");
-    assert!(
-        legacy[0]
-            .decode_serde_as::<T>()
-            .expect("Serde decodes legacy output")
-            == value
-    );
     let reference = if s.reference().is_some() { ":2" } else { "" };
     let wrong_ref = if reference.is_empty() { ":2" } else { "" };
     for header in [
@@ -70,15 +37,11 @@ where
 }
 
 /// Checks that a syntactically valid segment is rejected by its typed decoder.
-fn reject<T: SerdeSegmentPayload>(wire: &[u8]) {
+fn reject<T: SegmentPayload>(wire: &[u8]) {
     let segments = parse_message(wire).expect("valid wire syntax");
     assert!(
         segments[0].decode_as::<T>().is_err(),
-        "legacy accepted invalid segment"
-    );
-    assert!(
-        segments[0].decode_serde_as::<T>().is_err(),
-        "Serde accepted invalid segment"
+        "accepted invalid mobile segment"
     );
 }
 
@@ -158,17 +121,7 @@ fn rejects_malformed_segments() {
 }
 
 /// Checks inclusive limits on unescaped wire octets for secret fields.
-fn limit<
-    T: SegmentPayload<DecodeError = SecurityError>
-        + SerdeSegmentPayload
-        + serde::Serialize
-        + PartialEq,
->(
-    prefix: &[u8],
-    octet: u8,
-    count: usize,
-    suffix: &[u8],
-) {
+fn limit<T: SegmentPayload>(prefix: &[u8], octet: u8, count: usize, suffix: &[u8]) {
     let mut bytes = prefix.to_vec();
     bytes.resize(bytes.len() + count, octet);
     let end = bytes.len();
@@ -196,11 +149,10 @@ fn writer_rejects_long_activation_code_atomically() {
         name: order.name,
         code: order.code,
     };
-    assert!(to_body(&short).is_err());
     let mut output = b"prefix".to_vec();
     assert!(
-        Segment::new(1, short)
-            .write_to(&mut MessageWriter::new(&mut output))
+        MessageWriter::new(&mut output)
+            .write_payload(1, None, &short)
             .is_err()
     );
     assert_eq!(output, b"prefix");

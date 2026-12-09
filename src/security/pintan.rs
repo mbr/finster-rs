@@ -7,14 +7,10 @@
 use jiff::civil::Date;
 use sec::Secret;
 
-use super::{SecurityError, groups, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::{WireText, WriteError},
 };
 
 pub mod account;
@@ -106,7 +102,7 @@ mod replacement_pin {
     use ::serde::{Deserialize, Deserializer, Serializer, de, ser};
     use sec::Secret;
 
-    use super::wire_secret;
+    use super::validate_secret;
 
     /// Writes a validated PIN without including its contents in errors.
     pub(super) fn serialize<S: Serializer>(
@@ -114,7 +110,7 @@ mod replacement_pin {
         s: S,
     ) -> Result<S::Ok, S::Error> {
         if let Some(pin) = pin {
-            wire_secret(pin, 99, "PIN").map_err(ser::Error::custom)?;
+            validate_secret(pin, 99, "PIN").map_err(ser::Error::custom)?;
             s.serialize_some(pin.reveal())
         } else {
             s.serialize_none()
@@ -127,34 +123,15 @@ mod replacement_pin {
     ) -> Result<Option<Secret<String>>, D::Error> {
         let pin = Option::<String>::deserialize(d)?.map(Secret::new);
         if let Some(pin) = &pin {
-            wire_secret(pin, 99, "PIN").map_err(de::Error::custom)?;
+            validate_secret(pin, 99, "PIN").map_err(de::Error::custom)?;
         }
         Ok(pin)
     }
 }
 
 impl SegmentPayload for Hkpae1 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKPAE";
     const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference::<Self>(s)?;
-        groups(s, 0, 1)?;
-        if s.deg(0).is_some() {
-            shape(s, 0, 0, 1)?;
-        }
-        Ok(Self {
-            pin: optional(s, 0, 0, 99)?.map(Secret::new),
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if let Some(pin) = &self.pin {
-            seg.deg().de(wire_secret(pin, 99, "PIN")?);
-        }
-        Ok(())
-    }
 }
 
 /// Defines a PIN administration order without body fields.
@@ -165,19 +142,8 @@ macro_rules! pin_order {
         pub struct $name;
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = $kind;
             const VERSION: u16 = 1;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                check_reference::<Self>(s)?;
-                groups(s, 0, 0)?;
-                Ok(Self)
-            }
-
-            fn write(&self, _: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-                Ok(())
-            }
         }
     };
 }
@@ -197,22 +163,8 @@ macro_rules! pin_parameters {
         }
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = $kind;
             const VERSION: u16 = 1;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                check_reference::<Self>(s)?;
-                groups(s, 3, 3)?;
-                Ok(Self {
-                    header: read_job(s)?,
-                })
-            }
-
-            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-                self.header.write(seg);
-                Ok(())
-            }
         }
     };
 }
@@ -225,37 +177,15 @@ pin_parameters!(
     "Advertises limits for unblocking the PIN."
 );
 
-/// Checks the direction-specific header reference.
-fn check_reference<T: SegmentPayload>(s: &ParsedSegment) -> Result<(), SecurityError> {
-    if T::TYPE.starts_with("HI") != s.reference().is_some() {
-        return Err(SecurityError::Field("segment reference"));
-    }
-    Ok(())
-}
-
-/// Checks a secret before writing it, without silently stripping spaces.
-fn wire_secret<'a>(
-    value: &'a Secret<String>,
+/// Checks a secret's repertoire and length without silently stripping spaces.
+fn validate_secret(
+    value: &Secret<String>,
     max: usize,
     field: &'static str,
-) -> Result<WireText<'a>, WriteError> {
+) -> Result<(), WriteError> {
     let value = value.reveal();
     if value.trim_matches(' ') != value {
         return Err(WriteError::InvalidField(field));
     }
-    WireText::an_required(value, max, field)
-}
-
-/// Reads optional text without mistaking an empty binary element for omission.
-fn optional(
-    s: &ParsedSegment,
-    g: usize,
-    d: usize,
-    max: usize,
-) -> Result<Option<String>, SecurityError> {
-    if !s.is_binary(g, d) && s.de(g, d).is_none_or(<[u8]>::is_empty) {
-        Ok(None)
-    } else {
-        text(s, g, d, max).map(Some)
-    }
+    WireText::an_required(value, max, field).map(|_| ())
 }

@@ -1,8 +1,7 @@
-//! Checks derived segment bodies against literal bytes and the legacy codec.
+//! Checks derived segment bodies and their relationship to the segment header.
 
 use finster::{
     administration::{
-        NumberedPayload,
         envelope::{Hisyn4, Hnhbk3, SyncData},
         misc::Hksyn3,
     },
@@ -46,26 +45,24 @@ fn primitive_struct_round_trip() {
     assert_eq!(from_body::<Primitives>(&parsed(&wire)), Ok(value));
 }
 
-/// Compares body bytes and decoded values across both codecs for every mode.
+/// Encodes and decodes each defined synchronization mode.
 #[test]
-fn synchronization_body_parity() {
-    for (mode, literal) in [(0, b"+0"), (1, b"+1"), (2, b"+2")] {
+fn synchronization_modes() {
+    for (mode, literal) in [
+        (0, b"HKSYN:5:3+0'"),
+        (1, b"HKSYN:5:3+1'"),
+        (2, b"HKSYN:5:3+2'"),
+    ] {
         let value = Hksyn3 { mode };
-        let mut legacy = Vec::new();
-        value
-            .encode(&mut MessageWriter::new(&mut legacy), 5, None)
-            .expect("legacy encode");
-        let legacy_body = legacy
-            .strip_prefix(b"HKSYN:5:3")
-            .and_then(|tail| tail.strip_suffix(b"'"))
-            .expect("legacy framing");
-        let body = to_body(&value).expect("derived encode");
-        assert_eq!(body, literal);
-        assert_eq!(body, legacy_body);
-
-        let segment = parsed(&legacy);
-        assert_eq!(segment.decode_as::<Hksyn3>().expect("legacy decode"), value);
-        assert_eq!(from_body::<Hksyn3>(&segment), Ok(value));
+        let mut bytes = Vec::new();
+        MessageWriter::new(&mut bytes)
+            .write_payload(5, None, &value)
+            .expect("synchronization request");
+        assert_eq!(&bytes, literal);
+        assert_eq!(
+            parsed(literal).decode_as::<Hksyn3>().expect("valid mode"),
+            value
+        );
     }
 }
 
@@ -77,9 +74,8 @@ fn synchronization_provenance_is_not_part_of_the_body() {
         (b"HISYN:9:4:6++3'".as_slice(), 9, 6),
     ] {
         let segment = parsed(wire);
-        let reply = segment.decode_serde_as::<Hisyn4>().expect("bound reply");
+        let reply = segment.decode_as::<Hisyn4>().expect("bound reply");
         assert_eq!((reply.segment_number, reply.reference), (number, reference));
-        assert_eq!(reply, segment.decode_as::<Hisyn4>().expect("legacy reply"));
         assert_eq!(to_body(&reply).expect("body without binding"), b"++3");
         let mut output = Vec::new();
         let mut msg = MessageWriter::new(&mut output);
@@ -100,25 +96,22 @@ fn synchronization_provenance_is_not_part_of_the_body() {
         from_body::<SyncData>(&unbound),
         Ok(SyncData::MessageNumber(3))
     );
-    assert!(unbound.decode_serde_as::<Hisyn4>().is_err());
+    assert!(from_body::<Hisyn4>(&unbound).is_err());
+    assert!(unbound.decode_as::<Hisyn4>().is_err());
 }
 
-/// Measures a quoted reply identifier against both body codecs.
+/// Includes quoting in the advertised length of a reply.
 #[test]
 fn measured_reply_accounts_for_quoted_identifiers() {
     let reply = Hnhbk3::reply("A+B", 7, 17, "C:D", 7).expect("measured header");
-    let mut legacy = Vec::new();
+    let mut bytes = Vec::new();
     reply
-        .write_to(&mut MessageWriter::new(&mut legacy))
-        .expect("legacy header");
-    assert_eq!(reply.inner.message_size, legacy.len() as u64 + 17);
+        .write_to(&mut MessageWriter::new(&mut bytes))
+        .expect("reply header");
+    assert_eq!(reply.inner.message_size, bytes.len() as u64 + 17);
     assert_eq!(
-        to_body(&reply.inner).expect("serde header"),
-        &legacy[b"HNHBK:1:3".len()..legacy.len() - 1]
-    );
-    assert_eq!(
-        parsed(&legacy)
-            .decode_serde_as::<Hnhbk3>()
+        parsed(&bytes)
+            .decode_as::<Hnhbk3>()
             .expect("measured reply"),
         reply.inner
     );

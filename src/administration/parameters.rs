@@ -11,10 +11,7 @@ use super::NumberedPayload;
 use crate::{
     field::{Amount, BankId, CurrencyCode, Iban, NationalAccount},
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::WireText,
 };
 
 /// Errors validating a parameter segment. Values are never logged.
@@ -205,21 +202,6 @@ fn number(g: &[String], i: usize) -> Result<u16> {
     num(g, i)?.ok_or(ParameterError::Invalid("num"))
 }
 
-/// Reads one bounded text group from the parsed body.
-fn group(seg: &ParsedSegment, i: usize, max: usize) -> Result<Group> {
-    let Some(g) = seg.deg(i) else {
-        return Ok(Vec::new());
-    };
-    check(g.0.len() <= max, "group width")?;
-    g.0.iter()
-        .enumerate()
-        .map(|(j, de)| {
-            check(!seg.is_binary(i, j) && de.0.len() <= 2048, "text element")?;
-            Ok(de.0.iter().copied().map(char::from).collect())
-        })
-        .collect()
-}
-
 /// Reads the bank identifier at an offset within a possibly nested group.
 fn bank_id(g: &[String], offset: usize) -> Result<BankId> {
     Ok(BankId {
@@ -261,84 +243,15 @@ fn numbers(g: &[String]) -> Result<Vec<u16>> {
 /// Maximum number of transaction DEGs before the extension (Formals E.3).
 const PERMISSIONS: usize = 999;
 
-impl NumberedPayload for Hibpa3 {
-    const REQUIRES_REFERENCE: bool = true;
-}
+impl NumberedPayload for Hibpa3 {}
 
-impl NumberedPayload for Hiupa4 {
-    const REQUIRES_REFERENCE: bool = true;
-}
+impl NumberedPayload for Hiupa4 {}
 
-impl NumberedPayload for Hiupd6 {
-    const REQUIRES_REFERENCE: bool = true;
-}
-
-impl From<ParameterError> for WriteError {
-    fn from(error: ParameterError) -> Self {
-        match error {
-            ParameterError::Invalid(field) => Self::InvalidField(field),
-        }
-    }
-}
-
-/// Writes positional fields, omitting trailing absent groups.
-fn write_groups(
-    segment: &mut SegmentWriter,
-    mut groups: Vec<Group>,
-) -> std::result::Result<(), WriteError> {
-    while groups.last().is_some_and(Vec::is_empty) {
-        groups.pop();
-    }
-    for fields in groups {
-        let mut deg = segment.deg();
-        for field in fields {
-            deg.de(WireText::an(&field)?);
-        }
-    }
-    Ok(())
-}
+impl NumberedPayload for Hiupd6 {}
 
 impl SegmentPayload for Hibpa3 {
-    type DecodeError = ParameterError;
-
     const TYPE: &'static str = "HIBPA";
     const VERSION: u16 = 3;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(
-            seg,
-            vec![
-                one(self.bpd_version),
-                bank_fields(&self.bank),
-                one(&self.name),
-                one(self.max_transactions),
-                self.languages.iter().map(ToString::to_string).collect(),
-                self.versions.iter().map(ToString::to_string).collect(),
-                optional(self.max_message_size),
-                optional(self.min_timeout),
-                optional(self.max_timeout),
-            ],
-        )
-    }
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
-        check(seg.reference().is_some(), "HKVVB reference")?;
-        check(seg.deg(9).is_none(), "bank parameters")?;
-        let scalar = |i| group(seg, i, 1);
-        let data = Self {
-            bpd_version: number(&scalar(0)?, 0)?,
-            bank: bank_id(&group(seg, 1, 2)?, 0)?,
-            name: req(&scalar(2)?, 0, "bank name")?,
-            max_transactions: number(&scalar(3)?, 0)?,
-            languages: numbers(&group(seg, 4, 9)?)?,
-            versions: numbers(&group(seg, 5, 9)?)?,
-            max_message_size: num(&scalar(6)?, 0)?,
-            min_timeout: num(&scalar(7)?, 0)?,
-            max_timeout: num(&scalar(8)?, 0)?,
-        };
-        data.validate()?;
-        Ok(data)
-    }
 }
 
 impl Hibpa3 {
@@ -370,45 +283,8 @@ impl Hibpa3 {
 }
 
 impl SegmentPayload for Hiupa4 {
-    type DecodeError = ParameterError;
-
     const TYPE: &'static str = "HIUPA";
     const VERSION: u16 = 4;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(
-            seg,
-            vec![
-                one(&self.user_id),
-                one(self.upd_version),
-                one(match self.unlisted {
-                    UnlistedTransactions::Forbidden => 0,
-                    UnlistedTransactions::CheckOnline => 1,
-                }),
-                optional(self.name.as_ref()),
-                optional(self.extension.as_ref()),
-            ],
-        )
-    }
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
-        check(seg.reference().is_some(), "HKVVB reference")?;
-        check(seg.deg(5).is_none(), "user parameters")?;
-        let scalar = |i| group(seg, i, 1);
-        let data = Self {
-            user_id: req(&scalar(0)?, 0, "user ID")?,
-            upd_version: number(&scalar(1)?, 0)?,
-            unlisted: match number(&scalar(2)?, 0)? {
-                0 => UnlistedTransactions::Forbidden,
-                1 => UnlistedTransactions::CheckOnline,
-                _ => return Err(ParameterError::Invalid("UPD usage")),
-            },
-            name: opt(&scalar(3)?, 0),
-            extension: opt(&scalar(4)?, 0),
-        };
-        data.validate()?;
-        Ok(data)
-    }
 }
 
 impl Hiupa4 {
@@ -419,16 +295,6 @@ impl Hiupa4 {
         optional_an(&self.name, 35, "user name")?;
         optional_an(&self.extension, 2048, "user extension")
     }
-}
-
-/// Builds a scalar group.
-fn one(value: impl ToString) -> Group {
-    vec![value.to_string()]
-}
-
-/// Builds a possibly absent scalar group.
-fn optional(value: Option<impl ToString>) -> Group {
-    value.map(one).unwrap_or_default()
 }
 
 /// Checks a nonempty, unpadded FinTS alphanumeric value.
@@ -453,8 +319,8 @@ fn validate_bank(bank: &BankId) -> Result<()> {
 
 /// Builds the country and national code components.
 fn bank_fields(bank: &BankId) -> Group {
-    let mut g = one(bank.country);
-    g.extend(optional(bank.code.as_ref()));
+    let mut g = vec![bank.country.to_string()];
+    g.extend(bank.code.iter().cloned());
     g
 }
 
@@ -473,7 +339,7 @@ impl Limit {
     }
     /// Builds the positional kind, amount and optional rolling period.
     fn fields(&self) -> Group {
-        let mut g = one(self.kind);
+        let mut g = vec![self.kind.to_string()];
         if let Some(amount) = &self.amount {
             g.extend([amount.value.to_string(), amount.currency.to_string()]);
         }
@@ -486,74 +352,8 @@ impl Limit {
 }
 
 impl SegmentPayload for Hiupd6 {
-    type DecodeError = ParameterError;
-
     const TYPE: &'static str = "HIUPD";
     const VERSION: u16 = 6;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(seg, self.groups())
-    }
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
-        check(seg.reference().is_some(), "HKVVB reference")?;
-        let scalar = |i| group(seg, i, 1);
-        check(seg.deg(10 + PERMISSIONS).is_none(), "account parameters")?;
-        let g = group(seg, 0, 4)?;
-        let account = if g.is_empty() {
-            None
-        } else {
-            Some(NationalAccount {
-                number: req(&g, 0, "account number")?,
-                subaccount: opt(&g, 1),
-                bank: bank_id(&g, 2)?,
-            })
-        };
-        let mut permissions = Vec::new();
-        for i in 0..PERMISSIONS {
-            if seg.deg(9 + i).is_none() {
-                break;
-            }
-            let g = group(seg, 9 + i, 6)?;
-            if g.is_empty() {
-                continue;
-            }
-            check(i == permissions.len(), "gap in permissions")?;
-            permissions.push(Permission {
-                transaction: req(&g, 0, "transaction")?,
-                signatures: number(&g, 1)?,
-                limit: limit(&g, 2)?,
-            });
-        }
-        let data = Self {
-            account,
-            iban: opt(&scalar(1)?, 0)
-                .map(|s| {
-                    // E.3 permits dropping the 35th character from legacy IBANs.
-                    an(&s, 35, "IBAN")?;
-                    s.chars()
-                        .take(34)
-                        .collect::<String>()
-                        .parse()
-                        .map_err(|_| ParameterError::Invalid("IBAN"))
-                })
-                .transpose()?,
-            customer_id: req(&scalar(2)?, 0, "customer ID")?,
-            account_type: num(&scalar(3)?, 0)?,
-            currency: opt(&scalar(4)?, 0)
-                .map(|s| s.parse())
-                .transpose()
-                .map_err(|_| ParameterError::Invalid("currency"))?,
-            holder: req(&scalar(5)?, 0, "account holder")?,
-            holder2: opt(&scalar(6)?, 0),
-            product: opt(&scalar(7)?, 0),
-            limit: limit(&group(seg, 8, 4)?, 0)?,
-            permissions,
-            extension: opt(&scalar(9 + PERMISSIONS)?, 0),
-        };
-        data.validate()?;
-        Ok(data)
-    }
 }
 
 impl Hiupd6 {
@@ -585,38 +385,5 @@ impl Hiupd6 {
             }
         }
         optional_an(&self.extension, 2048, "account extension")
-    }
-    /// Flattens the account body, reserving repetition slots before extensions.
-    fn groups(&self) -> Vec<Group> {
-        let mut groups = vec![
-            self.account
-                .as_ref()
-                .map(|a| {
-                    let mut g = vec![a.number.clone(), a.subaccount.clone().unwrap_or_default()];
-                    g.extend(bank_fields(&a.bank));
-                    g
-                })
-                .unwrap_or_default(),
-            optional(self.iban.as_ref()),
-            one(&self.customer_id),
-            optional(self.account_type),
-            optional(self.currency.as_ref()),
-            one(&self.holder),
-            optional(self.holder2.as_ref()),
-            optional(self.product.as_ref()),
-            self.limit.as_ref().map(Limit::fields).unwrap_or_default(),
-        ];
-        for p in &self.permissions {
-            let mut g = vec![p.transaction.clone(), p.signatures.to_string()];
-            if let Some(l) = &p.limit {
-                g.extend(l.fields());
-            }
-            groups.push(g);
-        }
-        if let Some(e) = &self.extension {
-            groups.resize_with(9 + PERMISSIONS, Vec::new);
-            groups.push(one(e));
-        }
-        groups
     }
 }

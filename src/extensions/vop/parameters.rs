@@ -2,16 +2,12 @@
 
 use ::serde::{Deserialize, Serialize, Serializer, ser};
 
-use super::{an, group, member, number};
+use super::an;
 use crate::{
-    extensions::{Bpd, end, latin1, validated},
+    extensions::Bpd,
     field::job::JobParameters,
-    segments::SegmentPayload,
     serde::value::{Element, Group},
-    wire::{
-        ParsedSegment,
-        writer::{DegWriter, SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::WriteError,
 };
 
 /// How the bank reports transaction results across partial deliveries.
@@ -45,33 +41,8 @@ impl TryFrom<char> for ReportDelivery {
     }
 }
 
-/// Reads a mandatory FinTS yes/no code in the job-specific parameter group.
-fn flag(seg: &ParsedSegment, i: usize) -> Result<bool, WriteError> {
-    match member(seg, 3, i)? {
-        b"J" => Ok(true),
-        b"N" => Ok(false),
-        _ => Err(WriteError::InvalidField("VOP parameter flag")),
-    }
-}
-
-/// Encodes a FinTS yes/no code.
-fn jn(value: bool) -> &'static [u8] {
-    if value { b"J" } else { b"N" }
-}
-
-/// Writes the mandatory repeated payment segment identifiers within one DEG.
-fn write_orders(out: &mut DegWriter, orders: &[String]) -> Result<(), WriteError> {
-    if orders.is_empty() {
-        return Err(WriteError::InvalidField("missing payment order"));
-    }
-    for id in orders {
-        out.de(payment_order(id)?);
-    }
-    Ok(())
-}
-
 /// Validates the repertoire, width and capitalization of a segment identifier.
-fn payment_order(id: &str) -> Result<WireText<'_>, WriteError> {
+fn payment_order(id: &str) -> Result<(), WriteError> {
     if !id.starts_with(['B', 'D', 'G', 'H', 'V', 'X'])
         || id.ends_with(' ')
         || id.chars().any(char::is_lowercase)
@@ -79,14 +50,6 @@ fn payment_order(id: &str) -> Result<WireText<'_>, WriteError> {
         return Err(WriteError::InvalidField("payment order identifier"));
     }
     an(id, 6, "payment order identifier")
-}
-
-/// Reads the identifiers occupying the remainder of the parameter group.
-fn read_orders(seg: &ParsedSegment, start: usize) -> Result<Vec<String>, WriteError> {
-    let fields = group(seg, 3, start + 1, usize::MAX)?;
-    (start..fields.0.len())
-        .map(|i| member(seg, 3, i).map(latin1))
-        .collect()
 }
 
 /// Advertises verification requirements and supported report formats (`HIVPPS`).
@@ -113,7 +76,7 @@ pub struct Hivpps1 {
 
 impl Hivpps1 {
     /// Checks the batch limit and the nonempty list of report format names.
-    fn check_reports(&self) -> Result<WireText<'_>, WriteError> {
+    fn check_reports(&self) -> Result<(), WriteError> {
         if self.max_transactions > 9_999_999 {
             return Err(WriteError::InvalidField("maximum opt-in transactions"));
         }
@@ -128,53 +91,7 @@ impl Hivpps1 {
     }
 }
 
-impl SegmentPayload for Hivpps1 {
-    const TYPE: &'static str = "HIVPPS";
-    const VERSION: u16 = 1;
-
-    fn accepts_reference(_: Option<u16>) -> bool {
-        true
-    }
-
-    fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out);
-        let reports = self.check_reports()?;
-        let mut params = out.deg();
-        params
-            .de(self.max_transactions)
-            .de(jn(self.structured_disclosure))
-            .de(match self.delivery {
-                ReportDelivery::Incremental => b"S".as_slice(),
-                ReportDelivery::Cumulative => b"V".as_slice(),
-            })
-            .de(jn(self.single_order_batches))
-            .de(jn(self.allow_entry_count))
-            .de(reports);
-        write_orders(&mut params, &self.payment_orders)
-    }
-
-    type DecodeError = WriteError;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        validated(seg, || {
-            end(seg, 4)?;
-            Ok(Self {
-                job: JobParameters::read(seg)?,
-                max_transactions: number(member(seg, 3, 0)?)?,
-                structured_disclosure: flag(seg, 1)?,
-                delivery: match member(seg, 3, 2)? {
-                    b"S" => ReportDelivery::Incremental,
-                    b"V" => ReportDelivery::Cumulative,
-                    _ => return Err(WriteError::InvalidField("report delivery mode")),
-                },
-                single_order_batches: flag(seg, 3)?,
-                allow_entry_count: flag(seg, 4)?,
-                report_formats: latin1(member(seg, 3, 5)?),
-                payment_orders: read_orders(seg, 6)?,
-            })
-        })
-    }
-}
+extension_payload!(Hivpps1, "HIVPPS");
 
 /// Advertises support for confirming the verification result (`HIVPAS`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -184,30 +101,7 @@ pub struct Hivpas1 {
     pub job: JobParameters,
 }
 
-impl SegmentPayload for Hivpas1 {
-    const TYPE: &'static str = "HIVPAS";
-    const VERSION: u16 = 1;
-
-    fn accepts_reference(_: Option<u16>) -> bool {
-        true
-    }
-
-    fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out);
-        Ok(())
-    }
-
-    type DecodeError = WriteError;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        validated(seg, || {
-            end(seg, 3)?;
-            Ok(Self {
-                job: JobParameters::read(seg)?,
-            })
-        })
-    }
-}
+extension_payload!(Hivpas1, "HIVPAS");
 
 /// Advertises the payment orders eligible for opt-out (`HIVOOS`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -284,6 +178,16 @@ impl Fields {
         }
     }
 
+    /// Reads a canonical unsigned transaction count.
+    fn transaction_count(&mut self) -> Result<u32, WriteError> {
+        let text = self.text()?;
+        let error = WriteError::InvalidField("maximum opt-in transactions");
+        if (text.len() > 1 && text.starts_with('0')) || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(error);
+        }
+        text.parse().map_err(|_| error)
+    }
+
     /// Reads a canonical FinTS boolean code.
     fn flag(&mut self) -> Result<bool, WriteError> {
         match self.text()?.as_str() {
@@ -330,7 +234,7 @@ impl TryFrom<ParameterBody> for Hivpps1 {
         let mut fields = Fields(body.params.0.into_iter());
         let value = Self {
             job,
-            max_transactions: number(fields.text()?.as_bytes())?,
+            max_transactions: fields.transaction_count()?,
             structured_disclosure: fields.flag()?,
             delivery: fields
                 .text()?
@@ -347,31 +251,4 @@ impl TryFrom<ParameterBody> for Hivpps1 {
     }
 }
 
-impl SegmentPayload for Hivoos1 {
-    const TYPE: &'static str = "HIVOOS";
-    const VERSION: u16 = 1;
-
-    fn accepts_reference(_: Option<u16>) -> bool {
-        true
-    }
-
-    fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(out);
-        let mut params = out.deg();
-        params.de(jn(self.structured_disclosure));
-        write_orders(&mut params, &self.payment_orders)
-    }
-
-    type DecodeError = WriteError;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        validated(seg, || {
-            end(seg, 4)?;
-            Ok(Self {
-                job: JobParameters::read(seg)?,
-                structured_disclosure: flag(seg, 0)?,
-                payment_orders: read_orders(seg, 1)?,
-            })
-        })
-    }
-}
+extension_payload!(Hivoos1, "HIVOOS");

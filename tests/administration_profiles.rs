@@ -4,7 +4,6 @@ use finster::{
     administration::profiles::{CompressionMethod, Hikpv1, Hishv3, SecurityMethod, Supported},
     parse_message,
     segments::SegmentPayload,
-    serde::ser::to_body,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -19,29 +18,15 @@ fn segment(wire: &[u8]) -> ParsedSegment {
         .expect("segment")
 }
 
-/// Extracts the unmodified body bytes from a complete legacy encoding.
-fn legacy_body(bytes: &[u8]) -> &[u8] {
-    let body_start = bytes.iter().position(|&b| b == b'+').expect("body");
-    bytes[body_start..].strip_suffix(b"'").expect("terminator")
-}
-
-/// Checks that only the profile's own reference can be written.
-fn check_writer<T: SegmentPayload + serde::Serialize>(
-    number: u16,
-    reference: u16,
-    payload: &T,
-    wire: &[u8],
-) {
-    let mut bytes = Vec::new();
+/// Checks that a conflicting reference cannot append a segment.
+fn reject_wrong_reference<T: SegmentPayload>(number: u16, reference: u16, payload: &T) {
+    let mut bytes = b"prefix".to_vec();
     let mut writer = MessageWriter::new(&mut bytes);
-    writer
-        .write_payload(number, Some(reference), payload)
-        .expect("matching reference");
     assert!(matches!(
         writer.write_payload(number, Some(reference + 1), payload),
         Err(WriteError::InvalidHeader)
     ));
-    assert_eq!(bytes, wire);
+    assert_eq!(bytes, b"prefix");
 }
 
 /// Constructs an expected group independently of the wire codec.
@@ -88,17 +73,7 @@ fn security_offers_match_wire_and_model() {
             .encode(&mut MessageWriter::new(&mut bytes), 5)
             .expect("valid security response");
         assert_eq!(bytes, wire);
-        check_writer(5, expected.reference, &expected, wire);
-        assert_eq!(
-            to_body(&expected).expect("serde security"),
-            legacy_body(&bytes)
-        );
-        assert_eq!(
-            segment(&bytes)
-                .decode_serde_as::<Hishv3>()
-                .expect("serde decode"),
-            expected
-        );
+        reject_wrong_reference(5, expected.reference, &expected);
     }
 }
 
@@ -147,17 +122,7 @@ fn compression_offers_match_wire_and_model() {
             .encode(&mut MessageWriter::new(&mut bytes), 6)
             .expect("valid compression response");
         assert_eq!(bytes, wire);
-        check_writer(6, expected.reference, &expected, wire);
-        assert_eq!(
-            to_body(&expected).expect("serde compression"),
-            legacy_body(&bytes)
-        );
-        assert_eq!(
-            segment(&bytes)
-                .decode_serde_as::<Hikpv1>()
-                .expect("serde decode"),
-            expected
-        );
+        reject_wrong_reference(6, expected.reference, &expected);
     }
 }
 
@@ -182,10 +147,7 @@ fn rejects_invalid_wire_offers() {
         "HISHV:5:3:7+N+RDH:@1@3'",
     ] {
         assert!(
-            segment(wire.as_bytes()).decode_as::<Hishv3>().is_err()
-                && segment(wire.as_bytes())
-                    .decode_serde_as::<Hishv3>()
-                    .is_err(),
+            segment(wire.as_bytes()).decode_as::<Hishv3>().is_err(),
             "{wire}"
         );
     }
@@ -204,10 +166,7 @@ fn rejects_invalid_wire_offers() {
         "HIKPV:6:1:7+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0'",
     ] {
         assert!(
-            segment(wire.as_bytes()).decode_as::<Hikpv1>().is_err()
-                && segment(wire.as_bytes())
-                    .decode_serde_as::<Hikpv1>()
-                    .is_err(),
+            segment(wire.as_bytes()).decode_as::<Hikpv1>().is_err(),
             "{wire}"
         );
     }
@@ -224,12 +183,10 @@ fn invalid_models_leave_writer_unchanged() {
         methods: vec![group(SecurityMethod::Rdh, &[])],
     };
     assert!(security.encode(&mut out, 1).is_err());
-    assert!(to_body(&security).is_err());
     let compression = Hikpv1 {
         reference: 4,
         methods: vec![group(CompressionMethod::Deflate, &[1000])],
     };
     assert!(compression.encode(&mut out, 1).is_err());
-    assert!(to_body(&compression).is_err());
     assert_eq!(bytes, b"prefix");
 }

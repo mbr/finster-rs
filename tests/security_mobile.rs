@@ -1,64 +1,34 @@
 //! Independent wire fixtures for Security PIN/TAN C.3.4.
 
-use std::fmt::Debug;
-
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        mobile::{
-            Himtas3, Himtfs3, Himtrs3, Hitmls2, Hkmta3, Hkmtb3, Hkmtf3, Hkmtr3, Hkmts3, Hktml2,
-            order::Class, parameters::Requirements,
-        },
+    security::mobile::{
+        Himtas3, Himtfs3, Himtrs3, Hitmls2, Hkmta3, Hkmtb3, Hkmtf3, Hkmtr3, Hkmts3, Hktml2,
+        order::Class, parameters::Requirements,
     },
-    segments::{Segment, SegmentPayload},
-    serde::ser::to_body,
+    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
-/// Crosses the codecs in both directions under the original fixture header.
-fn fixture<T>(bytes: &[u8]) -> T
-where
-    T: Debug + DeserializeOwned + Eq + SegmentPayload<DecodeError = SecurityError> + Serialize,
-{
+/// Decodes an independent fixture and verifies its complete wire encoding.
+fn fixture<T: SegmentPayload>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("expected one segment")
     };
     let payload = s.decode_as::<T>().expect("valid mobile schema");
-    let body = to_body(&payload).expect("Serde encode of legacy payload");
-    let header_end = bytes.iter().position(|&b| b == b'+').expect("body");
-    let derived = [&bytes[..header_end], &body, b"'"].concat();
-    assert!(derived == bytes, "Serde body mismatch");
-    let decoded = parse_message(&derived).expect("valid Serde wire")[0]
-        .decode_as::<T>()
-        .expect("legacy decode of Serde wire");
-    assert_eq!(decoded, payload);
     let mut out = Vec::new();
-    {
-        let mut writer = MessageWriter::new(&mut out);
-        let mut segment = if let Some(reference) = s.reference() {
-            writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, reference)
-        } else {
-            writer.segment(T::TYPE, s.seg_num(), T::VERSION)
-        }
-        .expect("valid header");
-        payload.write(&mut segment).expect("legacy encode");
-    }
-    assert!(out == bytes, "legacy body mismatch");
-    let decoded = parse_message(&out).expect("valid legacy wire")[0]
-        .decode_serde_as::<T>()
-        .expect("Serde decode of legacy wire");
-    assert_eq!(decoded, payload);
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &payload)
+        .expect("valid mobile segment");
+    assert!(out == bytes, "mobile fixture mismatch");
     payload
 }
 
 /// Verifies rejection above the wire grammar level.
-fn rejected<T: DeserializeOwned + SegmentPayload>(bytes: &[u8]) {
+fn rejected<T: SegmentPayload>(bytes: &[u8]) {
     let s = parse_message(bytes).expect("valid wire");
     assert!(s[0].decode_as::<T>().is_err());
-    assert!(s[0].decode_serde_as::<T>().is_err());
 }
 
 /// Verifies handling of phone notation, consent position, aliases and Latin-1.
@@ -163,18 +133,14 @@ fn malformed_orders() {
 /// Checks outbound length validation and redaction without relying on decoding.
 #[test]
 fn invalid_activation_does_not_append_or_disclose() {
-    let order = Segment::new(
-        1,
-        Hkmtf3 {
-            class: Class::Mobile,
-            name: sec::Secret::new("hidden-name".into()),
-            code: sec::Secret::new("sensitive".repeat(8)),
-        },
-    );
-    assert!(to_body(&order.inner).is_err());
+    let order = Hkmtf3 {
+        class: Class::Mobile,
+        name: sec::Secret::new("hidden-name".into()),
+        code: sec::Secret::new("sensitive".repeat(8)),
+    };
     let mut out = b"prefix".to_vec();
-    let err = order
-        .write_to(&mut MessageWriter::new(&mut out))
+    let err = MessageWriter::new(&mut out)
+        .write_payload(1, None, &order)
         .expect_err("oversized activation code");
     assert_eq!(out, b"prefix");
     let diagnostic = format!("{order:?} {err:?}");

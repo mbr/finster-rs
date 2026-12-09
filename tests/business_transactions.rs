@@ -1,22 +1,10 @@
 //! Fixture checks for versioned transaction layouts.
 
 use finster::{
-    business::{Error, encode, transactions as tx},
+    business::{encode, transactions as tx},
     segments::{DecodeError, SegmentPayload},
-    serde::ser::to_body,
     wire::ParsedSegment,
 };
-use serde::{Serialize, de::DeserializeOwned};
-
-/// Requirements for comparing both codecs on a versioned transaction.
-trait Transaction:
-    SegmentPayload<DecodeError = Error> + Serialize + DeserializeOwned + Eq + std::fmt::Debug
-{
-}
-impl<T: SegmentPayload<DecodeError = Error> + Serialize + DeserializeOwned + Eq + std::fmt::Debug>
-    Transaction for T
-{
-}
 
 /// Parses one syntactically valid segment while retaining binary markers.
 fn segment(wire: &[u8]) -> ParsedSegment {
@@ -27,14 +15,9 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Checks that decoding and encoding reproduce a canonical transaction.
-fn roundtrip<T: Transaction>(wire: &[u8]) -> T {
+fn roundtrip<T: SegmentPayload>(wire: &[u8]) -> T {
     let seg = segment(wire);
     let body = seg.decode_as::<T>().expect("valid transaction");
-    let derived = seg.decode_serde_as::<T>().expect("valid Serde transaction");
-    assert_eq!(derived, body);
-    let end = wire.len() - 1;
-    let start = wire.iter().position(|&b| b == b'+').unwrap_or(end);
-    assert_eq!(to_body(&derived).expect("Serde encode"), &wire[start..end]);
     assert_eq!(
         encode(&body, seg.seg_num(), seg.reference()).expect("valid body"),
         wire
@@ -43,23 +26,20 @@ fn roundtrip<T: Transaction>(wire: &[u8]) -> T {
 }
 
 /// Checks that the selected layout (not the layout selector) rejects the input.
-fn invalid<T: Transaction>(wire: &[u8]) {
-    assert!(segment(wire).decode_serde_as::<T>().is_err());
+fn invalid<T: SegmentPayload>(wire: &[u8]) {
     assert!(matches!(
         segment(wire).decode_as::<T>(),
-        Err(DecodeError::Payload(Error::Invalid(_)))
+        Err(DecodeError::Payload(_))
     ));
 }
 
 /// Checks receipts with escaped, omitted, and excess fields.
-fn receipt<T: Transaction>() {
+fn receipt<T: SegmentPayload>() {
     let header = format!("{}:3:{}:1", T::TYPE, T::VERSION);
     roundtrip::<T>(&[header.as_bytes(), b"+fr\xfc??h'"].concat());
     invalid::<T>(format!("{header}+id+old'").as_bytes());
     let omitted = segment(format!("{header}+'").as_bytes());
     let no_id = omitted.decode_as::<T>().expect("omitted ID");
-    assert_eq!(omitted.decode_serde_as::<T>().expect("omitted ID"), no_id);
-    assert!(to_body(&no_id).expect("empty receipt").is_empty());
     assert_eq!(
         encode(&no_id, 3, Some(1)).expect("receipt"),
         format!("{header}'").as_bytes()
@@ -96,7 +76,7 @@ fn receipt_fixtures() {
 }
 
 /// Checks changes to orders with and without a current ID.
-fn changed<T: Transaction>() {
+fn changed<T: SegmentPayload>() {
     let header = format!("{}:3:{}:2", T::TYPE, T::VERSION);
     roundtrip::<T>(format!("{header}+new?+id+old?:id'").as_bytes());
     invalid::<T>(format!("{header}++old'").as_bytes());
@@ -165,12 +145,10 @@ fn rejects_unrepresentable_inquiry_fields() {
     for count in [0, 10000] {
         period.0.inquiry.max_entries = Some(count);
         assert!(encode(&period, 3, None).is_err());
-        assert!(to_body(&period).is_err());
     }
     period.0.inquiry.max_entries = None;
     period.0.start = Some(jiff::civil::date(-1, 1, 1));
     assert!(encode(&period, 3, None).is_err());
-    assert!(to_body(&period).is_err());
 }
 
 /// Known bodies reject bad framing and widths; other layouts fail selection.
@@ -189,7 +167,6 @@ fn rejects_noncanonical_or_unmodeled_fields() {
     for id in ["x".repeat(100), "\u{20ac}".into(), String::new()] {
         let invalid = tx::Hicse1(tx::OrderReceipt { order_id: Some(id) });
         assert!(encode(&invalid, 3, Some(2)).is_err());
-        assert!(to_body(&invalid).is_err());
     }
     let body = tx::Hicse1(tx::OrderReceipt {
         order_id: Some("x".repeat(99)),

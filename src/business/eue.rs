@@ -6,14 +6,11 @@
 use serde::{Deserialize, Serialize, Serializer, ser::Error as _};
 
 use crate::{
-    business::{Error, check_reference, reject_binary},
+    business::Error,
     field::{Amount, Decimal, job::JobParameters},
     segments::SegmentPayload,
     serde::value::{Body, Element, Group},
-    wire::{
-        ParsedSegment, RawDe,
-        writer::{DegWriter, SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::{WireText, WriteError},
 };
 
 /// Number of country entries in one handbook's parameter block.
@@ -71,17 +68,6 @@ fn num(bytes: &[u8], width: usize) -> Result<u16, Error> {
     Ok(bytes.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0')))
 }
 
-/// Reads a semicolon-delimited list without mistaking an empty item for omission.
-fn list(bytes: &[u8], max: usize) -> Result<Vec<String>, Error> {
-    if bytes.len() > max {
-        return Err(Error::Invalid("DTAZV list too long"));
-    }
-    parse_list(
-        &bytes.iter().copied().map(char::from).collect::<String>(),
-        max,
-    )
-}
-
 /// Parses handbook codes after Latin-1 decoding.
 fn parse_list(text: &str, max: usize) -> Result<Vec<String>, Error> {
     if text.chars().count() > max {
@@ -106,12 +92,6 @@ fn valid_token(token: &str) -> bool {
         && !token.contains(';')
         && token.trim_matches(' ') == token
         && WireText::an(token).is_ok()
-}
-
-/// Writes a bounded list as a single Latin-1 text DE.
-fn write_list(out: &mut DegWriter<'_>, items: &[String], max: usize) -> Result<(), WriteError> {
-    out.de(WireText::an(&format_list(items, max)?)?);
-    Ok(())
 }
 
 /// Joins validated codes into one bounded field.
@@ -140,13 +120,6 @@ fn alpha(code: &str, width: usize) -> bool {
 }
 
 impl Destination {
-    /// Reads the country and optional currency/amount pair (Messages D).
-    fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        Self::parse(
-            std::str::from_utf8(bytes).map_err(|_| Error::Invalid("invalid EUE destination"))?,
-        )
-    }
-
     /// Splits the composite destination text into country and optional ceiling.
     fn parse(value: &str) -> Result<Self, Error> {
         let invalid = Error::Invalid("invalid EUE destination");
@@ -180,45 +153,6 @@ impl Destination {
 }
 
 impl Handbook {
-    /// Reads a nested version-1 group at its fixed boundary.
-    fn decode(fields: &[RawDe]) -> Result<Self, Error> {
-        let year = num(&fields[0].0, 4)?;
-        if year < 1000 {
-            return Err(Error::Invalid("short handbook year"));
-        }
-        let max_transfer_records = num(&fields[1].0, 4)?;
-        let reporting_threshold = std::str::from_utf8(&fields[2].0)
-            .map_err(|_| Error::Invalid("invalid reporting threshold"))?
-            .parse()?;
-        let reporting_records = list(&fields[3].0, 16)?;
-        let instruction_keys = list(&fields[4].0, 64)?;
-        let max_instruction_keys = (!fields[5].0.is_empty())
-            .then(|| num(&fields[5].0, 1).map(|n| n as u8))
-            .transpose()?;
-        let countries = &fields[6..];
-        let used = countries
-            .iter()
-            .rposition(|f| !f.0.is_empty())
-            .map_or(0, |i| i + 1);
-        let destinations = countries[..used]
-            .iter()
-            .map(|f| {
-                (!f.0.is_empty())
-                    .then(|| Destination::decode(&f.0))
-                    .transpose()
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            year,
-            max_transfer_records,
-            reporting_threshold,
-            reporting_records,
-            instruction_keys,
-            max_instruction_keys,
-            destinations,
-        })
-    }
-
     /// Checks numeric widths and available country slots before encoding.
     fn validate(&self) -> Result<(), WriteError> {
         if !(1000..=9999).contains(&self.year)
@@ -227,29 +161,6 @@ impl Handbook {
             || self.destinations.len() > COUNTRIES
         {
             return Err(WriteError::InvalidField("handbook parameter out of range"));
-        }
-        Ok(())
-    }
-
-    /// Writes all optional positions, including padding before the next edition.
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        out.de(self.year)
-            .de(self.max_transfer_records)
-            .de(self.reporting_threshold.to_string().as_bytes());
-        write_list(out, &self.reporting_records, 16)?;
-        write_list(out, &self.instruction_keys, 64)?;
-        if let Some(n) = self.max_instruction_keys {
-            out.de(u16::from(n));
-        } else {
-            out.de(b"".as_slice());
-        }
-        for i in 0..COUNTRIES {
-            if let Some(Some(country)) = self.destinations.get(i) {
-                out.de(country.encode()?.as_bytes());
-            } else {
-                out.de(b"".as_slice());
-            }
         }
         Ok(())
     }
@@ -378,37 +289,4 @@ impl Serialize for Hieues2 {
 impl SegmentPayload for Hieues2 {
     const TYPE: &'static str = "HIEUES";
     const VERSION: u16 = 2;
-    type DecodeError = Error;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
-        check_reference::<Self>(seg)?;
-        reject_binary(seg)?;
-        let fields = &seg
-            .deg(3)
-            .ok_or(Error::Invalid("missing handbook parameters"))?
-            .0;
-        if seg.deg(4).is_some() || fields.is_empty() || !fields.len().is_multiple_of(WIDTH) {
-            return Err(Error::Invalid("invalid nested handbook width"));
-        }
-        let handbooks = fields
-            .chunks_exact(WIDTH)
-            .map(Handbook::decode)
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
-            handbooks,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if self.handbooks.is_empty() {
-            return Err(WriteError::InvalidField("missing handbook parameters"));
-        }
-        self.job.write(seg);
-        let mut out = seg.deg();
-        for h in &self.handbooks {
-            h.write(&mut out)?;
-        }
-        Ok(())
-    }
 }

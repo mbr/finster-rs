@@ -7,10 +7,8 @@ mod body;
 
 use crate::{
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WriteError},
-    },
+    serde::{de::WithHeader, value::Body},
+    wire::writer::{MessageWriter, WriteError},
 };
 
 /// One method and its supported versions, in transmission order.
@@ -37,20 +35,20 @@ pub enum SecurityMethod {
 
 impl SecurityMethod {
     /// Returns the three-character Formals identifier.
-    fn code(self) -> &'static [u8] {
+    fn code(self) -> &'static str {
         match self {
-            Self::Ddv => b"DDV",
-            Self::Rah => b"RAH",
-            Self::Rdh => b"RDH",
-            Self::Pin => b"PIN",
+            Self::Ddv => "DDV",
+            Self::Rah => "RAH",
+            Self::Rdh => "RDH",
+            Self::Pin => "PIN",
         }
     }
 
     /// Selects a method by exact wire spelling.
-    fn decode(bytes: &[u8]) -> Result<Self, WriteError> {
+    fn decode(text: &str) -> Result<Self, WriteError> {
         [Self::Ddv, Self::Rah, Self::Rdh, Self::Pin]
             .into_iter()
-            .find(|m| m.code() == bytes)
+            .find(|m| m.code() == text)
             .ok_or(WriteError::InvalidField("security method"))
     }
 }
@@ -81,8 +79,8 @@ pub enum CompressionMethod {
 
 impl CompressionMethod {
     /// Selects a function from its code.
-    fn decode(bytes: &[u8]) -> Result<Self, WriteError> {
-        let code = number(bytes)?;
+    fn decode(text: &str) -> Result<Self, WriteError> {
+        let code = number(text)?;
         [
             Self::None,
             Self::Lzw,
@@ -101,7 +99,8 @@ impl CompressionMethod {
 }
 
 /// Parses a mandatory canonical `num ..3` field.
-fn number(bytes: &[u8]) -> Result<u16, WriteError> {
+fn number(text: &str) -> Result<u16, WriteError> {
+    let bytes = text.as_bytes();
     if !(1..=3).contains(&bytes.len())
         || (bytes.len() > 1 && bytes[0] == b'0')
         || !bytes.iter().all(u8::is_ascii_digit)
@@ -109,34 +108,6 @@ fn number(bytes: &[u8]) -> Result<u16, WriteError> {
         return Err(WriteError::InvalidField("method number"));
     }
     Ok(bytes.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0')))
-}
-
-/// Reads nonempty repeated method groups without accepting binary-framed text.
-fn offers<M>(
-    seg: &ParsedSegment,
-    start: usize,
-    method: fn(&[u8]) -> Result<M, WriteError>,
-) -> Result<Vec<Supported<M>>, WriteError> {
-    if seg.deg(start).is_none() || seg.deg(start + 9).is_some() {
-        return Err(WriteError::InvalidField("method count"));
-    }
-    let mut list = Vec::new();
-    while let Some(group) = seg.deg(start + list.len()) {
-        let fields = &group.0;
-        if !(2..=10).contains(&fields.len())
-            || (0..fields.len()).any(|i| seg.is_binary(start + list.len(), i))
-        {
-            return Err(WriteError::InvalidField("method group"));
-        }
-        list.push(Supported {
-            method: method(&fields[0].0)?,
-            versions: fields[1..]
-                .iter()
-                .map(|de| number(&de.0))
-                .collect::<Result<_, _>>()?,
-        });
-    }
-    Ok(list)
 }
 
 /// Checks group counts and method-specific version ranges before emission.
@@ -152,7 +123,8 @@ fn validate<M>(list: &[Supported<M>], valid: impl Fn(&M, u16) -> bool) -> Result
 }
 
 /// Security methods advertised by `HISHV:3`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq)]
+#[serde(try_from = "WithHeader<Body>")]
 pub struct Hishv3 {
     /// Customer segment to which this response applies.
     pub reference: u16,
@@ -179,64 +151,24 @@ impl Hishv3 {
 }
 
 impl SegmentPayload for Hishv3 {
-    type DecodeError = WriteError;
-
     const TYPE: &'static str = "HISHV";
     const VERSION: u16 = 3;
 
     fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
         reference == Some(self.reference)
     }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate()?;
-        seg.deg().de(if self.mixing_allowed {
-            b"J".as_slice()
-        } else {
-            b"N".as_slice()
-        });
-        for m in &self.methods {
-            let mut group = seg.deg();
-            group.de(m.method.code());
-            for version in &m.versions {
-                group.de(version);
-            }
-        }
-        Ok(())
-    }
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        let reference = seg.reference().ok_or(WriteError::InvalidHeader)?;
-        let mixing_allowed = match (seg.de(0, 0), seg.de(0, 1), seg.is_binary(0, 0)) {
-            (Some(b"J"), None, false) => true,
-            (Some(b"N"), None, false) => false,
-            _ => return Err(WriteError::InvalidField("mixing allowed")),
-        };
-        let response = Self {
-            reference,
-            mixing_allowed,
-            methods: offers(seg, 1, SecurityMethod::decode)?,
-        };
-        response.validate()?;
-        Ok(response)
-    }
 }
 
 impl Hishv3 {
     /// Writes a validated, referenced bank segment.
     pub fn encode(&self, out: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
-        out.append_with_reference(
-            Self::TYPE,
-            number,
-            Self::VERSION,
-            Some(self.reference),
-            |seg| self.write(seg),
-        )
+        out.write_payload(number, Some(self.reference), self)
     }
 }
 
 /// Compression methods advertised by `HIKPV:1`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq)]
+#[serde(try_from = "WithHeader<Body>")]
 pub struct Hikpv1 {
     /// Customer segment to which this response applies.
     pub reference: u16,
@@ -267,46 +199,17 @@ impl Hikpv1 {
 }
 
 impl SegmentPayload for Hikpv1 {
-    type DecodeError = WriteError;
-
     const TYPE: &'static str = "HIKPV";
     const VERSION: u16 = 1;
 
     fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
         reference == Some(self.reference)
     }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate()?;
-        for m in &self.methods {
-            let mut group = seg.deg();
-            group.de(m.method as u16);
-            for version in &m.versions {
-                group.de(version);
-            }
-        }
-        Ok(())
-    }
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        let response = Self {
-            reference: seg.reference().ok_or(WriteError::InvalidHeader)?,
-            methods: offers(seg, 0, CompressionMethod::decode)?,
-        };
-        response.validate()?;
-        Ok(response)
-    }
 }
 
 impl Hikpv1 {
     /// Writes a validated, referenced bank segment.
     pub fn encode(&self, out: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
-        out.append_with_reference(
-            Self::TYPE,
-            number,
-            Self::VERSION,
-            Some(self.reference),
-            |seg| self.write(seg),
-        )
+        out.write_payload(number, Some(self.reference), self)
     }
 }

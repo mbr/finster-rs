@@ -9,13 +9,7 @@ mod payload;
 use ::serde::Deserialize;
 
 use crate::{
-    business::{Error, check_reference, reject_binary},
-    field::job::JobParameters,
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment, RawDe,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    business::Error, field::job::JobParameters, segments::SegmentPayload, wire::writer::WireText,
 };
 
 /// A bank-defined contact method or subject area.
@@ -26,6 +20,20 @@ pub struct Choice {
     pub index: u8,
     /// Display name, in at most twenty Latin-1 characters.
     pub label: String,
+}
+
+impl Choice {
+    /// Checks the index and designation from the contact and subject DEGs.
+    fn validate(&self) -> Result<(), Error> {
+        if !(1..=99).contains(&self.index)
+            || !(1..=20).contains(&self.label.chars().count())
+            || self.label.trim_matches(' ') != self.label
+            || WireText::an(&self.label).is_err()
+        {
+            return Err(Error::Invalid("mailbox choice"));
+        }
+        Ok(())
+    }
 }
 
 /// Bank parameters for sending a mailbox message.
@@ -46,58 +54,9 @@ pub struct Hipkss1 {
     pub subject_areas: Vec<Choice>,
 }
 
-/// Reads canonical unsigned decimal values no wider than three digits.
-fn num(bytes: &[u8], max: u16) -> Result<u16, Error> {
-    if !(1..=3).contains(&bytes.len())
-        || (bytes.len() > 1 && bytes[0] == b'0')
-        || !bytes.iter().all(u8::is_ascii_digit)
-    {
-        return Err(Error::Invalid("mailbox numeric syntax"));
-    }
-    let n = bytes.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0'));
-    (n <= max)
-        .then_some(n)
-        .ok_or(Error::Invalid("mailbox numeric range"))
-}
-
-/// Reads a FinTS yes/no flag.
-fn flag(de: &RawDe) -> Result<bool, Error> {
-    match de.0.as_slice() {
-        b"J" => Ok(true),
-        b"N" => Ok(false),
-        _ => Err(Error::Invalid("mailbox yes/no flag")),
-    }
-}
-
-impl Choice {
-    /// Checks the index and designation from the contact and subject DEGs.
-    fn validate(&self) -> Result<(), Error> {
-        if !(1..=99).contains(&self.index)
-            || !(1..=20).contains(&self.label.chars().count())
-            || self.label.trim_matches(' ') != self.label
-            || WireText::an(&self.label).is_err()
-        {
-            return Err(Error::Invalid("mailbox choice"));
-        }
-        Ok(())
-    }
-
-    /// Reads the flattened `index;designation` data element.
-    fn decode(de: &RawDe) -> Result<Self, Error> {
-        if de.0.len() > 23 {
-            return Err(Error::Invalid("mailbox choice length"));
-        }
-        let at =
-            de.0.iter()
-                .position(|b| *b == b';')
-                .ok_or(Error::Invalid("missing mailbox index separator"))?;
-        let choice = Self {
-            index: num(&de.0[..at], 99)? as u8,
-            label: de.0[at + 1..].iter().copied().map(char::from).collect(),
-        };
-        choice.validate()?;
-        Ok(choice)
-    }
+impl SegmentPayload for Hipkss1 {
+    const TYPE: &'static str = "HIPKSS";
+    const VERSION: u16 = 1;
 }
 
 /// Requires at least one entry on each side of the separating flag.
@@ -106,61 +65,4 @@ fn list_size(n: usize) -> Result<(), Error> {
         .contains(&n)
         .then_some(())
         .ok_or(Error::Invalid("mailbox choice count"))
-}
-
-impl SegmentPayload for Hipkss1 {
-    const TYPE: &'static str = "HIPKSS";
-    const VERSION: u16 = 1;
-    type DecodeError = Error;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
-        check_reference::<Self>(seg)?;
-        reject_binary(seg)?;
-        let Some([contact, structured, rest @ ..]) = seg.deg(3).map(|d| d.0.as_slice()) else {
-            return Err(Error::Invalid("missing mailbox parameters"));
-        };
-        if seg.deg(4).is_some() || !(3..=199).contains(&rest.len()) {
-            return Err(Error::Invalid("mailbox parameter shape"));
-        }
-        let at = rest
-            .iter()
-            .position(|de| flag(de).is_ok())
-            .ok_or(Error::Invalid("missing subject permission"))?;
-        let list = |des: &[RawDe]| {
-            list_size(des.len())?;
-            des.iter()
-                .map(Choice::decode)
-                .collect::<Result<Vec<_>, _>>()
-        };
-        Ok(Self {
-            job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
-            permits_contact_method: flag(contact)?,
-            structured_text: flag(structured)?,
-            contact_methods: list(&rest[..at])?,
-            permits_subject_area: flag(&rest[at])?,
-            subject_areas: list(&rest[at + 1..])?,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.job.write(seg);
-        let mut group = seg.deg();
-        let yn = |b| if b { b"J".as_slice() } else { b"N".as_slice() };
-        group.de(yn(self.permits_contact_method));
-        for (flag, list) in [
-            (self.structured_text, &self.contact_methods),
-            (self.permits_subject_area, &self.subject_areas),
-        ] {
-            group.de(yn(flag));
-            list_size(list.len()).map_err(|_| WriteError::InvalidField("mailbox choice count"))?;
-            for choice in list {
-                choice
-                    .validate()
-                    .map_err(|_| WriteError::InvalidField("mailbox choice"))?;
-                let text = format!("{};{}", choice.index, choice.label);
-                group.de(WireText::an(&text)?);
-            }
-        }
-        Ok(())
-    }
 }

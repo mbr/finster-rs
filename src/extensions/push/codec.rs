@@ -3,10 +3,7 @@
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use sec::Secret;
 
-use super::{
-    Hiprbs1, Hipua1, Hipur1, Hipurs1, Hkpua1, Hkpur1, Product, count, endpoint, positive, service,
-    yes_no,
-};
+use super::{Hiprbs1, Hipua1, Hipur1, Hipurs1, Hkpua1, Hkpur1, Product};
 use crate::{
     extensions::{Bpd, Expiry},
     serde::value::{Body, Element, Group},
@@ -69,10 +66,10 @@ fn element(value: &Element) -> Result<&str, WriteError> {
 }
 
 /// Reads a scalar with an optional wire slot and a field-specific bound.
-fn opt(slot: Option<&Group>, max: usize) -> Result<Option<&str>, WriteError> {
-    match slot.map(|g| g.0.as_slice()) {
-        None | Some([]) => Ok(None),
-        Some([value]) => {
+fn opt(slot: &Group, max: usize) -> Result<Option<&str>, WriteError> {
+    match slot.0.as_slice() {
+        [] => Ok(None),
+        [value] => {
             let s = element(value)?;
             WireText::an_required(s, max, "push text")?;
             Ok(Some(s))
@@ -83,7 +80,7 @@ fn opt(slot: Option<&Group>, max: usize) -> Result<Option<&str>, WriteError> {
 
 /// Requires a single bounded text element.
 fn required(g: &Group, max: usize) -> Result<&str, WriteError> {
-    opt(Some(g), max)?.ok_or(SHAPE)
+    opt(g, max)?.ok_or(SHAPE)
 }
 
 impl PushBody for Product {
@@ -105,6 +102,24 @@ impl PushBody for Product {
             manufacturer: required(m, 35)?.into(),
             system_name: required(s, 32)?.into(),
         })
+    }
+}
+
+/// Validates a service code (including `INFO`, excluding automatic `HKTAN`).
+fn service(code: &str) -> Result<(), WriteError> {
+    if code.trim_matches(' ') == "HKTAN" {
+        return Err(WriteError::InvalidField("automatic push service"));
+    }
+    WireText::an_required(code, 5, "push service")?;
+    Ok(())
+}
+
+/// Checks the common repetition bound for registered services.
+fn count(services: &[String], min: usize) -> Result<(), WriteError> {
+    if (min..=99).contains(&services.len()) {
+        Ok(())
+    } else {
+        Err(WriteError::InvalidField("service count"))
     }
 }
 
@@ -156,7 +171,7 @@ fn services<'a>(
 
 /// Reads services that repeat across groups rather than within one group.
 fn service_groups(groups: &[Group], min: usize) -> Result<Vec<String>, WriteError> {
-    services(groups.iter().map(|g| opt(Some(g), 5)), min)
+    services(groups.iter().map(|g| opt(g, 5)), min)
 }
 
 impl PushBody for Hkpur1 {
@@ -236,12 +251,41 @@ impl PushBody for Hkpua1 {
         };
         Ok(Self {
             token: Secret::new(required(t, 80)?.into()),
-            name: opt(Some(n), 25)?.map(String::from),
-            version: opt(Some(v), 5)?.map(String::from),
-            manufacturer: opt(Some(m), 35)?.map(String::from),
+            name: opt(n, 25)?.map(String::from),
+            version: opt(v, 5)?.map(String::from),
+            manufacturer: opt(m, 35)?.map(String::from),
             system_name: required(s, 32)?.into(),
             services: service_groups(tail, 0)?,
         })
+    }
+}
+
+/// Checks the transport scheme and presence of an authority without resolving it.
+fn endpoint(url: &str) -> Result<(), WriteError> {
+    WireText::an_required(url, 256, "push URL")?;
+    let (scheme, address) = url
+        .trim_matches(' ')
+        .split_once("://")
+        .ok_or(WriteError::InvalidField("push URL"))?;
+    if !(scheme.eq_ignore_ascii_case("wss") || scheme.eq_ignore_ascii_case("https"))
+        || address
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .is_empty()
+        || address.contains(' ')
+    {
+        return Err(WriteError::InvalidField("push URL"));
+    }
+    Ok(())
+}
+
+/// Reads the canonical one- or two-digit delay in seconds.
+fn polling_delay(s: &str) -> Result<u8, WriteError> {
+    match s.as_bytes() {
+        [a @ b'1'..=b'9'] => Ok(a - b'0'),
+        [a @ b'1'..=b'9', b @ b'0'..=b'9'] => Ok((a - b'0') * 10 + (b - b'0')),
+        _ => Err(WriteError::InvalidField("polling delay")),
     }
 }
 
@@ -298,8 +342,12 @@ impl TryFrom<Bpd<Group>> for Hipurs1 {
         Ok(Self {
             job,
             websocket_url: url.into(),
-            polling_delay: positive(element(n)?.as_bytes(), 2)? as u8,
-            use_user_id: yes_no(element(flag)?.as_bytes())?,
+            polling_delay: polling_delay(element(n)?)?,
+            use_user_id: match element(flag)? {
+                "J" => true,
+                "N" => false,
+                _ => return Err(WriteError::InvalidField("push flag")),
+            },
             services: services(
                 tail.iter().map(|e| {
                     if matches!(e, Element::Omitted) {

@@ -3,40 +3,12 @@
 use sec::Secret;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
 
-use super::{Hitsys1, Hktsy1, check_reference, optional, wire_secret};
+use super::{Hitsys1, Hktsy1, validate_secret};
 use crate::{
     field::job::{JobParameters, SecurityClass},
-    security::{SecurityError, groups, number, read_job, shape, text},
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::WriteError,
 };
-
-/// Decodes an optional card identifier without conflating binary and omission.
-fn card_id(s: &ParsedSegment, g: usize) -> Result<Option<Secret<String>>, SecurityError> {
-    if s.deg(g).is_some() {
-        shape(s, g, 0, 1)?;
-    }
-    Ok(optional(s, g, 0, 30)?.map(Secret::new))
-}
-
-/// Decodes a mandatory bank parameter of format `jn`.
-fn flag(s: &ParsedSegment, d: usize) -> Result<bool, SecurityError> {
-    match (s.is_binary(3, d), s.de(3, d)) {
-        (false, Some(b"J")) => Ok(true),
-        (false, Some(b"N")) => Ok(false),
-        _ => Err(SecurityError::Field("synchronization parameter flag")),
-    }
-}
-
-/// Checks an optional identifier before writing it.
-fn wire_id(id: &Option<Secret<String>>) -> Result<Option<WireText<'_>>, WriteError> {
-    id.as_ref()
-        .map(|s| wire_secret(s, 30, "card identifier"))
-        .transpose()
-}
 
 impl Hktsy1 {
     /// Checks synchronization field limits before exposing or accepting values.
@@ -44,9 +16,10 @@ impl Hktsy1 {
         if self.atc > 99_999 {
             return Err(WriteError::InvalidField("ATC"));
         }
-        wire_secret(&self.tan, 99, "TAN")?;
-        wire_id(&self.card_number)?;
-        wire_id(&self.card_sequence)?;
+        validate_secret(&self.tan, 99, "TAN")?;
+        for id in self.card_number.iter().chain(&self.card_sequence) {
+            validate_secret(id, 30, "card identifier")?;
+        }
         Ok(())
     }
 }
@@ -104,74 +77,13 @@ impl<'de> Deserialize<'de> for Hitsys1 {
 }
 
 impl SegmentPayload for Hktsy1 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKTSY";
     const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference::<Self>(s)?;
-        groups(s, 2, 4)?;
-        shape(s, 0, 1, 1)?;
-        shape(s, 1, 1, 1)?;
-        Ok(Self {
-            atc: number(s, 0, 0, 5)?,
-            tan: Secret::new(text(s, 1, 0, 99)?),
-            card_number: card_id(s, 2)?,
-            card_sequence: card_id(s, 3)?,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if self.atc > 99_999 {
-            return Err(WriteError::InvalidField("ATC"));
-        }
-        let tan = wire_secret(&self.tan, 99, "TAN")?;
-        let card = wire_id(&self.card_number)?;
-        let sequence = wire_id(&self.card_sequence)?;
-        seg.deg().de(self.atc);
-        seg.deg().de(tan);
-        if let Some(card) = card {
-            seg.deg().de(card);
-        } else if sequence.is_some() {
-            seg.deg();
-        }
-        if let Some(sequence) = sequence {
-            seg.deg().de(sequence);
-        }
-        Ok(())
-    }
 }
 
 impl SegmentPayload for Hitsys1 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HITSYS";
     const VERSION: u16 = 1;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        check_reference::<Self>(s)?;
-        groups(s, 4, 4)?;
-        shape(s, 3, 2, 2)?;
-        Ok(Self {
-            header: read_job(s)?,
-            require_card_number: flag(s, 0)?,
-            require_card_sequence: flag(s, 1)?,
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.header.write(seg);
-        let yn = |flag| {
-            if flag {
-                b"J".as_slice()
-            } else {
-                b"N".as_slice()
-            }
-        };
-        seg.deg()
-            .de(yn(self.require_card_number))
-            .de(yn(self.require_card_sequence));
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -182,7 +94,7 @@ mod tests {
         field::job::{JobParameters, SecurityClass},
         parse_message,
         security::pintan::{Hitsys1, Hktsy1},
-        segments::{Segment, SegmentPayload},
+        segments::{DecodeError, Segment},
         wire::writer::MessageWriter,
     };
 
@@ -227,12 +139,7 @@ mod tests {
             require_card_number: true,
             require_card_sequence: false,
         };
-        {
-            let mut seg = msg
-                .segment_with_reference(Hitsys1::TYPE, 4, Hitsys1::VERSION, 2)
-                .expect("header");
-            params.write(&mut seg).expect("parameters");
-        }
+        msg.write_payload(4, Some(2), &params).expect("parameters");
         assert_eq!(buf, b"HKTSY:3:1+7+x?:y++01'HITSYS:4:1:2+3+1+2+J:N'");
     }
 
@@ -262,32 +169,34 @@ mod tests {
 
     #[test]
     fn rejects_wrong_headers_shapes_types_and_limits() {
+        for wire in [b"HKTAU:1:1+0+a'", b"HKTSY:1:2+0+a'"] {
+            assert!(matches!(
+                parse_message(wire).expect("valid framing")[0].decode_as::<Hktsy1>(),
+                Err(DecodeError::WrongLayout { .. })
+            ));
+        }
         for wire in [
-            b"HKTAU:1:1+0+a'".as_slice(),
-            b"HKTSY:1:2+0+a'",
-            b"HKTSY:1:1+100000+a'",
+            b"HKTSY:1:1+100000+a'".as_slice(),
+            b"HKTSY:1:1:2+0+a'",
             b"HKTSY:1:1+1+@1@1'",
             b"HKTSY:1:1+1+x+@0@'",
             b"HKTSY:1:1+1+x+card:seq'",
         ] {
-            assert!(
-                parse_message(wire).expect("valid framing")[0]
-                    .decode_as::<Hktsy1>()
-                    .is_err()
-            );
+            assert!(matches!(
+                parse_message(wire).expect("valid framing")[0].decode_as::<Hktsy1>(),
+                Err(DecodeError::Payload(_))
+            ));
         }
         for wire in [
-            b"HITAUS:1:1:2+1+1+1+J:N'".as_slice(),
-            b"HITSYS:1:2:2+1+1+1+J:N'",
+            b"HITSYS:1:1+1+1+1+J:N'".as_slice(),
             b"HITSYS:1:1:2+1+1+1+J'",
             b"HITSYS:1:1:2+1+1+1+J:X'",
             b"HITSYS:1:1:2+1+1+1+@1@J:N'",
         ] {
-            assert!(
-                parse_message(wire).expect("valid framing")[0]
-                    .decode_as::<Hitsys1>()
-                    .is_err()
-            );
+            assert!(matches!(
+                parse_message(wire).expect("valid framing")[0].decode_as::<Hitsys1>(),
+                Err(DecodeError::Payload(_))
+            ));
         }
     }
 }

@@ -1,15 +1,11 @@
-//! Checks date-bound TAN usage orders against literal bodies and the legacy codec.
+//! Checks date-bound TAN usage orders against literal wire fixtures.
 
 use finster::{
-    parse_message,
-    security::pintan::Hktaz2,
-    segments::Segment,
-    serde::{de::from_body, ser::to_body},
-    wire::writer::MessageWriter,
+    parse_message, security::pintan::Hktaz2, segments::DecodeError, wire::writer::MessageWriter,
 };
 use jiff::civil::date;
 
-/// Compares both codecs for every combination of optional date bounds.
+/// Checks the position of each optional date bound.
 #[test]
 fn date_bound_positions() {
     let early = Some(date(12, 1, 2));
@@ -23,17 +19,12 @@ fn date_bound_positions() {
         let order = Hktaz2 { from, until };
         let wire = [b"HKTAZ:7:2", body, b"'"].concat();
         let parsed = parse_message(&wire).expect("valid fixture");
-        assert_eq!(
-            parsed[0].decode_as::<Hktaz2>().expect("legacy order"),
-            order
-        );
-        assert_eq!(from_body::<Hktaz2>(&parsed[0]).expect("Serde order"), order);
-        assert_eq!(to_body(&order).expect("serde body"), body);
-        let mut legacy = Vec::new();
-        Segment::new(7, order)
-            .write_to(&mut MessageWriter::new(&mut legacy))
-            .expect("legacy segment");
-        assert_eq!(wire, legacy);
+        assert_eq!(parsed[0].decode_as::<Hktaz2>().expect("valid order"), order);
+        let mut out = Vec::new();
+        MessageWriter::new(&mut out)
+            .write_payload(7, None, &order)
+            .expect("encode date bounds");
+        assert_eq!(out, wire);
     }
 }
 
@@ -50,12 +41,23 @@ fn invalid_date_bounds() {
         "+++",
     ] {
         let parsed = parse_message(format!("HKTAZ:7:2{body}'").as_bytes()).expect("valid framing");
-        assert!(from_body::<Hktaz2>(&parsed[0]).is_err(), "accepted {body}");
-        assert!(parsed[0].decode_as::<Hktaz2>().is_err());
+        assert!(
+            matches!(
+                parsed[0].decode_as::<Hktaz2>(),
+                Err(DecodeError::Payload(_))
+            ),
+            "accepted {body}"
+        );
     }
     let order = Hktaz2 {
         from: None,
         until: Some(date(-1, 1, 1)),
     };
-    assert!(to_body(&order).is_err());
+    let mut out = Vec::new();
+    assert!(
+        MessageWriter::new(&mut out)
+            .write_payload(7, None, &order)
+            .is_err()
+    );
+    assert!(out.is_empty());
 }

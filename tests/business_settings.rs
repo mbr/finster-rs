@@ -2,16 +2,14 @@
 
 use finster::{
     business::{
-        Error, encode,
+        encode,
         settings::{Hikans6, Hikans7, Hikazs6, Hikazs7, TurnoverParameters},
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::ParsedSegment,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses a single fixture while retaining its binary framing information.
 fn parse(bytes: &[u8]) -> ParsedSegment {
@@ -40,23 +38,10 @@ fn turnover_layouts_decode_and_write_exact_fields() {
     /// Checks the concrete parameter body against its literal fixture.
     fn check<T>(bytes: &[u8], expected: T)
     where
-        T: SegmentPayload<DecodeError = Error>
-            + std::fmt::Debug
-            + PartialEq
-            + Serialize
-            + DeserializeOwned,
+        T: SegmentPayload + std::fmt::Debug + PartialEq,
     {
         let seg = parse(bytes);
         assert_eq!(seg.decode_as::<T>().expect("valid body"), expected);
-        assert_eq!(from_body::<T>(&seg).expect("valid serde body"), expected);
-        let start = bytes
-            .iter()
-            .position(|&b| b == b'+')
-            .expect("body delimiter");
-        assert_eq!(
-            to_body(&expected).expect("valid settings body"),
-            &bytes[start..bytes.len() - 1]
-        );
         assert_eq!(
             encode(&expected, seg.seg_num(), seg.reference()).expect("valid settings"),
             bytes
@@ -101,15 +86,12 @@ fn malformed_settings_are_not_accepted_as_partial_parameters() {
         "1+0+0+60:J:@1@N",
     ] {
         let seg = parse(format!("HIKAZS:1:6:2+{body}'").as_bytes());
-        assert!(seg.decode_as::<Hikazs6>().is_err(), "accepted {body}");
-        assert!(from_body::<Hikazs6>(&seg).is_err(), "serde accepted {body}");
+        assert!(
+            matches!(seg.decode_as::<Hikazs6>(), Err(DecodeError::Payload(_))),
+            "accepted {body}"
+        );
     }
     let unsupported = parse(b"HIKANS:1:8+1+0+0+60:J:N'");
-    let supported = parse(b"HIKANS:1:7:2+1+0+0+60:J:N'");
-    assert_eq!(
-        from_body::<Hikans7>(&unsupported).expect("header-independent body"),
-        supported.decode_as::<Hikans7>().expect("supported layout")
-    );
     assert!(matches!(
         unsupported.decode_as::<Hikans7>(),
         Err(DecodeError::WrongLayout { .. })
@@ -125,19 +107,12 @@ fn invalid_outbound_limits_and_header_are_rejected() {
         permits_entry_limit: false,
         permits_all_accounts: true,
     };
-    let invalid = TurnoverParameters {
-        retention_days: 0,
-        ..valid
-    };
-    assert!(encode(&Hikans6(invalid), 1, Some(2)).is_err());
     for retention_days in [0, 10000] {
-        assert!(
-            to_body(&Hikans6(TurnoverParameters {
-                retention_days,
-                ..valid
-            }))
-            .is_err()
-        );
+        let invalid = TurnoverParameters {
+            retention_days,
+            ..valid
+        };
+        assert!(encode(&Hikans6(invalid), 1, Some(2)).is_err());
     }
     for (number, reference) in [
         (1, None),

@@ -13,7 +13,7 @@ use schema_support::{decode, encoded};
 fn decodes_formals_examples() {
     let wire = b"HKDVK:3:2+CHF+EUR'";
     let rates = decode::<Hkdvk2>(wire).expect("exchange rates request");
-    assert_eq!(encoded!(rates, 3, None).expect("documented fields"), wire);
+    assert_eq!(encoded(&rates, 3, None).expect("documented fields"), wire);
     assert!(decode::<Hkfrd2>(b"HKFRD:3:2+280:10020030+1234567+2002+2003'").is_ok());
     assert!(decode::<Hkwpi3>(b"HKWPI:4:3++2:723600'").is_ok());
 }

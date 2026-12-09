@@ -2,14 +2,12 @@
 
 use finster::{
     parse_message,
-    schema::Error,
     segments::{DecodeError, SegmentPayload},
+    wire::writer::{MessageWriter, WriteError},
 };
 
 /// Requires valid wire framing before testing a specific layout.
-pub fn decode<T: SegmentPayload<DecodeError = Error>>(
-    wire: &[u8],
-) -> Result<T, DecodeError<Error>> {
+pub fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
     let segments = parse_message(wire).expect("valid FinTS wire syntax");
     let [segment] = segments.as_slice() else {
         panic!("expected one segment");
@@ -18,17 +16,12 @@ pub fn decode<T: SegmentPayload<DecodeError = Error>>(
 }
 
 /// Captures a concrete table write with the given segment header.
-macro_rules! encoded {
-    ($body:expr, $number:expr, $reference:expr) => {{
-        let mut bytes = Vec::new();
-        $body
-            .encode(
-                &mut finster::wire::writer::MessageWriter::new(&mut bytes),
-                $number,
-                $reference,
-            )
-            .map(|()| bytes)
-    }};
+pub fn encoded<T: SegmentPayload>(
+    body: &T,
+    number: u16,
+    reference: Option<u16>,
+) -> Result<Vec<u8>, WriteError> {
+    let mut bytes = Vec::new();
+    MessageWriter::new(&mut bytes).write_payload(number, reference, body)?;
+    Ok(bytes)
 }
-
-pub(crate) use encoded;

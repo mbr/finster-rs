@@ -8,7 +8,19 @@ use ::serde::{
 use super::Error;
 use crate::wire::{ParsedSegment, writer::WireText};
 
-/// Deserializes body groups in wire order without inspecting the header.
+mod header;
+
+/// Opts into the parsed segment's numbering when deserializing a body at the root.
+pub struct WithHeader<T> {
+    /// Number of this segment in its message.
+    pub number: u16,
+    /// Referenced segment number, when supplied by the sender.
+    pub reference: Option<u16>,
+    /// Body decoded with the ordinary FinTS deserializer.
+    pub body: T,
+}
+
+/// Deserializes body groups in wire order, optionally with [`WithHeader`].
 ///
 /// Binary fields require framing retained by [`crate::parse_message`].
 /// Segments constructed with [`ParsedSegment::from_raw`] lack this metadata.
@@ -287,6 +299,12 @@ impl<'de> Deserializer<'de> for Node<'de> {
         name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if name == header::MARKER {
+            let Self::Body(segment) = self else {
+                return Err(Error::Invalid("header context requires a segment body"));
+            };
+            return header::visit(segment, visitor);
+        }
         if name == super::value::GROUP {
             if !matches!(self, Node::Group(s,g) if s.deg(g).is_some()) {
                 return Err(Error::Invalid("expected physical group"));

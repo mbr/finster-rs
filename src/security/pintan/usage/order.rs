@@ -14,10 +14,11 @@ impl Serialize for Hktaz2 {
 
 impl<'de> Deserialize<'de> for Hktaz2 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let (from, until) = Deserialize::deserialize(deserializer)?;
+        let (from, until): (Option<String>, Option<String>) =
+            Deserialize::deserialize(deserializer)?;
         Ok(Self {
-            from: date(from).map_err(de::Error::custom)?,
-            until: date(until).map_err(de::Error::custom)?,
+            from: date(from.as_deref()).map_err(de::Error::custom)?,
+            until: date(until.as_deref()).map_err(de::Error::custom)?,
         })
     }
 }

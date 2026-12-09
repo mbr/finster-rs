@@ -2,7 +2,6 @@
 
 use finster::{
     business::{
-        Error,
         baz::{Direction, FileInfo, Format, Hibaz1, Missing, Outstanding, Present, Signed, Signer},
         encode,
         sal::{Account, International, Timestamp},
@@ -10,29 +9,12 @@ use finster::{
     field::{Amount, BankId},
     parse_message,
     segments::DecodeError,
-    serde::ser::to_body,
 };
 use jiff::civil::{date, time};
 
 /// Parses the fixture without discarding binary framing.
-fn decode(wire: &[u8]) -> Result<Hibaz1, DecodeError<Error>> {
-    let segment = &parse_message(wire).expect("wire syntax")[0];
-    let legacy = segment.decode_as::<Hibaz1>();
-    let migrated = segment.decode_serde_as::<Hibaz1>();
-    assert_eq!(
-        legacy.as_ref().ok(),
-        migrated.as_ref().ok(),
-        "decode parity"
-    );
-    if let Ok(value) = &legacy {
-        let encoded = encode(value, segment.seg_num(), segment.reference()).expect("legacy encode");
-        let start = encoded.iter().position(|&b| b == b'+').expect("body");
-        assert_eq!(
-            to_body(value).expect("Serde encode"),
-            &encoded[start..encoded.len() - 1]
-        );
-    }
-    legacy
+fn decode(wire: &[u8]) -> Result<Hibaz1, DecodeError> {
+    parse_message(wire).expect("wire syntax")[0].decode_as()
 }
 
 /// Exercises all file-information fields and a hole before missing signatures.
@@ -102,19 +84,15 @@ fn full_file_report_matches_independent_body() {
     assert_eq!(encode(&expected, 7, Some(4)).expect("encode"), wire);
     let mut invalid = expected;
     invalid.file.submitter = Some(String::new());
-    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.submitter = None;
     invalid.file.created.as_mut().expect("creation").time = Some(time(10, 11, 12, 1));
-    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.created = None;
     invalid.file.hash = Some(b"af".to_vec());
-    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.hash = None;
     invalid.file.format = Format::Dtazv;
-    assert!(to_body(&invalid).is_err());
     assert!(encode(&invalid, 7, Some(4)).is_err());
 }
 
@@ -190,7 +168,10 @@ fn rejects_ambiguous_misplaced_and_malformed_fields() {
         "2:1,:EUR:G+++056::u+056::v+056::w+056::x",
     ] {
         let wire = format!("HIBAZ:2:1:1+IBAN:BIC+X+{suffix}'");
-        assert!(decode(wire.as_bytes()).is_err(), "accepted {suffix:?}");
+        assert!(
+            matches!(decode(wire.as_bytes()), Err(DecodeError::Payload(_))),
+            "unexpected result for {suffix:?}"
+        );
     }
     for wire in [
         "HIBAZ:2:1+IBAN:BIC+X+2:1,:EUR:G'",

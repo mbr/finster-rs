@@ -4,16 +4,13 @@ use std::fmt::Debug;
 
 use finster::{
     business::{
-        Error,
         binary::{Hikan6, Hikan7, Hikaz6, Hikaz7, Hivmk1},
         encode,
     },
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::ParsedSegment,
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses one wire fixture without reconstructing it through the writer.
 fn parse(bytes: &[u8]) -> ParsedSegment {
@@ -27,22 +24,12 @@ fn parse(bytes: &[u8]) -> ParsedSegment {
 /// Checks the layouts from the bank-response tables in C.2.1.1.1, .2 and .5.
 #[test]
 fn statement_responses_match_literal_wire_in_both_directions() {
-    fn check<T>(wire: &[u8], expected: T)
-    where
-        T: SegmentPayload<DecodeError = Error> + Debug + PartialEq + DeserializeOwned + Serialize,
-    {
+    fn check<T: SegmentPayload + Debug + PartialEq>(wire: &[u8], expected: T) {
         let seg = parse(wire);
         assert_eq!(seg.decode_as::<T>().expect("valid response"), expected);
-        let legacy = encode(&expected, 5, seg.reference()).expect("encode response");
-        assert_eq!(legacy, wire);
-        let start = legacy.iter().position(|&b| b == b'+').expect("body group");
         assert_eq!(
-            to_body(&expected).expect("serialize response"),
-            &legacy[start..legacy.len() - 1]
-        );
-        assert_eq!(
-            from_body::<T>(&seg).expect("deserialize response"),
-            expected
+            encode(&expected, 5, Some(2)).expect("encode response"),
+            wire
         );
     }
     check(
@@ -84,11 +71,10 @@ fn statement_responses_match_literal_wire_in_both_directions() {
 /// Rejects unframed data, missing required DEs and surplus DEs or groups.
 #[test]
 fn malformed_statement_bodies_are_not_fallback_layouts() {
-    fn invalid<T: SegmentPayload<DecodeError = Error> + DeserializeOwned>(wire: &[u8]) {
-        assert!(from_body::<T>(&parse(wire)).is_err());
+    fn invalid<T: SegmentPayload>(wire: &[u8]) {
         assert!(matches!(
             parse(wire).decode_as::<T>(),
-            Err(DecodeError::Payload(Error::Invalid(_)))
+            Err(DecodeError::Payload(_))
         ));
     }
     invalid::<Hikan6>(b"HIKAN:4:6:2'");
@@ -103,10 +89,7 @@ fn malformed_statement_bodies_are_not_fallback_layouts() {
         invalid::<Hikaz7>(bytes);
     }
     invalid::<Hivmk1>(b"HIVMK:4:1:2+@2@ok+@1@x'");
-    assert!(matches!(
-        parse(b"HIVMK:4:1+@2@ok'").decode_as::<Hivmk1>(),
-        Err(DecodeError::Payload(Error::Invalid(_)))
-    ));
+    invalid::<Hivmk1>(b"HIVMK:4:1+@2@ok'");
     let other_layout = parse(b"HIKAN:4:7:2+@2@ok'");
     assert!(matches!(
         other_layout.decode_as::<Hikan6>(),

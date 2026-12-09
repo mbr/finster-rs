@@ -3,7 +3,7 @@
 use finster::{
     parse_message,
     security::{envelope::Hnsha2, media::Hihsis1, pins::Hipins1, secoder},
-    segments::{DecodeError, SegmentPayload},
+    segments::DecodeError,
     wire::writer::MessageWriter,
 };
 
@@ -41,12 +41,9 @@ fn leaves_profile_dependent_reader_policy_to_the_caller() {
             .expect("shared reader layout");
         assert_eq!(secoder::validate_reader(&reader).is_ok(), allowed);
         let mut bytes = Vec::new();
-        let mut message = MessageWriter::new(&mut bytes);
-        let mut segment = message
-            .segment_with_reference(Hihsis1::TYPE, 4, Hihsis1::VERSION, 2)
-            .expect("reply header");
-        reader.write(&mut segment).expect("wire layout");
-        drop(segment);
+        MessageWriter::new(&mut bytes)
+            .write_payload(4, Some(2), &reader)
+            .expect("wire layout");
         assert_eq!(bytes, input);
     }
 }

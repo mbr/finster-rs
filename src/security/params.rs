@@ -4,15 +4,9 @@ mod representation;
 
 use ::serde::{Deserialize, Serialize, Serializer, ser::Error as _};
 
-use super::{SecurityError, groups, number, read_job, shape, text};
+use super::SecurityError;
 use crate::{
-    field::job::JobParameters,
-    segments::SegmentPayload,
-    serde::value::Body,
-    wire::{
-        ParsedSegment,
-        writer::{DegWriter, SegmentWriter, WireText, WriteError},
-    },
+    field::job::JobParameters, segments::SegmentPayload, serde::value::Body, wire::writer::WireText,
 };
 
 /// Defines a TAN advertisement whose method record width depends on its version.
@@ -72,39 +66,8 @@ macro_rules! advertisement {
         }
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = "HITANS";
             const VERSION: u16 = $version;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                s.reference()
-                    .ok_or(SecurityError::Field("segment reference"))?;
-                groups(s, 4, 4)?;
-                let hash_algorithm = number(s, 3, 2, 1)? as u16;
-                let methods = read_methods(s, Self::VERSION == 7)?;
-                validate(hash_algorithm, &methods, Self::VERSION == 7)?;
-                Ok(Self {
-                    header: read_job(s)?,
-                    one_step: flag(s, 0)?,
-                    multiple_orders: flag(s, 1)?,
-                    hash_algorithm,
-                    methods,
-                })
-            }
-
-            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-                let v7 = Self::VERSION == 7;
-                validate(self.hash_algorithm, &self.methods, v7)?;
-                self.header.write(seg);
-                let mut g = seg.deg();
-                g.de(yn(self.one_step))
-                    .de(yn(self.multiple_orders))
-                    .de(self.hash_algorithm);
-                for (i, m) in self.methods.iter().enumerate() {
-                    m.write(&mut g, v7, i + 1 < self.methods.len())?;
-                }
-                Ok(())
-            }
         }
     };
 }
@@ -183,87 +146,6 @@ pub struct Polling {
     pub automated: Option<bool>,
 }
 
-/// Checks whether a placeholder is genuinely absent, not a binary element.
-fn present(s: &ParsedSegment, i: usize) -> bool {
-    s.is_binary(3, i) || s.de(3, i).is_some_and(|b| !b.is_empty())
-}
-
-/// Reads an explicit yes/no code.
-fn flag(s: &ParsedSegment, i: usize) -> Result<bool, SecurityError> {
-    match text(s, 3, i, 1)?.as_str() {
-        "J" => Ok(true),
-        "N" => Ok(false),
-        _ => Err(SecurityError::Field("yes/no")),
-    }
-}
-
-/// Reads one method from the flattened parameter group.
-fn method(s: &ParsedSegment, base: usize, v7: bool) -> Result<Method, SecurityError> {
-    let n = |i: usize, digits| number(s, 3, base + i, digits).map(|v| v as u16);
-    let t = |i: usize, max| text(s, 3, base + i, max);
-    let p = |i: usize| present(s, base + i);
-    let b = |i: usize| flag(s, base + i);
-    let opt = |i, max| p(i).then(|| t(i, max)).transpose();
-    let polling = if v7 && (21..26).any(p) {
-        Some(Polling {
-            limit: n(21, 3)?,
-            initial_delay: n(22, 3)?,
-            retry_delay: n(23, 3)?,
-            manual: p(24).then(|| b(24)).transpose()?,
-            automated: p(25).then(|| b(25)).transpose()?,
-        })
-    } else {
-        None
-    };
-    let m = Method {
-        function: n(0, 3)?,
-        process: n(1, 1)?,
-        technical_id: t(2, 30)?,
-        scheme: opt(3, 32)?,
-        scheme_version: opt(4, 10)?,
-        name: t(5, 30)?,
-        input: if p(6) || p(7) {
-            Some(TanInput {
-                length: n(6, 2)?,
-                format: n(7, 1)?,
-            })
-        } else {
-            None
-        },
-        return_label: t(8, 30)?,
-        return_length: n(9, 4)?,
-        multiple_tans: b(10)?,
-        dialog_scope: n(11, 1)?,
-        cancellation: b(12)?,
-        sms_account: n(13, 1)?,
-        order_account: n(14, 1)?,
-        challenge_class: b(15)?,
-        structured: b(16)?,
-        initialization: match t(17, 2)?.as_str() {
-            "00" => 0,
-            "01" => 1,
-            "02" => 2,
-            _ => return Err(SecurityError::Field("initialization mode")),
-        },
-        medium_name: n(18, 1)?,
-        hhd_answer: b(19)?,
-        active_media: p(20).then(|| n(20, 1)).transpose()?,
-        polling,
-    };
-    Ok(m)
-}
-
-/// Reads the flattened list of method records at the version's declared width.
-fn read_methods(s: &ParsedSegment, v7: bool) -> Result<Vec<Method>, SecurityError> {
-    let width = if v7 { 26 } else { 21 };
-    shape(s, 3, 3 + 20, 3 + 98 * width)?;
-    let len = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
-    (3..len)
-        .step_by(width)
-        .map(|base| method(s, base, v7))
-        .collect()
-}
-
 /// Checks a required AN field before any bytes are emitted.
 fn an(value: &str, max: usize) -> Result<(), SecurityError> {
     if value.trim_matches(' ') != value || !(1..=max).contains(&value.chars().count()) {
@@ -333,64 +215,4 @@ fn validate(hash_algorithm: u16, methods: &[Method], v7: bool) -> Result<(), Sec
         }
     }
     Ok(())
-}
-
-/// Encodes a yes/no data element.
-fn yn(v: bool) -> &'static [u8] {
-    if v { b"J" } else { b"N" }
-}
-
-impl Method {
-    /// Pads interior method records to their full positional width.
-    fn write(&self, g: &mut DegWriter<'_>, v7: bool, pad: bool) -> Result<(), WriteError> {
-        g.de(self.function)
-            .de(self.process)
-            .de(WireText::an(&self.technical_id)?)
-            .de(WireText::an(self.scheme.as_deref().unwrap_or_default())?)
-            .de(WireText::an(
-                self.scheme_version.as_deref().unwrap_or_default(),
-            )?)
-            .de(WireText::an(&self.name)?);
-        let empty = &b""[..];
-        if let Some(i) = &self.input {
-            g.de(i.length).de(i.format);
-        } else {
-            g.de(empty).de(empty);
-        }
-        g.de(WireText::an(&self.return_label)?)
-            .de(self.return_length)
-            .de(yn(self.multiple_tans))
-            .de(self.dialog_scope)
-            .de(yn(self.cancellation))
-            .de(self.sms_account)
-            .de(self.order_account)
-            .de(yn(self.challenge_class))
-            .de(yn(self.structured))
-            .de([b"00", b"01", b"02"][usize::from(self.initialization)].as_slice())
-            .de(self.medium_name)
-            .de(yn(self.hhd_answer));
-        if let Some(v) = self.active_media {
-            g.de(v);
-        } else if pad || self.polling.is_some() {
-            g.de(empty);
-        }
-        if let Some(p) = &self.polling {
-            g.de(p.limit).de(p.initial_delay).de(p.retry_delay);
-            if let Some(v) = p.manual {
-                g.de(yn(v));
-            } else if pad || p.automated.is_some() {
-                g.de(empty);
-            }
-            if let Some(v) = p.automated {
-                g.de(yn(v));
-            } else if pad {
-                g.de(empty);
-            }
-        } else if v7 && pad {
-            for _ in 0..5 {
-                g.de(empty);
-            }
-        }
-        Ok(())
-    }
 }

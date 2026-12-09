@@ -282,7 +282,7 @@ pub(super) fn parameters(job: JobParameters, flags: &[bool]) -> Body {
 }
 /// Binds named flags to consecutive parameter positions.
 macro_rules! parameter_body {
-    ($name:ident $(,$i:literal => $field:ident)*) => {
+    ($name:ident $(, $field:ident)*) => {
         impl TryFrom<Body> for $name {
             type Error = SecurityError;
             fn try_from(body: Body) -> Result<Self, Self::Error> {

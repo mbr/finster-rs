@@ -1,26 +1,17 @@
 //! Archived two-step TAN bank parameters (PIN/TAN E.1 and data dictionary).
 //! These are method advertisements, not authentication or challenge payloads.
 
-use self::fields::{An, Codec, Flag, Input, Mode, Num, Opt, Output, ZeroOrTwo};
-use crate::{
-    field::job::JobParameters,
-    security::{SecurityError, groups, read_job},
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WriteError},
-    },
-};
-
-mod fields;
 mod positional;
 
 use ::serde::{Deserialize, Serialize};
 
-use self::positional::{Elements, Slots};
+use self::positional::{An, Elements, Flag, Mode, Num, Opt, Slots, ZeroOrTwo};
 use crate::{
+    field::job::JobParameters,
     security::pins::job,
+    segments::SegmentPayload,
     serde::value::{Body, Element, Group},
+    wire::writer::WriteError,
 };
 
 /// Declares a positional block once for both wire directions.
@@ -40,18 +31,6 @@ macro_rules! block {
 
             fn put(v: &Self, slots: &mut Vec<Element>) -> Result<(), WriteError> {
                 $(<$c>::put(&v.$f, slots)?;)+
-                Ok(())
-            }
-        }
-        impl Codec for $name {
-            type Value = Self;
-
-            fn read(i: &mut Input) -> Result<Self, SecurityError> {
-                Ok(Self { $($f: <$c>::read(i)?),+ })
-            }
-
-            fn write(v: &Self, o: &mut Output) -> Result<(), WriteError> {
-                $(<$c>::write(&v.$f, o)?;)+
                 Ok(())
             }
         }
@@ -241,30 +220,6 @@ fn valid(id: &Identification, options: &Options, synchronous: bool) -> bool {
     id.process != 1 || (options.order_hash != 0 && synchronous)
 }
 
-/// Reads consecutive nested method records without allocating from wire counts.
-fn methods<C: Codec>(i: &mut Input, len: usize) -> Result<Vec<C::Value>, SecurityError> {
-    let mut list = Vec::new();
-    while i.index < len {
-        if list.len() == 98 {
-            return Err(SecurityError::Field("method count"));
-        }
-        list.push(C::read(i)?);
-    }
-    if list.is_empty() {
-        return Err(SecurityError::Field("method count"));
-    }
-    Ok(list)
-}
-/// Writes a bounded list of method records into the same group.
-fn write_list<C: Codec>(list: &[C::Value], out: &mut Output) -> Result<(), WriteError> {
-    if !(1..=98).contains(&list.len()) {
-        return Err(WriteError::InvalidField("method count"));
-    }
-    for value in list {
-        C::write(value, out)?;
-    }
-    Ok(())
-}
 /// Defines a parameter segment with its version-specific method layout.
 macro_rules! payload {
     ($name:ident, $version:literal, $method:ident, |$m:ident, $o:ident| $valid:expr $(, $signature:ident)?) => {
@@ -344,39 +299,8 @@ macro_rules! payload {
         }
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = "HITANS";
             const VERSION: u16 = $version;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                if s.reference().is_none() {
-                    return Err(SecurityError::Field("segment reference"));
-                }
-                groups(s, 4, 4)?;
-                let len = s.deg(3).ok_or(SecurityError::Field("method parameters"))?.0.len();
-                let mut i = Input { segment: s, index: 0 };
-                let body = Self {
-                    header: read_job(s)?,
-                    options: Options::read(&mut i)?,
-                    $($signature: ZeroOrTwo::read(&mut i)?,)?
-                    methods: methods::<$method>(&mut i, len)?,
-                };
-                if !body.valid_process() {
-                    return Err(SecurityError::Field("TAN process options"));
-                }
-                Ok(body)
-            }
-
-            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                if !self.valid_process() {
-                    return Err(WriteError::InvalidField("TAN process options"));
-                }
-                self.header.write(seg);
-                let mut out = Output { group: &mut seg.deg(), empty: 0 };
-                Options::write(&self.options, &mut out)?;
-                $(ZeroOrTwo::write(&self.$signature, &mut out)?;)?
-                write_list::<$method>(&self.methods, &mut out)
-            }
         }
     };
 }

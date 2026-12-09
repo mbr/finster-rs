@@ -1,4 +1,4 @@
-//! Differential fixtures for account identifiers, contacts and signatory codes.
+//! Wire fixtures for account identifiers, contacts and signatory codes.
 
 use finster::{
     business::{
@@ -9,7 +9,6 @@ use finster::{
         },
     },
     parse_message,
-    serde::{de::from_body, ser::to_body},
     wire::ParsedSegment,
 };
 
@@ -25,7 +24,7 @@ fn fixture(overrides: &[(usize, &[u8])]) -> Vec<u8> {
     wire
 }
 
-/// Parses the fixture without consulting either report codec.
+/// Parses the framing of a single report.
 fn segment(wire: &[u8]) -> ParsedSegment {
     let [seg] = parse_message(wire)
         .expect("valid framing")
@@ -34,19 +33,12 @@ fn segment(wire: &[u8]) -> ParsedSegment {
     seg
 }
 
-/// Checks typed agreement and both writers against independent canonical bytes.
+/// Checks that decoding and encoding produce the canonical contact layout.
 fn check(input: &[u8], canonical: &[u8]) -> Hikif7 {
-    let seg = segment(input);
-    let legacy = seg.decode_as::<Hikif7>().expect("valid legacy report");
-    let report = from_body::<Hikif7>(&seg).expect("valid serde report");
-    assert_eq!(report, legacy);
+    let report = segment(input).decode_as::<Hikif7>().expect("valid report");
     assert_eq!(
-        encode(&legacy, 8, Some(3)).expect("legacy encoding"),
+        encode(&report, 8, Some(3)).expect("encode report"),
         canonical
-    );
-    assert_eq!(
-        to_body(&report).expect("serde encoding"),
-        &canonical[b"HIKIF:8:7:3".len()..canonical.len() - 1]
     );
     report
 }
@@ -99,9 +91,9 @@ fn contact_positions_and_dictionary_bounds() {
     );
 }
 
-/// Neither decoder may pad an incomplete nested KIK or widen a code domain.
+/// Rejects incomplete nested KIKs and out-of-domain codes.
 #[test]
-fn malformed_contacts_fail_both_decoders() {
+fn rejects_malformed_contacts() {
     for (position, group) in [
         (2, &b"::012345678901::056"[..]),
         (12, b"::012345678901::056:12345678"),
@@ -116,13 +108,6 @@ fn malformed_contacts_fail_both_decoders() {
         (17, b"Signer:::::EUR"),
     ] {
         let seg = segment(&fixture(&[(position, group)]));
-        assert!(
-            seg.decode_as::<Hikif7>().is_err(),
-            "legacy accepted {group:?}"
-        );
-        assert!(
-            from_body::<Hikif7>(&seg).is_err(),
-            "serde accepted {group:?}"
-        );
+        assert!(seg.decode_as::<Hikif7>().is_err(), "accepted {group:?}");
     }
 }

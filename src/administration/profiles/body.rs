@@ -4,13 +4,11 @@ use ::serde::{Serialize, Serializer, ser::Error};
 
 use super::{CompressionMethod, Hikpv1, Hishv3, SecurityMethod, Supported, number};
 use crate::{
-    segments::SerdeSegmentPayload,
     serde::{
-        Error as BodyError,
-        de::from_body,
+        de::WithHeader,
         value::{Body, Element, Group},
     },
-    wire::{ParsedSegment, writer::WriteError},
+    wire::writer::WriteError,
 };
 
 /// Maps each method and its repeated versions to one group.
@@ -35,7 +33,7 @@ fn text(element: &Element) -> Result<&str, WriteError> {
 /// Reads ordered offers with a method-specific code dictionary.
 fn methods<M>(
     groups: &[Group],
-    decode: fn(&[u8]) -> Result<M, WriteError>,
+    decode: fn(&str) -> Result<M, WriteError>,
 ) -> Result<Vec<Supported<M>>, WriteError> {
     if !(1..=9).contains(&groups.len()) {
         return Err(WriteError::InvalidField("method count"));
@@ -50,10 +48,10 @@ fn methods<M>(
                 return Err(WriteError::InvalidField("method versions"));
             }
             Ok(Supported {
-                method: decode(text(code)?.as_bytes())?,
+                method: decode(text(code)?)?,
                 versions: versions
                     .iter()
-                    .map(|v| number(text(v)?.as_bytes()))
+                    .map(|v| number(text(v)?))
                     .collect::<Result<_, _>>()?,
             })
         })
@@ -66,29 +64,19 @@ impl Serialize for Hishv3 {
         let mixing = if self.mixing_allowed { "J" } else { "N" };
         Body(
             std::iter::once(Group(vec![Element::Text(mixing.into())]))
-                .chain(groups(&self.methods, |m| {
-                    String::from_utf8_lossy(m.code()).into_owned()
-                }))
+                .chain(groups(&self.methods, |m| m.code().to_owned()))
                 .collect(),
         )
         .serialize(serializer)
     }
 }
 
-impl SerdeSegmentPayload for Hishv3 {
-    fn decode_serde_body(segment: &ParsedSegment) -> Result<Self, BodyError> {
-        let reference = segment
-            .reference()
-            .ok_or(BodyError::Invalid("missing reference"))?;
-        Self::from_groups(from_body(segment)?, reference)
-            .map_err(|_| BodyError::Invalid("security offers"))
-    }
-}
+impl TryFrom<WithHeader<Body>> for Hishv3 {
+    type Error = WriteError;
 
-impl Hishv3 {
-    /// Binds the decoded advertisement to its customer segment.
-    fn from_groups(body: Body, reference: u16) -> Result<Self, WriteError> {
-        let Some((Group(flag), offers)) = body.0.split_first() else {
+    fn try_from(value: WithHeader<Body>) -> Result<Self, WriteError> {
+        let reference = value.reference.ok_or(WriteError::InvalidHeader)?;
+        let Some((Group(flag), offers)) = value.body.0.split_first() else {
             return Err(WriteError::InvalidField("missing mixing flag"));
         };
         let mixing_allowed = match flag.as_slice() {
@@ -113,22 +101,13 @@ impl Serialize for Hikpv1 {
     }
 }
 
-impl SerdeSegmentPayload for Hikpv1 {
-    fn decode_serde_body(segment: &ParsedSegment) -> Result<Self, BodyError> {
-        let reference = segment
-            .reference()
-            .ok_or(BodyError::Invalid("missing reference"))?;
-        Self::from_groups(from_body(segment)?, reference)
-            .map_err(|_| BodyError::Invalid("compression offers"))
-    }
-}
+impl TryFrom<WithHeader<Body>> for Hikpv1 {
+    type Error = WriteError;
 
-impl Hikpv1 {
-    /// Binds the decoded advertisement to its customer segment.
-    fn from_groups(body: Body, reference: u16) -> Result<Self, WriteError> {
+    fn try_from(value: WithHeader<Body>) -> Result<Self, WriteError> {
         let response = Self {
-            reference,
-            methods: methods(&body.0, CompressionMethod::decode)?,
+            reference: value.reference.ok_or(WriteError::InvalidHeader)?,
+            methods: methods(&value.body.0, CompressionMethod::decode)?,
         };
         response.validate()?;
         Ok(response)

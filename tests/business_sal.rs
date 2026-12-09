@@ -2,18 +2,16 @@
 
 use finster::{
     business::{
-        Error, encode,
+        encode,
         sal::{Account, Hisal6, Hisal7, Hisal8, Hisals6, Hisals7, Hisals8, Hksal6, Hksal7, Hksal8},
     },
     dialog::{Dialog, DialogConfig, MessageBuilder},
     field::{BankId, CountryCode, Decimal, NationalAccount},
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::ParsedSegment,
 };
 use sec::Secret;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// The published domestic balance response, with PDF line wrapping removed.
 const DOMESTIC_RESPONSE: &[u8] = b"HISAL:4:6:3+1234567::280:10020030+Giro Spezial+EUR+C:1000,:EUR:20020701+D:500,:EUR:20020701+5000,:EUR+7138,35:EUR+1476,98:EUR++20020501:121545'";
@@ -31,24 +29,11 @@ fn parse_one(bytes: &[u8]) -> ParsedSegment {
 }
 
 /// Checks that encoding reproduces the literal fixture, including its holes.
-fn check_fixture<T>(bytes: &[u8]) -> T
-where
-    T: SegmentPayload<DecodeError = Error>
-        + DeserializeOwned
-        + Serialize
-        + PartialEq
-        + std::fmt::Debug,
-{
+fn check_fixture<T: SegmentPayload>(bytes: &[u8]) -> T {
     let segment = parse_one(bytes);
     let sal = segment.decode_as::<T>().expect("valid SAL body");
     let encoded = encode(&sal, segment.seg_num(), segment.reference()).expect("valid SAL encoding");
     assert_eq!(encoded, bytes);
-    assert_eq!(from_body::<T>(&segment).expect("Serde SAL body"), sal);
-    let body_start = encoded.iter().position(|&b| b == b'+').expect("SAL body");
-    assert_eq!(
-        to_body(&sal).expect("Serde SAL encoding"),
-        encoded[body_start..encoded.len() - 1]
-    );
     sal
 }
 
@@ -193,13 +178,8 @@ fn rejects_invalid_layouts_and_values() {
 }
 
 /// Requires a payload validation error rather than a header mismatch.
-fn rejects<T: SegmentPayload<DecodeError = Error> + DeserializeOwned>(fixtures: &[&[u8]]) {
+fn rejects<T: SegmentPayload>(fixtures: &[&[u8]]) {
     for fixture in fixtures {
-        assert!(
-            parse_one(fixture).decode_serde_as::<T>().is_err(),
-            "Serde accepted {}",
-            String::from_utf8_lossy(fixture)
-        );
         assert!(
             matches!(
                 parse_one(fixture).decode_as::<T>(),
@@ -255,5 +235,4 @@ fn edits_and_validates_the_booked_amount() {
 
     data.report.booked.amount.currency = "JPY".parse().expect("currency");
     assert!(encode(&data, 4, Some(3)).is_err());
-    assert!(to_body(&data).is_err());
 }

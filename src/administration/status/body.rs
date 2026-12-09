@@ -1,37 +1,66 @@
 //! Positional Serde schemas for status payloads.
 
+use jiff::civil::{Date, Time};
 use serde::{Serialize, Serializer, ser::Error as _};
 
-use super::{
-    DecodeError, FeedbackEntry, Hipro4, Hkpro4, MessageReference, Scope, WireText, date,
-    date_bytes, time,
+use super::{FeedbackEntry, Hipro4, Hkpro4, MessageReference, Scope};
+use crate::{
+    serde::{Error, value::Group},
+    wire::writer::WireText,
 };
-use crate::serde::value::Group;
+
+/// Parses an eight-digit civil date.
+fn date(text: &str) -> Result<Date, Error> {
+    if text.len() != 8 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Invalid("date"));
+    }
+    Date::strptime("%Y%m%d", text).map_err(|_| Error::Invalid("date"))
+}
+
+/// Parses a six-digit bank-local time, rejecting leap-second clamping.
+fn time(text: &str) -> Result<Time, Error> {
+    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_digit()) || &text[4..] > "59" {
+        return Err(Error::Invalid("time"));
+    }
+    Time::strptime("%H%M%S", text).map_err(|_| Error::Invalid("time"))
+}
+
+/// Formats a civil date in the four-digit year range.
+fn date_text(value: Date) -> Result<String, Error> {
+    if value.year() < 0 {
+        return Err(Error::Invalid("date"));
+    }
+    Ok(format!(
+        "{:04}{:02}{:02}",
+        value.year(),
+        value.month(),
+        value.day()
+    ))
+}
 
 /// Positional request fields, including interior omissions before a cursor.
 pub(super) type Request = (Option<String>, Option<String>, Option<u16>, Option<String>);
 
 /// Checks the non-date fields of a request in either direction.
-fn check_request(max: Option<u16>, cursor: Option<&str>) -> Result<(), DecodeError> {
+fn check_request(max: Option<u16>, cursor: Option<&str>) -> Result<(), Error> {
     if max.is_some_and(|n| !(1..=9999).contains(&n)) {
-        return Err(DecodeError("max entries"));
+        return Err(Error::Invalid("max entries"));
     }
     if let Some(cursor) = cursor {
         WireText::an_required(cursor, 35, "continuation")
-            .map_err(|_| DecodeError("continuation"))?;
+            .map_err(|_| Error::Invalid("continuation"))?;
     }
     Ok(())
 }
 
 impl TryFrom<Request> for Hkpro4 {
-    type Error = DecodeError;
+    type Error = Error;
 
     fn try_from((from, until, max_entries, continuation): Request) -> Result<Self, Self::Error> {
         check_request(max_entries, continuation.as_deref())?;
-        let parse = |s: String| date(s.as_bytes());
         Ok(Self {
-            from: from.map(parse).transpose()?,
-            until: until.map(parse).transpose()?,
+            from: from.as_deref().map(date).transpose()?,
+            until: until.as_deref().map(date).transpose()?,
             max_entries,
             continuation,
         })
@@ -43,11 +72,11 @@ impl Serialize for Hkpro4 {
         check_request(self.max_entries, self.continuation.as_deref()).map_err(S::Error::custom)?;
         (
             self.from
-                .map(date_bytes)
+                .map(date_text)
                 .transpose()
                 .map_err(S::Error::custom)?,
             self.until
-                .map(date_bytes)
+                .map(date_text)
                 .transpose()
                 .map_err(S::Error::custom)?,
             self.max_entries,
@@ -61,15 +90,15 @@ impl Serialize for Hkpro4 {
 pub(super) type Report = (MessageReference, Option<u16>, String, String, Group);
 
 /// Checks the optional reference to a historical segment.
-fn check_order(order: Option<u16>) -> Result<(), DecodeError> {
+fn check_order(order: Option<u16>) -> Result<(), Error> {
     if order.is_some_and(|n| !(1..=999).contains(&n)) {
-        return Err(DecodeError("historical reference"));
+        return Err(Error::Invalid("historical reference"));
     }
     Ok(())
 }
 
 impl TryFrom<Report> for Hipro4 {
-    type Error = DecodeError;
+    type Error = Error;
 
     fn try_from((original, order, day, clock, group): Report) -> Result<Self, Self::Error> {
         check_order(order)?;
@@ -77,10 +106,10 @@ impl TryFrom<Report> for Hipro4 {
         Ok(Self {
             original,
             order,
-            date: date(day.as_bytes())?,
-            time: time(clock.as_bytes())?,
+            date: date(&day)?,
+            time: time(&clock)?,
             feedback: FeedbackEntry::from_value_group(group, scope)
-                .map_err(|_| DecodeError("feedback"))?,
+                .map_err(|_| Error::Invalid("feedback"))?,
         })
     }
 }
@@ -94,7 +123,7 @@ impl Serialize for Hipro4 {
         (
             &self.original,
             self.order,
-            date_bytes(self.date).map_err(S::Error::custom)?,
+            date_text(self.date).map_err(S::Error::custom)?,
             format!(
                 "{:02}{:02}{:02}",
                 self.time.hour(),

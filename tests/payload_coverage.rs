@@ -1,4 +1,4 @@
-//! Cross-checks both codecs for every recognized wire layout.
+//! Verifies typed decoding and canonical encoding of every recognized wire layout.
 
 #[path = "payload_coverage/fixtures.rs"]
 mod fixtures;
@@ -9,51 +9,33 @@ use finster::{
     administration, business, catalog, extensions,
     extensions::vop,
     parse_message, schema, security,
-    segments::{SegmentPayload, SerdeSegmentPayload},
+    segments::SegmentPayload,
     wire::{ParsedSegment, writer::MessageWriter},
 };
-use serde::{Serialize, de::DeserializeOwned};
 
-/// Identifies a compiled payload and its concrete differential check.
+/// Identifies a compiled payload and its concrete packet check.
 type Checks =
     BTreeMap<(&'static str, u16), fn(&ParsedSegment, &[u8], bool) -> Result<(), &'static str>>;
 
-/// Checks each decoder's output using the opposite encoder.
-fn compare<T: SerdeSegmentPayload + Serialize>(
+/// Checks that decoding a packet and writing its payload preserves every byte.
+fn check_packet<T: SegmentPayload>(
     segment: &ParsedSegment,
     wire: &[u8],
     check_reference: bool,
 ) -> Result<(), &'static str> {
-    let body_at = wire
-        .iter()
-        .position(|b| matches!(b, b'+' | b'\''))
-        .ok_or("missing header")?;
-    let legacy = segment.decode_as::<T>().map_err(|_| "legacy decode")?;
+    let payload = segment.decode_as::<T>().map_err(|_| "decode")?;
     let mut encoded = Vec::new();
     MessageWriter::new(&mut encoded)
-        .write_payload(segment.seg_num(), segment.reference(), &legacy)
-        .map_err(|_| "Serde encode")?;
+        .write_payload(segment.seg_num(), segment.reference(), &payload)
+        .map_err(|_| "encode")?;
     if encoded != wire {
-        return Err("Serde encoding of legacy value differs from fixture");
-    }
-    let derived = segment.decode_serde_as::<T>().map_err(|_| "Serde decode")?;
-    if !derived.matches_header(segment.seg_num(), segment.reference()) {
-        return Err("Serde value lost header provenance");
-    }
-    let mut bytes = Vec::new();
-    let mut writer = MessageWriter::new(&mut bytes);
-    {
-        let mut out = match segment.reference() {
-            Some(r) => writer.segment_with_reference(T::TYPE, segment.seg_num(), T::VERSION, r),
-            None => writer.segment(T::TYPE, segment.seg_num(), T::VERSION),
-        }
-        .map_err(|_| "legacy header")?;
-        derived.write(&mut out).map_err(|_| "legacy encode")?;
-    }
-    if bytes != wire {
-        return Err("legacy encoding of Serde value differs from fixture");
+        return Err("encoded segment differs from fixture");
     }
     if check_reference {
+        let body_at = wire
+            .iter()
+            .position(|b| matches!(b, b'+' | b'\''))
+            .ok_or("missing header")?;
         let reference = if segment.reference().is_some() {
             ""
         } else {
@@ -68,7 +50,7 @@ fn compare<T: SerdeSegmentPayload + Serialize>(
         .into_bytes();
         wrong.extend_from_slice(&wire[body_at..]);
         let invalid = parsed(&wrong);
-        if invalid.decode_as::<T>().is_ok() || invalid.decode_serde_as::<T>().is_ok() {
+        if invalid.decode_as::<T>().is_ok() {
             return Err("accepted incorrect reference policy");
         }
     }
@@ -85,24 +67,18 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Checks the public name against its encoding identity, not just its existence.
-fn register<T: SerdeSegmentPayload + Serialize>(checks: &mut Checks, name: &str) {
+fn register<T: SegmentPayload>(checks: &mut Checks, name: &str) {
     assert_eq!(std::any::type_name::<T>().rsplit("::").next(), Some(name));
     assert_eq!(
         format!("{}{}", T::TYPE, T::VERSION),
         name.to_ascii_uppercase()
     );
     assert!(
-        checks.insert((T::TYPE, T::VERSION), compare::<T>).is_none(),
+        checks
+            .insert((T::TYPE, T::VERSION), check_packet::<T>)
+            .is_none(),
         "duplicate payload: {name}"
     );
-}
-
-/// Requires a real Serde body decoder unless reconstruction needs the header.
-fn register_body<T: SegmentPayload + DeserializeOwned + Serialize>(
-    checks: &mut Checks,
-    name: &str,
-) {
-    register::<T>(checks, name);
 }
 
 /// Registers both fixture families by their payloads' declared wire identities.
@@ -111,19 +87,15 @@ fn checks() -> (Checks, Checks) {
     let mut checks = Checks::new();
     macro_rules! payloads {
         (schema::layouts => $($name:ident)+) => {{
-            $(register_body::<schema::layouts::$name>(&mut generated, stringify!($name));)+
+            $(register::<schema::layouts::$name>(&mut generated, stringify!($name));)+
         }};
         ($family:ident::$module:ident => $($name:ident)+) => {{
-            $(register_body::<$family::$module::$name>(&mut checks, stringify!($name));)+
+            $(register::<$family::$module::$name>(&mut checks, stringify!($name));)+
         }};
     }
-    // These payloads retain provenance that a body deserializer cannot supply.
-    register::<administration::envelope::Hisyn4>(&mut checks, "Hisyn4");
-    register::<administration::feedback::Hirms2>(&mut checks, "Hirms2");
-    register::<administration::profiles::Hikpv1>(&mut checks, "Hikpv1");
-    register::<administration::profiles::Hishv3>(&mut checks, "Hishv3");
-    payloads!(administration::envelope => Hnhbk3 Hnhbs1);
-    payloads!(administration::feedback => Hirmg2);
+    payloads!(administration::envelope => Hisyn4 Hnhbk3 Hnhbs1);
+    payloads!(administration::feedback => Hirmg2 Hirms2);
+    payloads!(administration::profiles => Hikpv1 Hishv3);
     payloads!(administration::misc =>
         Hikim2 Hikom4 Hikoms4 Hkend1 Hkidn2 Hkkom4 Hksyn3 Hkvvb3
     );
@@ -272,7 +244,7 @@ fn checks() -> (Checks, Checks) {
     (checks, generated)
 }
 
-/// Crosses both codecs for every packet and fails on any unexercised pair.
+/// Round-trips every fixture and fails on any unexercised pair.
 fn exercise(checks: Checks, packets: impl Iterator<Item = &'static [u8]>, strict_reference: bool) {
     let mut seen = BTreeSet::new();
     let mut failures = Vec::new();
@@ -295,7 +267,7 @@ fn exercise(checks: Checks, packets: impl Iterator<Item = &'static [u8]>, strict
 
 /// Exercises all dense and sparse generated packets, including reference policy.
 #[test]
-fn schema_parity() {
+fn schema_packets_round_trip() {
     let packets = include_str!("../tools/schema/smoke.txt")
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -303,9 +275,9 @@ fn schema_parity() {
     exercise(checks().1, packets, true);
 }
 
-/// Exercises one canonical legacy-suite packet per specialized wire layout.
+/// Exercises one canonical packet per specialized wire layout.
 #[test]
-fn specialized_parity() {
+fn specialized_packets_round_trip() {
     exercise(checks().0, fixtures::SPECIALIZED.iter().copied(), false);
 }
 

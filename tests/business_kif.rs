@@ -10,8 +10,7 @@ use finster::{
     },
     parse_message,
     segments::SegmentPayload,
-    serde::ser::to_body,
-    wire::{ParsedSegment, writer::MessageWriter},
+    wire::ParsedSegment,
 };
 
 /// Builds literal fields by one-based wire position, counting the header as one.
@@ -49,35 +48,13 @@ macro_rules! check {
         assert_eq!(body.contract.account_type, $kind);
         assert_eq!(body.contract.holder, "A+B:C?D'E@F");
         assert_eq!(body.contract.purpose.as_deref(), $purpose);
-        let legacy = encode(&body, 8, Some(3)).expect("encode response");
-        assert_eq!(legacy, wire);
-        assert_eq!(
-            segment(&wire)
-                .decode_serde_as::<$ty>()
-                .expect("Serde response"),
-            body
-        );
-        let header = format!("HIKIF:8:{}:3", <$ty>::VERSION);
-        assert_eq!(
-            to_body(&body).expect("Serde body"),
-            legacy[header.len()..legacy.len() - 1]
-        );
-        let mut serialized = Vec::new();
-        MessageWriter::new(&mut serialized)
-            .write_payload(8, Some(3), &body)
-            .expect("Serde response framing");
-        assert_eq!(serialized, legacy);
+        assert_eq!(encode(&body, 8, Some(3)).expect("encode response"), wire);
         body
     }};
 }
 
 /// Rejects a well-framed segment at the typed boundary.
-fn reject<T: SegmentPayload + serde::de::DeserializeOwned>(wire: &[u8]) {
-    assert!(
-        segment(wire).decode_serde_as::<T>().is_err(),
-        "Serde accepted {}",
-        String::from_utf8_lossy(wire)
-    );
+fn reject<T: SegmentPayload>(wire: &[u8]) {
     assert!(
         segment(wire).decode_as::<T>().is_err(),
         "accepted {}",
@@ -87,7 +64,7 @@ fn reject<T: SegmentPayload + serde::de::DeserializeOwned>(wire: &[u8]) {
 
 /// Version four has three independent rates, a credit line, and nine fixed slots.
 #[test]
-fn legacy_rates_and_fixed_authorizations() {
+fn scalar_rates_and_fixed_authorizations() {
     check!(Hikif4, 1, &[(26, "")], None);
     reject::<Hikif4>(&fixture(4, 1, &[(25, "")]));
     let report = check!(
@@ -236,7 +213,6 @@ fn account_type_conditions() {
         let mut body = check!(Hikif7, valid, &[(field, group)], None);
         body.contract.account_type = invalid;
         assert!(encode(&body, 8, Some(3)).is_err());
-        assert!(to_body(&body).is_err());
         reject::<Hikif7>(&fixture(7, invalid, &[(field, group)]));
     }
 }
@@ -261,11 +237,6 @@ fn invalid_fields_and_headers() {
     let mut body = check!(Hikif5, 1, &[], None);
     for (number, reference) in [(0, Some(3)), (8, None), (8, Some(1000))] {
         assert!(encode(&body, number, reference).is_err());
-        assert!(
-            MessageWriter::new(&mut Vec::new())
-                .write_payload(number, reference, &body)
-                .is_err()
-        );
     }
     let seg = segment(&fixture(5, 1, &[]));
     assert!(seg.decode_as::<Hikif5>().is_ok());

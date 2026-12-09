@@ -1,37 +1,25 @@
 //! Independent wire vectors for HBCI B.5, PIN/TAN B.9 and Secoder C.2.8.
 
-use std::fmt::Debug;
-
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        envelope::{Authentication, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
-    },
+    security::envelope::{Authentication, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
     segments::{DecodeError, Segment, SegmentPayload},
     serde::ser::to_body,
     wire::{MAX_BINARY_LENGTH, writer::MessageWriter},
 };
 use sec::Secret;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses exactly one wire segment and performs envelope schema validation.
-fn read<T>(bytes: &[u8]) -> Result<T, DecodeError<SecurityError>>
-where
-    T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned + Debug + Eq,
-{
+fn read<T: SegmentPayload>(bytes: &[u8]) -> Result<T, DecodeError> {
     let segments = parse_message(bytes).expect("lexically valid fixture");
     let [segment] = segments.as_slice() else {
         panic!("expected one segment")
     };
-    let legacy = segment.decode_as::<T>();
-    let derived = segment.decode_serde_as::<T>();
-    assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
-    legacy
+    segment.decode_as()
 }
 
 /// Checks that a decoded payload reproduces the independent wire fixture.
-fn check_write<T: SegmentPayload + Serialize>(payload: T, number: u16, expected: &[u8]) {
+fn check_write<T: SegmentPayload>(payload: T, number: u16, expected: &[u8]) {
     let body_start = expected
         .iter()
         .position(|&b| b == b'+')

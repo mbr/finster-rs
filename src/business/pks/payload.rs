@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use ::serde::{Serialize, Serializer, ser::Error as _};
 
-use super::{Choice, Error, Hipkss1, JobParameters, list_size, num};
+use super::{Choice, Error, Hipkss1, JobParameters, list_size};
 use crate::{
     field::job::SecurityClass,
     serde::value::{Element, Group},
@@ -42,8 +42,13 @@ impl FromStr for Choice {
         let (index, label) = text
             .split_once(';')
             .ok_or(Error::Invalid("mailbox choice"))?;
+        let index = match index.as_bytes() {
+            [ones @ b'1'..=b'9'] => ones - b'0',
+            [tens @ b'1'..=b'9', ones @ b'0'..=b'9'] => (tens - b'0') * 10 + (ones - b'0'),
+            _ => return Err(Error::Invalid("mailbox choice index")),
+        };
         let choice = Self {
-            index: num(index.as_bytes(), 99)? as u8,
+            index,
             label: label.to_owned(),
         };
         choice.validate()?;

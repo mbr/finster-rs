@@ -3,7 +3,8 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
-use super::{Account, Error, Inquiry, PeriodInquiry, check_text};
+use super::{Account, Inquiry, PeriodInquiry};
+use crate::{serde::Error, wire::writer::WireText};
 
 /// Validates the transaction field's upper bound before writing or after reading.
 pub(super) struct Bounded<const MAX: usize>;
@@ -16,7 +17,12 @@ pub(super) trait Check {
 
 impl Check for String {
     fn check(&self, max: usize) -> Result<(), Error> {
-        check_text(self, max)
+        if !(1..=max).contains(&self.chars().count()) || self.trim_matches(' ') != self {
+            return Err(Error::Invalid("invalid text length or padding"));
+        }
+        WireText::an(self)
+            .map(|_| ())
+            .map_err(|_| Error::Invalid("invalid text repertoire"))
     }
 }
 
@@ -77,7 +83,7 @@ mod date {
                 if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(de::Error::custom("expected YYYYMMDD"));
                 }
-                Date::strptime("%Y%m%d", s).map_err(de::Error::custom)
+                Date::strptime("%Y%m%d", s).map_err(|_| de::Error::custom("invalid inquiry date"))
             })
             .transpose()
     }

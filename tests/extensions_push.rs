@@ -6,24 +6,18 @@ use finster::{
     extensions::push::{
         Hiprb1, Hiprbs1, Hiprls1, Hipua1, Hipuas1, Hipur1, Hipurs1, Hkprb1, Hkprl1, Hkpua1, Hkpur1,
     },
-    segments::{Segment, SegmentPayload},
-    wire::writer::{MessageWriter, WriteError},
+    segments::SegmentPayload,
+    wire::writer::MessageWriter,
 };
 use fixture::parsed;
 
 /// Decodes an original fixture and reproduces its exact escaped wire bytes.
-fn fixture<T: SegmentPayload<DecodeError = WriteError>>(wire: &[u8], reference: Option<u16>) -> T {
+fn fixture<T: SegmentPayload>(wire: &[u8], reference: Option<u16>) -> T {
     let payload = parsed(wire).decode_as::<T>().expect("valid push fixture");
     let mut bytes = Vec::new();
-    {
-        let mut writer = MessageWriter::new(&mut bytes);
-        let mut seg = match reference {
-            Some(r) => writer.segment_with_reference(T::TYPE, 4, T::VERSION, r),
-            None => writer.segment(T::TYPE, 4, T::VERSION),
-        }
-        .expect("valid header");
-        payload.write(&mut seg).expect("valid payload");
-    }
+    MessageWriter::new(&mut bytes)
+        .write_payload(4, reference, &payload)
+        .expect("valid push segment");
     assert_eq!(bytes, wire);
     payload
 }
@@ -186,8 +180,8 @@ fn service_bounds_apply_to_writes_and_reads() {
     request.services = vec!["INFO".into(); 99];
     let mut bytes = Vec::new();
     let mut writer = MessageWriter::new(&mut bytes);
-    Segment::new(4, request.clone())
-        .write_to(&mut writer)
+    writer
+        .write_payload(4, None, &request)
         .expect("99 services allowed");
     let valid = writer.into_inner().clone();
     let mut overflow = valid.clone();
@@ -196,8 +190,8 @@ fn service_bounds_apply_to_writes_and_reads() {
     assert!(parsed(&overflow).decode_as::<Hkpur1>().is_err());
     request.services.push("INFO".into());
     assert!(
-        Segment::new(5, request)
-            .write_to(&mut MessageWriter::new(&mut bytes))
+        MessageWriter::new(&mut bytes)
+            .write_payload(5, None, &request)
             .is_err()
     );
     assert_eq!(bytes, valid);

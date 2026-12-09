@@ -3,17 +3,10 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
+use crate::{business::sal::Account, segments::SegmentPayload};
+
 mod fields;
 use fields::{Bounded, PeriodFields};
-
-use crate::{
-    business::{Error, reject_binary, sal::Account},
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment, RawDe, RawDeg,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
-};
 
 /// The bank's acknowledgement of an order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -32,95 +25,6 @@ pub struct ChangedOrder {
     /// Prior identifier, when reported by the bank.
     #[serde(with = "Bounded::<99>")]
     pub previous_order_id: Option<String>,
-}
-
-/// Reads an optional scalar, accepting explicit empty positions.
-fn scalar(seg: &ParsedSegment, index: usize) -> Result<Option<&[u8]>, Error> {
-    match seg.deg(index).map(|g| g.0.as_slice()) {
-        None | Some([]) => Ok(None),
-        Some([RawDe(bytes)]) => Ok((!bytes.is_empty()).then_some(bytes.as_slice())),
-        _ => Err(Error::Invalid("expected a scalar")),
-    }
-}
-
-/// Validates the canonical FinTS `an` repertoire and unescaped length.
-fn check_text(text: &str, max: usize) -> Result<(), Error> {
-    if !(1..=max).contains(&text.chars().count()) || text.trim_matches(' ') != text {
-        return Err(Error::Invalid("invalid text length or padding"));
-    }
-    WireText::an(text)
-        .map(|_| ())
-        .map_err(|_| Error::Invalid("invalid text repertoire"))
-}
-
-/// Decodes a Latin-1 scalar without interpreting its contents as UTF-8.
-fn text(seg: &ParsedSegment, index: usize, max: usize) -> Result<Option<String>, Error> {
-    scalar(seg, index)?
-        .map(|bytes| {
-            if bytes.len() > max {
-                return Err(Error::Invalid("text exceeds field width"));
-            }
-            let value: String = bytes.iter().copied().map(char::from).collect();
-            check_text(&value, max)?;
-            Ok(value)
-        })
-        .transpose()
-}
-
-/// Wraps an unescaped scalar in its own group.
-fn group(bytes: Vec<u8>) -> RawDeg {
-    RawDeg(vec![RawDe(bytes)])
-}
-
-/// Encodes an optional text scalar including an omission placeholder.
-fn text_group(value: Option<&str>, max: usize) -> Result<RawDeg, Error> {
-    let Some(value) = value else {
-        return Ok(group(Vec::new()));
-    };
-    check_text(value, max)?;
-    Ok(group(value.chars().map(|c| c as u8).collect()))
-}
-
-/// Rejects additional groups, including unmodeled optional positions.
-fn end(seg: &ParsedSegment, width: usize) -> Result<(), Error> {
-    if seg.deg(width).is_some() {
-        return Err(Error::Invalid("unexpected trailing transaction field"));
-    }
-    Ok(())
-}
-
-impl OrderReceipt {
-    /// Reads the single optional order identification.
-    fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        end(seg, 1)?;
-        Ok(Self {
-            order_id: text(seg, 0, 99)?,
-        })
-    }
-
-    /// Writes the order identification.
-    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
-        Ok(vec![text_group(self.order_id.as_deref(), 99)?])
-    }
-}
-
-impl ChangedOrder {
-    /// Reads the current and optional previous identifications.
-    fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        end(seg, 2)?;
-        Ok(Self {
-            order_id: text(seg, 0, 99)?.ok_or(Error::Invalid("missing current order ID"))?,
-            previous_order_id: text(seg, 1, 99)?,
-        })
-    }
-
-    /// Writes the current ID before the previous ID.
-    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
-        Ok(vec![
-            text_group(Some(&self.order_id), 99)?,
-            text_group(self.previous_order_id.as_deref(), 99)?,
-        ])
-    }
 }
 
 /// Selection and continuation fields of a paged account inquiry.
@@ -150,100 +54,6 @@ pub struct PeriodInquiry {
     pub end: Option<Date>,
 }
 
-/// Reads an optional date, checking the calendar as well as the field width.
-fn read_date(seg: &ParsedSegment, index: usize) -> Result<Option<Date>, Error> {
-    scalar(seg, index)?
-        .map(|bytes| {
-            if bytes.len() != 8 || !bytes.iter().all(u8::is_ascii_digit) {
-                return Err(Error::Invalid("expected YYYYMMDD"));
-            }
-            Date::strptime("%Y%m%d", bytes).map_err(|_| Error::Invalid("invalid inquiry date"))
-        })
-        .transpose()
-}
-
-/// Writes a calendar date with a four-digit year.
-fn date_group(date: Option<Date>) -> Result<RawDeg, Error> {
-    if date.is_some_and(|d| d.year() < 0) {
-        return Err(Error::Invalid("negative inquiry year"));
-    }
-    Ok(group(
-        date.map(|d| d.strftime("%Y%m%d").to_string().into_bytes())
-            .unwrap_or_default(),
-    ))
-}
-
-impl Inquiry {
-    /// Reads the fields shared by dated and undated inquiries.
-    fn read_at(seg: &ParsedSegment, paging: usize) -> Result<Self, Error> {
-        end(seg, paging + 2)?;
-        let max_entries = scalar(seg, paging)?
-            .map(|b| {
-                if b.len() > 4 || b[0] == b'0' || !b.iter().all(u8::is_ascii_digit) {
-                    return Err(Error::Invalid("invalid maximum entry count"));
-                }
-                Ok(b.iter().fold(0u16, |n, &c| n * 10 + u16::from(c - b'0')))
-            })
-            .transpose()?;
-        Ok(Self {
-            account: Account::decode_kti(seg, 0)?,
-            all_accounts: match scalar(seg, 1)? {
-                Some(b"J") => true,
-                Some(b"N") => false,
-                _ => return Err(Error::Invalid("invalid all-accounts flag")),
-            },
-            max_entries,
-            continuation: text(seg, paging + 1, 35)?,
-        })
-    }
-
-    /// Writes account selection, any date slots, then the paging fields.
-    fn with_dates(&self, dates: impl IntoIterator<Item = RawDeg>) -> Result<Vec<RawDeg>, Error> {
-        if self.max_entries.is_some_and(|n| !(1..=9999).contains(&n)) {
-            return Err(Error::Invalid("invalid maximum entry count"));
-        }
-        let mut groups = vec![
-            self.account.encode_kti()?,
-            group(vec![if self.all_accounts { b'J' } else { b'N' }]),
-        ];
-        groups.extend(dates);
-        groups.push(group(
-            self.max_entries
-                .map(|n| n.to_string().into_bytes())
-                .unwrap_or_default(),
-        ));
-        groups.push(text_group(self.continuation.as_deref(), 35)?);
-        Ok(groups)
-    }
-
-    /// Reads an undated inquiry.
-    fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        Self::read_at(seg, 2)
-    }
-
-    /// Writes an undated inquiry.
-    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
-        self.with_dates([])
-    }
-}
-
-impl PeriodInquiry {
-    /// Reads the date slots between account selection and pagination.
-    fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        Ok(Self {
-            inquiry: Inquiry::read_at(seg, 4)?,
-            start: read_date(seg, 2)?,
-            end: read_date(seg, 3)?,
-        })
-    }
-
-    /// Writes the date slots, preserving gaps before later fields.
-    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
-        self.inquiry
-            .with_dates([date_group(self.start)?, date_group(self.end)?])
-    }
-}
-
 /// Binds each verified identifier/version pair to exactly one body type.
 macro_rules! layouts {
     ($($variant:ident($body:ident) = ($code:literal, $version:literal);)+) => {
@@ -256,24 +66,6 @@ macro_rules! layouts {
             impl SegmentPayload for $variant {
                 const TYPE: &'static str = $code;
                 const VERSION: u16 = $version;
-                type DecodeError = Error;
-
-                fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                    super::check_reference::<Self>(seg)?;
-                    reject_binary(seg)?;
-                    $body::decode(seg).map(Self)
-                }
-
-                fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                    let mut groups = self.0.groups().map_err(|e| match e {
-                        Error::Invalid(name) => WriteError::InvalidField(name),
-                        _ => WriteError::InvalidField("transaction field"),
-                    })?;
-                    while groups.last().is_some_and(|g| matches!(g.0.as_slice(), [RawDe(b)] if b.is_empty())) {
-                        groups.pop();
-                    }
-                    seg.write_raw_body(&groups)
-                }
             }
         )+
     };

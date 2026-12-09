@@ -2,12 +2,9 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, KeyName},
-    },
+    security::hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, KeyName},
     segments::{DecodeError, Segment, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
+    serde::ser::to_body,
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -21,10 +18,7 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Writes the decoded payload under its transmitted number and reference.
-fn roundtrip<T>(wire: &[u8]) -> T
-where
-    T: SegmentPayload<DecodeError = SecurityError> + serde::Serialize + serde::de::DeserializeOwned,
-{
+fn roundtrip<T: SegmentPayload>(wire: &[u8]) -> T {
     let s = parsed(wire);
     let value = s.decode_as::<T>().expect("decode fixture");
     let start = wire.iter().position(|&b| b == b'+').expect("body");
@@ -32,19 +26,11 @@ where
         to_body(&value).expect("Serde encode"),
         &wire[start..wire.len() - 1]
     );
-    let independent: T = from_body(&s).expect("Serde decode");
-    for payload in [&value, &independent] {
-        let mut out = Vec::new();
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = match s.reference() {
-            Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
-            None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
-        }
-        .expect("write header");
-        payload.write(&mut seg).expect("write body");
-        drop(seg);
-        assert_eq!(out, wire);
-    }
+    let mut out = Vec::new();
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &value)
+        .expect("write segment");
+    assert_eq!(out, wire);
     value
 }
 
@@ -72,14 +58,7 @@ fn independent_segment_fixtures() {
     assert!(
         without_timestamp
             .decode_as::<Hkssp3>()
-            .expect("legacy")
-            .effective
-            .is_none()
-    );
-    assert!(
-        without_timestamp
-            .decode_serde_as::<Hkssp3>()
-            .expect("Serde")
+            .expect("decode absent revocation time")
             .effective
             .is_none()
     );
@@ -129,10 +108,6 @@ fn bounds_policy_repetitions() {
         ] {
             let wire = format!("HICERS:6:1:4+1+0+0+0:N:J:J:J{suffix}'");
             assert_eq!(
-                parsed(wire.as_bytes()).decode_serde_as::<Hicers1>().is_ok(),
-                count == 9
-            );
-            assert_eq!(
                 parsed(wire.as_bytes()).decode_as::<Hicers1>().is_ok(),
                 count == 9
             );
@@ -141,12 +116,8 @@ fn bounds_policy_repetitions() {
 }
 
 /// Requires a concrete decoder to reject each malformed fixture.
-fn reject<T: SegmentPayload + serde::de::DeserializeOwned>(fixtures: &[&str]) {
+fn reject<T: SegmentPayload>(fixtures: &[&str]) {
     for wire in fixtures {
-        assert!(
-            parsed(wire.as_bytes()).decode_serde_as::<T>().is_err(),
-            "Serde accepted {wire}"
-        );
         assert!(
             parsed(wire.as_bytes()).decode_as::<T>().is_err(),
             "accepted {wire}"
@@ -211,10 +182,6 @@ fn enforces_binary_limits_and_redacts_values() {
             "X".repeat(size)
         );
         assert_eq!(
-            parsed(wire.as_bytes()).decode_serde_as::<Hkisa3>().is_ok(),
-            size == 4096
-        );
-        assert_eq!(
             parsed(wire.as_bytes()).decode_as::<Hkisa3>().is_ok(),
             size == 4096
         );
@@ -223,10 +190,6 @@ fn enforces_binary_limits_and_redacts_values() {
         let wire = format!(
             "HKSAK:5:3+2+112+RAH:9+280:12345678:u:V:1:1+5:2:10:@{size}@{}:12:@3@\x01\x00\x01:13'",
             "X".repeat(size)
-        );
-        assert_eq!(
-            parsed(wire.as_bytes()).decode_serde_as::<Hksak3>().is_ok(),
-            size == 512
         );
         assert_eq!(
             parsed(wire.as_bytes()).decode_as::<Hksak3>().is_ok(),

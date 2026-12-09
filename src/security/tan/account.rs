@@ -2,43 +2,15 @@
 
 use sec::Secret;
 
-use super::{Account, SecurityError};
+use super::Account;
 use crate::{
     field::CountryCode,
-    security::{shape, text},
+    security::SecurityError,
     serde::value::{Element, Group},
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText},
-    },
+    wire::writer::WireText,
 };
 
 impl Account {
-    /// Decodes a `kti` group; an omitted group denotes no account.
-    pub(crate) fn decode(s: &ParsedSegment, g: usize) -> Result<Option<Self>, SecurityError> {
-        if s.de(g, 0).is_none() {
-            return Ok(None);
-        }
-        shape(s, g, 1, 6)?;
-        let field = |d, max| {
-            if s.de(g, d).is_none_or(<[u8]>::is_empty) && !s.is_binary(g, d) {
-                Ok(None)
-            } else {
-                text(s, g, d, max).map(|v| Some(Secret::new(v)))
-            }
-        };
-        let account = Self {
-            iban: field(0, 34)?,
-            bic: field(1, 11)?,
-            account: field(2, 30)?,
-            subaccount: field(3, 30)?,
-            country: field(4, 3)?,
-            bank: field(5, 30)?,
-        };
-        account.validate()?;
-        Ok(Some(account))
-    }
-
     /// Reads a present `kti` group, retaining interior omissions.
     pub(crate) fn from_group(group: &Group) -> Result<Self, SecurityError> {
         if !(1..=6).contains(&group.0.len()) {
@@ -116,18 +88,6 @@ impl Account {
             .map_or(0, |i| i + 1);
         fields.into_iter().take(end).map(|(field, _)| field)
     }
-
-    /// Appends a complete validated `kti` group, omitting trailing blanks.
-    pub(crate) fn write(&self, out: &mut SegmentWriter<'_>) -> Result<(), SecurityError> {
-        self.validate()?;
-        let mut group = out.deg();
-        for field in self.populated_prefix() {
-            group.de(WireText::an(
-                field.as_ref().map_or("", |v| v.reveal().as_str()),
-            )?);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -138,9 +98,9 @@ mod tests {
         serde::{de::from_body, ser::to_body, value::Body},
     };
 
-    /// Compares the account adapter with original wire decoding and canonical bytes.
+    /// Checks account dependencies, framing, and canonical field positions.
     #[test]
-    fn account_group_matches_original_codec() {
+    fn account_group_checks_layout() {
         for (fields, valid) in [
             ("IBAN:BIC", true),
             ("::A?+B::280:BANK", true),
@@ -154,13 +114,10 @@ mod tests {
                 parse_message(format!("HKTAN:1:7+{fields}'").as_bytes()).expect("parse fixture");
             let segment = &segments[0];
             let Body(groups) = from_body(segment).expect("physical body");
-            let old = Account::decode(segment, 0);
-            let new = Account::from_group(&groups[0]);
-            assert_eq!(old.is_ok(), valid);
-            assert_eq!(new.is_ok(), valid);
+            let account = Account::from_group(&groups[0]);
+            assert_eq!(account.is_ok(), valid);
             if valid {
-                let account = new.expect("valid account");
-                assert_eq!(Some(&account), old.expect("valid wire account").as_ref());
+                let account = account.expect("valid account");
                 let encoded = Body(vec![account.to_group().expect("valid account group")]);
                 assert_eq!(
                     to_body(&encoded).expect("encode body"),

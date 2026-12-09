@@ -8,7 +8,7 @@ use crate::{
         Error,
         value::{Element, Group},
     },
-    wire::writer::{DegWriter, WireText, WriteDeg, WriteError},
+    wire::writer::WireText,
 };
 
 /// User-provided authentication data (PIN and optional TAN).
@@ -84,16 +84,6 @@ impl Serialize for UserSignature {
     }
 }
 
-impl WriteDeg for UserSignature {
-    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError> {
-        deg.de(WireText::an_required(self.pin.reveal(), 99, "PIN")?);
-        if let Some(tan) = &self.tan {
-            deg.de(WireText::an_required(tan.reveal(), 99, "TAN")?);
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use ::serde::{Deserialize, Serialize};
@@ -101,10 +91,7 @@ mod tests {
     use super::UserSignature;
     use crate::{
         parse_message,
-        security::envelope::{Authentication, Hnsha2},
-        segments::SegmentPayload,
         serde::{de::from_body, ser::to_body},
-        wire::writer::MessageWriter,
     };
 
     /// Positional view of an inline PIN/TAN trailer.
@@ -118,30 +105,24 @@ mod tests {
         credentials: UserSignature,
     }
 
-    /// Compares the physical credential group with the typed legacy trailer.
+    /// Checks escaped credentials, optional TAN placement and binary rejection.
     #[test]
-    fn credential_group_matches_legacy_codec() {
-        for wire in [
-            b"HNSHA:7:2+R++p?+x'".as_slice(),
-            b"HNSHA:7:2+R++p?+x:t?:\xfc'",
+    fn credential_group_preserves_framing() {
+        for (wire, expected) in [
+            (
+                b"HNSHA:7:2+R++p?+x'".as_slice(),
+                UserSignature::pin_only("p+x"),
+            ),
+            (
+                b"HNSHA:7:2+R++p?+x:t?:\xfc'",
+                UserSignature::with_tan("p+x", "t:\u{fc}"),
+            ),
         ] {
             let segments = parse_message(wire).expect("wire fixture");
-            let old = segments[0].decode_as::<Hnsha2>().expect("legacy trailer");
-            let new = from_body::<Trailer>(&segments[0]).expect("serde trailer");
-            assert!(
-                matches!(&old.authentication, Authentication::PinTan(pin) if *pin == new.credentials)
-            );
-            let mut output = Vec::new();
-            MessageWriter::new(&mut output)
-                .append_segment("HNSHA", 7, 2, |segment| old.write(segment))
-                .expect("legacy encode");
-            let body = to_body(&new).expect("serde encode");
-            assert!(
-                output
-                    .strip_prefix(b"HNSHA:7:2")
-                    .and_then(|b| b.strip_suffix(b"'"))
-                    == Some(&body)
-            );
+            let trailer = from_body::<Trailer>(&segments[0]).expect("inline credentials");
+            assert_eq!(trailer.credentials, expected);
+            let body = to_body(&trailer).expect("encode credentials");
+            assert!(body == wire[b"HNSHA:7:2".len()..wire.len() - 1]);
         }
         for wire in [
             b"HNSHA:7:2+R++p:'".as_slice(),
@@ -149,7 +130,6 @@ mod tests {
             b"HNSHA:7:2+R++p:@1@t'",
         ] {
             let segments = parse_message(wire).expect("wire fixture");
-            assert!(segments[0].decode_as::<Hnsha2>().is_err());
             assert!(from_body::<Trailer>(&segments[0]).is_err());
         }
     }

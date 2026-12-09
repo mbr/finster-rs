@@ -8,14 +8,10 @@ use finster::{
     field::job::{JobParameters, SecurityClass},
     parse_message,
     segments::{DecodeError, SegmentPayload},
-    serde::de::from_body,
-    wire::writer::MessageWriter,
 };
 
 /// Parses a fixture and checks its header against the requested layout.
-fn decode<T: SegmentPayload<DecodeError = CatalogError>>(
-    wire: &[u8],
-) -> Result<T, DecodeError<CatalogError>> {
+fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
     parse_message(wire).expect("valid wire grammar")[0].decode_as::<T>()
 }
 
@@ -36,40 +32,22 @@ fn decodes_formals_example_with_reference() {
 type Encoder<T> = fn(&T, u16, Option<u16>) -> Result<Vec<u8>, CatalogError>;
 
 /// Verifies a four-row HKVVB-referenced GV table against its concrete codec.
-fn check_layout<T>(key: &str, encode: Encoder<T>)
-where
-    T: SegmentPayload<DecodeError = CatalogError>
-        + serde::de::DeserializeOwned
-        + serde::Serialize
-        + std::fmt::Debug
-        + PartialEq,
-{
+fn check_layout<T: SegmentPayload>(key: &str, encode: Encoder<T>) {
     let (id, version) = key.split_at(6);
     let body = format!("{id}:1:{version}:2+999+3+4");
     let wire = format!("{body}'");
     let p = decode::<T>(wire.as_bytes()).expect("valid limits");
-    let legacy = encode(&p, 1, Some(2)).expect("valid header");
-    let mut framed = Vec::new();
-    let mut writer = MessageWriter::new(&mut framed);
-    assert!(writer.write_payload(1, None, &p).is_err(), "{key}");
-    writer
-        .write_payload(1, Some(2), &p)
-        .expect("encode parameters");
-    assert_eq!(framed, legacy, "{key}");
-    assert_eq!(framed, wire.as_bytes(), "{key}");
-    let parsed = parse_message(&framed).expect("valid Serde wire");
     assert_eq!(
-        parsed[0].decode_serde_as::<T>().expect("decode parameters"),
-        p
+        encode(&p, 1, Some(2)).expect("valid header"),
+        wire.as_bytes(),
+        "{key}"
     );
     assert_eq!(encode(&p, 1, None), Err(CatalogError), "{key}");
     for invalid in [format!("{id}:1:{version}+999+3+4'"), format!("{body}+'")] {
-        let parsed = parse_message(invalid.as_bytes()).expect("valid wire syntax");
-        assert!(parsed[0].decode_serde_as::<T>().is_err(), "{invalid}");
         assert!(
             matches!(
                 decode::<T>(invalid.as_bytes()),
-                Err(DecodeError::Payload(CatalogError))
+                Err(DecodeError::Payload(_))
             ),
             "{invalid}"
         );
@@ -97,12 +75,10 @@ fn rejects_numeric_shape_domain_and_encoding_errors() {
         "1+2", "1+2+", "1+2+5", "1+4+1", "01+2+1", "1000+0+1", "@1@1+2+1", "1+2:0+1", "1+2+A",
     ] {
         let wire = format!("HIKIFS:1:2:5+{body}'");
-        let parsed = parse_message(wire.as_bytes()).expect("valid wire syntax");
-        assert!(from_body::<Hikifs2>(&parsed[0]).is_err(), "{body}");
         assert!(
             matches!(
                 decode::<Hikifs2>(wire.as_bytes()),
-                Err(DecodeError::Payload(CatalogError))
+                Err(DecodeError::Payload(_))
             ),
             "{body}"
         );

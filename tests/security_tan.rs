@@ -2,53 +2,30 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
-    },
+    security::tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
     segments::{DecodeError, Segment, SegmentPayload},
     serde::ser::to_body,
     wire::writer::MessageWriter,
 };
 use sec::Secret;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Checks whether the concrete TAN codec accepts the original fixture.
-fn accepted<T: SegmentPayload + DeserializeOwned>(wire: &[u8]) -> bool {
+fn accepted<T: SegmentPayload>(wire: &[u8]) -> bool {
     let segments = parse_message(wire).expect("lexically valid fixture");
-    let s = &segments[0];
-    let valid = s.decode_as::<T>().is_ok();
-    assert_eq!(s.decode_serde_as::<T>().is_ok(), valid);
-    valid
+    segments[0].decode_as::<T>().is_ok()
 }
 
 /// Reproduces original bytes with a specific payload and its parsed reference.
-fn roundtrip<T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned + Serialize>(
-    wire: &[u8],
-) -> T {
+fn roundtrip<T: SegmentPayload>(wire: &[u8]) -> T {
     let segments = parse_message(wire).expect("valid wire");
     let s = &segments[0];
     let payload = s.decode_as::<T>().expect("valid body");
-    let legacy_bytes = |value: &T| {
-        let mut out = vec![];
-        {
-            let mut writer = MessageWriter::new(&mut out);
-            let mut seg = match s.reference() {
-                None => writer.segment(T::TYPE, s.seg_num(), T::VERSION),
-                Some(r) => writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, r),
-            }
-            .expect("valid header");
-            value.write(&mut seg).expect("valid body");
-        }
-        out
-    };
-    assert_eq!(legacy_bytes(&payload), wire);
-    let derived = s.decode_serde_as::<T>().expect("valid serde body");
-    let start = wire.iter().position(|&b| b == b'+').expect("body");
-    let expected = &wire[start..wire.len() - 1];
-    assert_eq!(to_body(&payload).expect("encode legacy value"), expected);
-    assert_eq!(legacy_bytes(&derived), wire);
-    derived
+    let mut out = Vec::new();
+    MessageWriter::new(&mut out)
+        .write_payload(s.seg_num(), s.reference(), &payload)
+        .expect("valid segment");
+    assert_eq!(out, wire);
+    payload
 }
 
 /// Checks all process codes, interior omissions and binary reader components.
@@ -129,12 +106,6 @@ fn rejects_other_segment_types_and_versions() {
     ] {
         let segments = parse_message(wire).expect("valid wire");
         let s = &segments[0];
-        let serde_match = [
-            s.decode_serde_as::<Hktan6>().is_ok(),
-            s.decode_serde_as::<Hktan7>().is_ok(),
-            s.decode_serde_as::<Hitan6>().is_ok(),
-            s.decode_serde_as::<Hitan7>().is_ok(),
-        ];
         for (i, result) in [
             s.decode_as::<Hktan6>().map(|_| ()),
             s.decode_as::<Hktan7>().map(|_| ()),
@@ -144,7 +115,6 @@ fn rejects_other_segment_types_and_versions() {
         .into_iter()
         .enumerate()
         {
-            assert_eq!(serde_match[i], i == expected);
             if i == expected {
                 result.expect("matching layout");
             } else {
@@ -160,7 +130,11 @@ fn rejects_malformed_payloads() {
     assert!(!accepted::<Hktan6>(b"HKTAN:1:5+4'"));
     assert!(!accepted::<Hitan7>(b"HITAN:1:8+4++r+c'"));
     assert!(!accepted::<Hitan7>(b"HITANS:1:7+4'"));
-    assert!(!accepted::<Hktan6>(b"HKTAN:1:6+S++++r+N'"));
+    let status = parse_message(b"HKTAN:1:6+S++++r+N'").expect("valid syntax");
+    assert!(matches!(
+        status[0].decode_as::<Hktan6>(),
+        Err(DecodeError::Payload(_))
+    ));
     assert!(!accepted::<Hitan6>(b"HITAN:1:6:4+S++r'"));
     assert!(!accepted::<Hitan6>(b"HITAN:1:6+2++r'"));
     for wire in [

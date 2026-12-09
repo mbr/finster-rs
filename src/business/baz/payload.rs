@@ -1,21 +1,97 @@
 //! Physical groups for the file report's variable-width nested records.
 
 use ::serde::{Serialize, Serializer, ser::Error as _};
+use jiff::civil::{Date, Time};
 
-use super::{
-    Direction, FileInfo, Format, Hibaz1, Missing, Outstanding, Present, Signed, Signer, date,
-    date_string, occupied, stamp, text, time_string, valid_hash,
-};
+use super::{Direction, FileInfo, Format, Hibaz1, Missing, Outstanding, Present, Signed, Signer};
 use crate::{
-    business::{Error, institution, sal::Account},
+    business::{
+        Error, institution,
+        sal::{Account, Timestamp},
+    },
     field::{Amount, BankId},
     serde::value::{Body, Element, Group},
+    wire::writer::WireText,
 };
 
 /// Maximum text widths by file-information position; the hash is binary.
 const FILE: &[usize] = &[1, 15, 3, 1, 7, 8, 35, 8, 6, 35, 0, 8, 200];
 /// Maximum widths for signer identity and signature details.
 const SIGNATURE: &[usize] = &[3, 30, 30, 35, 1, 8, 6];
+
+/// Validates the bounds and Latin-1 repertoire of a text slot.
+fn text(s: &str, max: usize, multiline: bool) -> Result<(), Error> {
+    if s.trim_matches(' ') != s || s.chars().count() > max {
+        return Err(Error::Invalid("HIBAZ text bounds"));
+    }
+    (if multiline {
+        WireText::txt(s)
+    } else {
+        WireText::an(s)
+    })
+    .map(|_| ())
+    .map_err(|_| Error::Invalid("HIBAZ text repertoire"))
+}
+
+/// Decodes an eight-digit calendar date, rejecting invalid leap days.
+fn date(s: &str) -> Result<Date, Error> {
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Invalid("HIBAZ date width"));
+    }
+    Date::strptime("%Y%m%d", s).map_err(|_| Error::Invalid("HIBAZ date"))
+}
+
+/// Reads the local date and optional time of a nested timestamp.
+fn stamp(day: Option<&str>, time: Option<&str>) -> Result<Option<Timestamp>, Error> {
+    let Some(day) = day else {
+        return if time.is_none() {
+            Ok(None)
+        } else {
+            Err(Error::Invalid("time without date"))
+        };
+    };
+    let time = time
+        .map(|s| {
+            if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_digit()) || &s[4..] > "59" {
+                return Err(Error::Invalid("HIBAZ time"));
+            }
+            Time::strptime("%H%M%S", s).map_err(|_| Error::Invalid("HIBAZ time"))
+        })
+        .transpose()?;
+    Ok(Some(Timestamp {
+        date: date(day)?,
+        time,
+    }))
+}
+
+/// Checks the binary hash display's repertoire and wire width.
+fn valid_hash(bytes: &[u8]) -> bool {
+    (1..=512).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F' | b' '))
+}
+
+/// Returns the number of positions through the last occupied slot.
+fn occupied<T>(slots: &[Option<T>]) -> usize {
+    slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1)
+}
+
+/// Writes a date only if the year fits the unsigned wire representation.
+fn day(d: Date) -> Result<Element, Error> {
+    if d.year() < 0 {
+        return Err(Error::Invalid("HIBAZ date"));
+    }
+    Ok(Element::Text(d.strftime("%Y%m%d").to_string()))
+}
+
+/// Rejects subsecond information not representable in a wire timestamp.
+fn clock(t: Time) -> Result<Element, Error> {
+    if t.subsec_nanosecond() != 0 {
+        return Err(Error::Invalid("HIBAZ time"));
+    }
+    Ok(Element::Text(t.strftime("%H%M%S").to_string()))
+}
 
 /// Checks positional width and repertoire without collapsing omitted elements.
 fn check(g: &Group, bounds: &[usize], file: bool) -> Result<(), Error> {
@@ -81,13 +157,13 @@ impl TryFrom<Body> for Hibaz1 {
         if !format.accepts(&account) {
             return Err(Error::Invalid("HIBAZ account format"));
         }
-        let created = stamp(opt(g, 7).map(str::to_owned), opt(g, 8).map(str::to_owned))?;
+        let created = stamp(opt(g, 7), opt(g, 8))?;
         if created.is_some() && g.0.len() < 9 {
             return Err(Error::Invalid("truncated HIBAZ timestamp"));
         }
         let payment_count = opt(g, 4)
             .map(|s| {
-                if !super::digits(s, s.len()) || (s.len() > 1 && s.starts_with('0')) {
+                if !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) {
                     return Err(Error::Invalid("HIBAZ count"));
                 }
                 s.parse().map_err(|_| Error::Invalid("HIBAZ count"))
@@ -134,7 +210,7 @@ impl TryFrom<Body> for Hibaz1 {
                 present[i] = Some(Present {
                     signer,
                     action: Signed::parse(req(g, 4)?)?,
-                    signed_at: stamp(Some(req(g, 5)?.into()), opt(g, 6).map(str::to_owned))?
+                    signed_at: stamp(Some(req(g, 5)?), opt(g, 6))?
                         .ok_or(Error::Invalid("HIBAZ signature date"))?,
                 });
             } else {
@@ -192,16 +268,6 @@ impl TryFrom<&Hibaz1> for Body {
         }
         let order = Group(vec![slot(Some(&v.order_id))]);
         check(&order, &[99], false)?;
-        let day = |d| {
-            date_string(d)
-                .map(Element::Text)
-                .map_err(|_| Error::Invalid("HIBAZ date"))
-        };
-        let clock = |t| {
-            time_string(t)
-                .map(Element::Text)
-                .map_err(|_| Error::Invalid("HIBAZ time"))
-        };
         let mut file = Group(vec![
             slot(Some(f.format.code())),
             Element::Text(f.total.value.to_string()),

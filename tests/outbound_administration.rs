@@ -187,16 +187,16 @@ fn writes_quoted_initialization_requests_in_sequence() {
 #[test]
 fn invalid_initialization_text_leaves_written_segments_intact() {
     let mut out = bytes(Segment::new(2, Hksyn3::new_system_id()));
-    assert_eq!(
+    assert!(matches!(
         Segment::new(3, Hkidn2::new("12345678", "user", "bad\u{20ac}"))
             .write_to(&mut MessageWriter::new(&mut out)),
-        Err(WriteError::InvalidCharacter)
-    );
+        Err(WriteError::Payload(_))
+    ));
     assert_eq!(out, b"HKSYN:2:3+0'");
-    assert_eq!(
+    assert!(matches!(
         Segment::new(4, Hkvvb3::new("finster", "1\n2")).write_to(&mut MessageWriter::new(&mut out)),
-        Err(WriteError::InvalidCharacter)
-    );
+        Err(WriteError::Payload(_))
+    ));
     assert_eq!(out, b"HKSYN:2:3+0'");
 }
 

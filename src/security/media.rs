@@ -4,15 +4,8 @@ use sec::Secret;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
 use self::layout::Layout;
-use super::{SecurityError, groups, number, read_job, shape, text};
-use crate::{
-    field::job::JobParameters,
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WriteError},
-    },
-};
+use super::SecurityError;
+use crate::{field::job::JobParameters, segments::SegmentPayload};
 
 mod layout;
 pub mod medium;
@@ -88,13 +81,6 @@ impl Selection {
         }
     }
 
-    /// Reads the activation filter using the applicable code table.
-    fn read(s: &ParsedSegment, version: u16) -> Result<Self, SecurityError> {
-        shape(s, 0, 1, 1)?;
-        let code = number(s, 0, 0, 1)?;
-        Self::from_code(version, code)
-    }
-
     /// Interprets an activation code using its version's dictionary.
     fn from_code(version: u16, code: u32) -> Result<Self, SecurityError> {
         [Self::All, Self::Active, Self::Available]
@@ -104,65 +90,9 @@ impl Selection {
     }
 }
 
-/// Checks the direction-specific reference.
-fn reference(s: &ParsedSegment, required: bool) -> Result<(), SecurityError> {
-    if s.reference().is_some() != required {
-        return Err(SecurityError::Field("segment reference"));
-    }
-    Ok(())
-}
-
 /// Returns the permitted inventory filters for this segment version.
 fn classes(version: u16) -> &'static str {
     if version == 5 { "ALGMSB" } else { "ALGMS" }
-}
-
-/// Reads the class filter introduced in version four.
-fn read_class(s: &ParsedSegment, version: u16) -> Result<char, SecurityError> {
-    shape(s, 1, 1, 1)?;
-    text(s, 1, 0, 1)?
-        .chars()
-        .next()
-        .filter(|c| classes(version).contains(*c))
-        .ok_or(SecurityError::Field("media class"))
-}
-
-/// Reads the bank's parallel-use policy and inventory in wire order.
-fn read_inventory(
-    s: &ParsedSegment,
-    version: u16,
-) -> Result<(u16, Vec<medium::Medium>), SecurityError> {
-    groups(s, 1, 100)?;
-    shape(s, 0, 1, 1)?;
-    let usage = number(s, 0, 0, 1)?;
-    if usage > 2 {
-        return Err(SecurityError::Field("media usage"));
-    }
-    let entries = (1..100)
-        .take_while(|&g| s.deg(g).is_some())
-        .map(|g| medium::decode(s, g, version))
-        .collect::<Result<_, _>>()?;
-    Ok((usage as u16, entries))
-}
-
-/// Writes the inventory after checking version-specific field constraints.
-fn write_inventory(
-    s: &mut SegmentWriter,
-    version: u16,
-    usage: u16,
-    entries: &[medium::Medium],
-) -> Result<(), WriteError> {
-    if usage > 2 || entries.len() > 99 {
-        return Err(WriteError::InvalidField("media inventory"));
-    }
-    for entry in entries {
-        entry.validate(version)?;
-    }
-    s.deg().de(usage);
-    for entry in entries {
-        entry.write(version, &mut s.deg())?;
-    }
-    Ok(())
 }
 
 /// Bridges variable-length media layouts to the positional Serde data model.
@@ -212,28 +142,8 @@ macro_rules! inventory {
             }
         }
         impl SegmentPayload for $request {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = "HKTAB";
             const VERSION: u16 = $version;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                reference(s, false)?;
-                let count = if Self::VERSION >= 4 { 2 } else { 1 };
-                groups(s, count, count)?;
-                Ok(Self {
-                    selection: Selection::read(s, Self::VERSION)?,
-                    $($class: read_class(s, Self::VERSION)?,)?
-                })
-            }
-
-            fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-                $(if !classes(Self::VERSION).contains(self.$class) {
-                    return Err(WriteError::InvalidField("media class"));
-                })?
-                s.deg().de(self.selection.code(Self::VERSION));
-                $(s.deg().de([self.$class as u8].as_slice());)?
-                Ok(())
-            }
         }
         /// Reports the parallel-use policy and matching media.
         pub struct $reply {
@@ -254,19 +164,8 @@ macro_rules! inventory {
         }
         layout_serde!($reply);
         impl SegmentPayload for $reply {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = "HITAB";
             const VERSION: u16 = $version;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                reference(s, true)?;
-                let (usage, entries) = read_inventory(s, Self::VERSION)?;
-                Ok(Self { usage, entries })
-            }
-
-            fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-                write_inventory(s, Self::VERSION, self.usage, &self.entries)
-            }
         }
         /// Advertises limits for inventory requests.
         #[derive(Deserialize, Serialize)]
@@ -276,20 +175,8 @@ macro_rules! inventory {
             pub header: JobParameters,
         }
         impl SegmentPayload for $params {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = "HITABS";
             const VERSION: u16 = $version;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                reference(s, true)?;
-                groups(s, 3, 3)?;
-                Ok(Self { header: read_job(s)? })
-            }
-
-            fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-                self.header.write(s);
-                Ok(())
-            }
         }
     };
 }

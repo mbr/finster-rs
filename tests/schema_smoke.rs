@@ -4,30 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use finster::{
     parse_message,
-    schema::{Error, layouts},
+    schema::layouts,
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{MessageWriter, WriteError},
-    },
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 
-/// Writes one concrete table with the caller's numbering.
-type Encoder<T> = fn(&T, &mut MessageWriter<'_>, u16, Option<u16>) -> Result<(), WriteError>;
-
 /// Validates the concrete decoder and writer against one fixture's exact bytes.
-fn check<T: SegmentPayload<DecodeError = Error>>(
-    segment: &ParsedSegment,
-    wire: &str,
-    encode: Encoder<T>,
-) {
+fn check<T: SegmentPayload>(segment: &ParsedSegment, wire: &str) {
     let body = segment.decode_as::<T>().expect("valid fixture body");
     let mut bytes = Vec::new();
     let mut out = MessageWriter::new(&mut bytes);
     let wrong = segment.reference().is_none().then_some(1);
-    assert!(encode(&body, &mut out, segment.seg_num(), wrong).is_err());
-    encode(&body, &mut out, segment.seg_num(), segment.reference()).expect("valid layout");
-    assert_eq!(bytes, wire.as_bytes(), "{} v{}", T::TYPE, T::VERSION);
+    assert!(out.write_payload(segment.seg_num(), wrong, &body).is_err());
+    out.write_payload(segment.seg_num(), segment.reference(), &body)
+        .expect("valid layout");
+    assert!(bytes == wire.as_bytes(), "{} v{}", T::TYPE, T::VERSION);
 
     let tail = wire.find(['+', '\'']).expect("segment terminator");
     let wrong_header = format!(
@@ -52,7 +43,7 @@ macro_rules! smoke_layouts {
     ($($name:ident,)*) => {
         BTreeMap::from([$(
             ((layouts::$name::TYPE, layouts::$name::VERSION),
-             (|s, w| check(s, w, layouts::$name::encode)) as fn(&ParsedSegment, &str))
+             check::<layouts::$name> as fn(&ParsedSegment, &str))
         ),*])
     };
 }

@@ -2,7 +2,6 @@
 
 use finster::{
     extensions::vop::result::{Hivpp1, ResultCode, VerificationResult},
-    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 
@@ -14,12 +13,8 @@ fn round_trip(wire: &[u8]) -> Hivpp1 {
         .decode_as::<Hivpp1>()
         .expect("valid HIVPP fixture");
     let mut bytes = Vec::new();
-    payload
-        .write(
-            &mut MessageWriter::new(&mut bytes)
-                .segment_with_reference(Hivpp1::TYPE, 4, Hivpp1::VERSION, 3)
-                .expect("valid header"),
-        )
+    MessageWriter::new(&mut bytes)
+        .write_payload(4, Some(3), &payload)
         .expect("serializable fixture");
     assert_eq!(bytes, wire);
     payload

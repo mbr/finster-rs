@@ -5,18 +5,9 @@
 use jiff::civil::DateTime;
 use sec::Secret;
 
-use super::{SecurityError, groups};
-use crate::{
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WriteError},
-    },
-};
+use crate::segments::SegmentPayload;
 
 mod account;
-mod decode;
-mod encode;
 mod value;
 mod value_encode;
 
@@ -33,6 +24,19 @@ pub enum Process {
     Start,
     /// Poll a decoupled authorization.
     Status,
+}
+
+impl Process {
+    /// Returns the single-character wire representation.
+    fn code(self) -> &'static str {
+        match self {
+            Self::Hash => "1",
+            Self::Submit => "2",
+            Self::Additional => "3",
+            Self::Start => "4",
+            Self::Status => "S",
+        }
+    }
 }
 
 /// International and/or domestic account identification (`kti`).
@@ -158,9 +162,9 @@ impl ChallengeDetails {
     }
 }
 
-/// Defines a TAN payload with a fixed identifier, version and header policy.
+/// Defines a TAN payload with a fixed identifier, version and group limit.
 macro_rules! payload {
-    ($name:ident, $id:literal, $v:literal, $details:ty, $reference:literal, $groups:literal) => {
+    ($name:ident, $id:literal, $v:literal, $details:ty, $groups:literal) => {
         #[doc = concat!("Carries the `", $id, "` version ", $v, " body.")]
         #[derive(Debug)]
         pub struct $name {
@@ -205,31 +209,13 @@ macro_rules! payload {
         }
 
         impl SegmentPayload for $name {
-            type DecodeError = SecurityError;
             const TYPE: &'static str = $id;
             const VERSION: u16 = $v;
-
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                if s.reference().is_some() != $reference {
-                    return Err(SecurityError::Field("TAN header reference"));
-                }
-                groups(s, 1, $groups)?;
-                let process = decode::process(s)?;
-                let details = <$details>::decode(s)?;
-                let result = Self { process, details };
-                result.validate().map_err(SecurityError::Field)?;
-                Ok(result)
-            }
-
-            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-                self.validate().map_err(WriteError::InvalidField)?;
-                self.details.write(self.process, seg)
-            }
         }
     };
 }
 
-payload!(Hktan6, "HKTAN", 6, OrderDetails, false, 12);
-payload!(Hktan7, "HKTAN", 7, OrderDetails, false, 12);
-payload!(Hitan6, "HITAN", 6, ChallengeDetails, true, 7);
-payload!(Hitan7, "HITAN", 7, ChallengeDetails, true, 7);
+payload!(Hktan6, "HKTAN", 6, OrderDetails, 12);
+payload!(Hktan7, "HKTAN", 7, OrderDetails, 12);
+payload!(Hitan6, "HITAN", 6, ChallengeDetails, 7);
+payload!(Hitan7, "HITAN", 7, ChallengeDetails, 7);

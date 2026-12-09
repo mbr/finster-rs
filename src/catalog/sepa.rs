@@ -9,10 +9,7 @@ use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use super::CatalogError;
 use crate::{
     business::sal::Account,
-    wire::{
-        MAX_BINARY_LENGTH, ParsedSegment,
-        writer::{SegmentWriter, WireText},
-    },
+    wire::{MAX_BINARY_LENGTH, writer::WireText},
 };
 
 /// The account and ISO 20022 message submitted with a single order.
@@ -28,28 +25,30 @@ pub struct Order {
     pub document: Vec<u8>,
 }
 
-/// Checks the descriptor without silently changing its wire representation.
-fn descriptor(text: &str) -> Result<WireText<'_>, CatalogError> {
-    if text.trim_matches(' ') != text {
-        return Err(CatalogError);
-    }
-    WireText::an_required(text, 256, "SEPA descriptor").map_err(|_| CatalogError)
-}
-
 /// Enforces the order's descriptor bounds on a positional text field.
 mod descriptor_field {
-    use super::{Deserialize, Deserializer, Serializer, de, descriptor, ser};
+    use super::{CatalogError, Deserialize, Deserializer, Serializer, WireText, de, ser};
+
+    /// Checks the descriptor without silently changing its wire representation.
+    fn validate(text: &str) -> Result<(), CatalogError> {
+        if text.trim_matches(' ') != text {
+            return Err(CatalogError);
+        }
+        WireText::an_required(text, 256, "SEPA descriptor")
+            .map(|_| ())
+            .map_err(|_| CatalogError)
+    }
 
     /// Writes a validated descriptor as text.
     pub(super) fn serialize<S: Serializer>(s: &str, serializer: S) -> Result<S::Ok, S::Error> {
-        descriptor(s).map_err(ser::Error::custom)?;
+        validate(s).map_err(ser::Error::custom)?;
         serializer.serialize_str(s)
     }
 
     /// Reads a bounded descriptor without trimming or transcoding its value.
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         let s = String::deserialize(d)?;
-        descriptor(&s).map_err(de::Error::custom)?;
+        validate(&s).map_err(de::Error::custom)?;
         Ok(s)
     }
 }
@@ -78,46 +77,6 @@ mod document_field {
         let bytes = <&[u8]>::deserialize(d)?;
         validate(bytes).map_err(de::Error::custom)?;
         Ok(bytes.to_vec())
-    }
-}
-
-impl Order {
-    /// Reads an order with a text descriptor and a mandatory binary document.
-    fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        if s.de(1, 1).is_some()
-            || s.is_binary(1, 0)
-            || s.de(2, 1).is_some()
-            || !s.is_binary(2, 0)
-            || s.deg(3).is_some()
-        {
-            return Err(CatalogError);
-        }
-        let account = Account::decode_kti(s, 0).map_err(|_| CatalogError)?;
-        let bytes = s.de(1, 0).filter(|b| b.len() <= 256).ok_or(CatalogError)?;
-        let text: String = bytes.iter().copied().map(char::from).collect();
-        descriptor(&text)?;
-        let document = s.de(2, 0).filter(|b| !b.is_empty()).ok_or(CatalogError)?;
-        Ok(Self {
-            account,
-            descriptor: text,
-            document: document.to_vec(),
-        })
-    }
-
-    /// Writes the checked order without interpreting the document contents.
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
-        if !(1..=MAX_BINARY_LENGTH).contains(&self.document.len()) {
-            return Err(CatalogError);
-        }
-        let account = self.account.encode_kti().map_err(|_| CatalogError)?;
-        let descriptor = descriptor(&self.descriptor)?;
-        let mut kti = seg.deg();
-        for de in account.0 {
-            kti.de(de.0.as_slice());
-        }
-        seg.deg().de(descriptor);
-        seg.deg().de_binary(&self.document);
-        Ok(())
     }
 }
 

@@ -2,12 +2,20 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
-use super::{EnvelopeError, Hisyn4, Hnhbk3, MessageReference, SyncData, checked_number, digits};
-use crate::wire::writer::WireText;
+use super::{Hisyn4, Hnhbk3, MessageReference, SyncData};
+use crate::{serde::Error, wire::writer::WireText};
 
 /// Validates a positive message number in either direction.
 pub(super) mod msg_num {
-    use super::{Deserialize, Deserializer, Serializer, checked_number, de, ser};
+    use super::{Deserialize, Deserializer, Error, Serializer, de, ser};
+
+    /// Checks the range of a FinTS message number.
+    fn checked_number(n: u16) -> Result<u16, Error> {
+        (1..=9999)
+            .contains(&n)
+            .then_some(n)
+            .ok_or(Error::Invalid("message number"))
+    }
 
     /// Writes a validated message number.
     pub fn serialize<S: Serializer>(n: &u16, s: S) -> Result<S::Ok, S::Error> {
@@ -77,14 +85,14 @@ impl From<Hnhbk3> for Header {
 }
 
 impl TryFrom<Header> for Hnhbk3 {
-    type Error = EnvelopeError;
+    type Error = Error;
 
     fn try_from(v: Header) -> Result<Self, Self::Error> {
-        if v.protocol != 300 || v.size.len() != 12 {
-            return Err(EnvelopeError::Field("protocol version or message size"));
+        if v.protocol != 300 || v.size.len() != 12 || !v.size.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::Invalid("protocol version or message size"));
         }
         Ok(Self {
-            message_size: digits(v.size.as_bytes(), 12, "message size")?,
+            message_size: v.size.parse().map_err(|_| Error::Invalid("message size"))?,
             dialog_id: v.dialog,
             message_number: v.number,
             reference: v.reference,
@@ -118,10 +126,10 @@ struct Number(#[serde(with = "msg_num")] u16);
 struct Counter(#[serde(serialize_with = "write_counter", deserialize_with = "read_counter")] u64);
 
 /// Checks that a counter fits the protocol width.
-fn counter(value: u64) -> Result<u64, EnvelopeError> {
+fn counter(value: u64) -> Result<u64, Error> {
     (value < 10u64.pow(16))
         .then_some(value)
-        .ok_or(EnvelopeError::Field("security reference"))
+        .ok_or(Error::Invalid("security reference"))
 }
 
 /// Writes the checked decimal counter.
@@ -155,7 +163,7 @@ impl From<SyncData> for Sync {
 }
 
 impl TryFrom<Sync> for SyncData {
-    type Error = EnvelopeError;
+    type Error = Error;
 
     fn try_from(v: Sync) -> Result<Self, Self::Error> {
         match (v.system, v.number, v.signing, v.digital) {
@@ -165,7 +173,7 @@ impl TryFrom<Sync> for SyncData {
                 signing,
                 digital: digital.map(|n| n.0),
             }),
-            _ => Err(EnvelopeError::Field("inconsistent synchronization fields")),
+            _ => Err(Error::Invalid("inconsistent synchronization fields")),
         }
     }
 }

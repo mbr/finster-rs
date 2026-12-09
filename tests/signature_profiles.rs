@@ -97,10 +97,10 @@ fn quotes_and_redacts_user_credentials() {
 fn invalid_tan_leaves_message_unchanged() {
     let footer = Hnsha2::with_tan(5, "REF123", "private-pin", "bad\ntan");
     let mut out = b"previous'".to_vec();
-    assert_eq!(
+    assert!(matches!(
         footer.write_to(&mut MessageWriter::new(&mut out)),
-        Err(WriteError::InvalidCharacter)
-    );
+        Err(WriteError::Payload(_))
+    ));
     assert_eq!(out, b"previous'");
 }
 

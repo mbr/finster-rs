@@ -2,7 +2,7 @@
 
 use finster::{
     business::{
-        self, Error,
+        self,
         eue::{Destination, Handbook, Hieues2},
     },
     field::{
@@ -11,12 +11,11 @@ use finster::{
     },
     parse_message,
     segments::DecodeError,
-    serde::ser::to_body,
     wire::writer::WriteError,
 };
 
 /// Parses the fixture without discarding binary framing.
-fn decode(wire: &str) -> Result<Hieues2, DecodeError<Error>> {
+fn decode(wire: &str) -> Result<Hieues2, DecodeError> {
     let segments = parse_message(wire.as_bytes()).expect("lexical fixture");
     segments[0].decode_as()
 }
@@ -80,22 +79,6 @@ fn encode(payload: &Hieues2) -> Result<Vec<u8>, WriteError> {
 fn repeated_handbooks_have_exact_boundaries() {
     assert!(business::encode(&expected(), 5, None).is_err());
     assert_eq!(decode(&wire()).expect("valid fixture"), expected());
-    let fixture = wire();
-    let segments = parse_message(fixture.as_bytes()).expect("lexical fixture");
-    assert_eq!(
-        segments[0]
-            .decode_serde_as::<Hieues2>()
-            .expect("serde decode"),
-        expected()
-    );
-    assert_eq!(
-        to_body(&expected()).expect("serde encode"),
-        fixture
-            .strip_prefix("HIEUES:5:2:3")
-            .and_then(|s| s.strip_suffix('\''))
-            .expect("fixture body")
-            .as_bytes()
-    );
     assert_eq!(
         encode(&expected()).expect("serialize parameters"),
         wire().as_bytes()
@@ -107,30 +90,24 @@ fn repeated_handbooks_have_exact_boundaries() {
 fn handbook_list_at_latin1_width_limit() {
     let mut body = expected();
     body.handbooks[0].reporting_records = vec!["\u{e4}".repeat(14), "+".into()];
-    let legacy = encode(&body).expect("sixteen Latin-1 characters");
-    let payload = legacy
-        .strip_prefix(b"HIEUES:5:2:3")
-        .and_then(|s| s.strip_suffix(b"'"))
-        .expect("framed body");
-    assert_eq!(to_body(&body).expect("serde encode"), payload);
-    let segment = &parse_message(&legacy).expect("valid segment")[0];
-    assert_eq!(segment.decode_as::<Hieues2>().expect("legacy decode"), body);
+    let fixture = wire();
+    let (prefix, suffix) = fixture.split_once("V;W").expect("reporting records");
+    let latin1 = [prefix.as_bytes(), &[0xe4; 14], b";?+", suffix.as_bytes()].concat();
+    assert_eq!(encode(&body).expect("sixteen Latin-1 characters"), latin1);
+    let segment = &parse_message(&latin1).expect("valid fixture")[0];
     assert_eq!(
-        segment.decode_serde_as::<Hieues2>().expect("serde decode"),
+        segment.decode_as::<Hieues2>().expect("valid handbook"),
         body
     );
     body.handbooks[0].reporting_records[1].push('+');
     assert!(encode(&body).is_err());
-    assert!(to_body(&body).is_err());
 }
 
-/// Requires both decoders to reject a lexically valid segment.
+/// Requires payload or reference validation to reject a lexically valid fixture.
 fn reject(wire: &str) {
-    assert!(decode(wire).is_err(), "legacy accepted {wire}");
-    let segments = parse_message(wire.as_bytes()).expect("lexical fixture");
     assert!(
-        segments[0].decode_serde_as::<Hieues2>().is_err(),
-        "serde accepted {wire}"
+        matches!(decode(wire), Err(DecodeError::Payload(_))),
+        "accepted or misclassified {wire}"
     );
 }
 
@@ -160,7 +137,6 @@ fn never_guesses_a_boundary_or_coerces_invalid_fields() {
     ] {
         reject(&fixture.replacen(from, to, 1));
     }
-    reject(&fixture.replace("5:2:3", "5:1:3"));
     assert!(matches!(
         decode(&fixture.replace("5:2:3", "5:1:3")),
         Err(DecodeError::WrongLayout { .. })
@@ -175,12 +151,9 @@ fn invalid_typed_parameters_are_not_emitted() {
     let mut body = expected();
     body.handbooks[0].destinations.resize(100, None);
     assert!(encode(&body).is_err());
-    assert!(to_body(&body).is_err());
     body.handbooks[0].destinations.clear();
     body.handbooks[0].instruction_keys.push("10;11".into());
     assert!(encode(&body).is_err());
-    assert!(to_body(&body).is_err());
     body.handbooks.clear();
     assert!(encode(&body).is_err());
-    assert!(to_body(&body).is_err());
 }

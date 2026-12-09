@@ -2,19 +2,8 @@
 
 use std::fmt;
 
-use super::{
-    Hnshk4,
-    fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp},
-    header, policy,
-};
-use crate::{
-    security::{SecurityError, groups, shape, text},
-    segments::{SegmentPayload, shared::control_reference},
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
-};
+use super::Hnshk4;
+use crate::segments::SegmentPayload;
 
 /// Describes the digest operation. HBCI D and Secoder C.2.6 prohibit
 /// transmitting a hash parameter value.
@@ -51,99 +40,9 @@ impl fmt::Debug for Hnshk4 {
     }
 }
 
-/// Writes a required variable-width code without normalizing its digits.
-fn code(value: &str) -> Result<WireText<'_>, WriteError> {
-    WireText::an_required(value, 3, "signature code")
-}
-
 impl SegmentPayload for Hnshk4 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HNSHK";
     const VERSION: u16 = 4;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        header(s, None)?;
-        groups(s, 11, 12)?;
-        for g in [1, 2, 3, 4, 6] {
-            shape(s, g, 1, 1)?;
-        }
-        shape(s, 8, 3, 4)?;
-        if s.de(8, 3)
-            .is_some_and(|value| !value.is_empty() || s.is_binary(8, 3))
-        {
-            return Err(SecurityError::Field("hash parameter"));
-        }
-        shape(s, 9, 3, 3)?;
-        if s.de(3, 0) != Some(b"1") || s.is_binary(3, 0) {
-            return Err(SecurityError::Field("signature area"));
-        }
-        let reference = text(s, 2, 0, 14)?;
-        control_reference(&reference).map_err(|_| SecurityError::Field("control reference"))?;
-        let counter = text(s, 6, 0, 16)?;
-        if (counter.len() > 1 && counter.starts_with('0'))
-            || !counter.bytes().all(|b| b.is_ascii_digit())
-        {
-            return Err(SecurityError::Field("signature counter"));
-        }
-        let reference_number = counter
-            .parse()
-            .map_err(|_| SecurityError::Field("signature counter"))?;
-        let payload = Self {
-            profile: SecurityProfile::decode(s, 0)?,
-            function: text(s, 1, 0, 3)?,
-            control_reference: reference,
-            role: text(s, 4, 0, 3)?,
-            identification: Identification::decode(s, 5)?,
-            reference_number,
-            timestamp: Timestamp::decode(s, 7)?,
-            hash: HashAlgorithm {
-                usage: text(s, 8, 0, 3)?,
-                algorithm: text(s, 8, 1, 3)?,
-                parameter_name: text(s, 8, 2, 3)?,
-            },
-            signature: SignatureAlgorithm {
-                usage: text(s, 9, 0, 3)?,
-                algorithm: text(s, 9, 1, 3)?,
-                mode: text(s, 9, 2, 3)?,
-            },
-            key_name: KeyName::decode(s, 10)?,
-            certificate: if s.deg(11).is_some_and(|group| !group.0.is_empty()) {
-                Some(Certificate::decode(s, 11)?)
-            } else {
-                None
-            },
-        };
-        policy::signature(&payload)?;
-        Ok(payload)
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        policy::signature(self)?;
-        if self.reference_number >= 10_000_000_000_000_000 {
-            return Err(WriteError::InvalidField("signature counter"));
-        }
-        self.profile.write(seg)?;
-        seg.deg().de(code(&self.function)?);
-        seg.deg().de(control_reference(&self.control_reference)?);
-        seg.deg().de(1u16);
-        seg.deg().de(code(&self.role)?);
-        self.identification.write(seg)?;
-        seg.deg().de(self.reference_number.to_string().as_bytes());
-        self.timestamp.write(seg)?;
-        seg.deg()
-            .de(code(&self.hash.usage)?)
-            .de(code(&self.hash.algorithm)?)
-            .de(code(&self.hash.parameter_name)?);
-        seg.deg()
-            .de(code(&self.signature.usage)?)
-            .de(code(&self.signature.algorithm)?)
-            .de(code(&self.signature.mode)?);
-        self.key_name.write(seg)?;
-        if let Some(cert) = &self.certificate {
-            cert.write(seg)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -151,8 +50,7 @@ mod tests {
     use super::Hnshk4;
     use crate::{
         parse_message,
-        security::SecurityError,
-        segments::{DecodeError, SegmentPayload},
+        segments::DecodeError,
         wire::writer::{MessageWriter, WriteError},
     };
 
@@ -163,26 +61,15 @@ mod tests {
     const RAH: &[u8] = b"HNSHK:2:4+RAH:7+2+a?+b+1+3+1:@3@CID:2+9999999999999999+1:20241231:235959+1:6:1+6:10:19+280:10020030:12345:S:1:2+3:@3@+'\x80'";
 
     /// Reads a fixture through the wire lexer to retain binary framing.
-    fn decode(bytes: &[u8]) -> Result<Hnshk4, DecodeError<SecurityError>> {
+    fn decode(bytes: &[u8]) -> Result<Hnshk4, DecodeError> {
         let segments = parse_message(bytes).expect("lexically valid fixture");
-        let legacy = segments[0].decode_as();
-        let derived = crate::serde::de::from_body::<Hnshk4>(&segments[0]);
-        assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
-        legacy
+        segments[0].decode_as()
     }
 
     /// Writes the payload with a fresh segment header.
     fn encode(header: &Hnshk4) -> Result<Vec<u8>, WriteError> {
         let mut bytes = Vec::new();
-        let derived = crate::serde::ser::to_body(header);
-        let legacy =
-            MessageWriter::new(&mut bytes).append_segment("HNSHK", 2, 4, |seg| header.write(seg));
-        assert_eq!(legacy.is_ok(), derived.is_ok());
-        legacy?;
-        assert_eq!(
-            derived.expect("valid body"),
-            &bytes[b"HNSHK:2:4".len()..bytes.len() - 1]
-        );
+        MessageWriter::new(&mut bytes).write_payload(2, None, header)?;
         Ok(bytes)
     }
 
@@ -222,6 +109,25 @@ mod tests {
             ("'", "+3:@1@x+1'"),
         ] {
             assert!(decode(PIN.replace(old, new).as_bytes()).is_err(), "{new}");
+        }
+    }
+
+    #[test]
+    fn validates_optional_fields_in_signature_headers() {
+        let header = "HNSHK:2:4+RAH:7+2+REF+1+3+2::system+1+1:20240229:000001+1:6:1+6:10:19+040::Alice:S:0:1+3:@1@x'";
+        for timestamp in ["1", "1:20240229", "1:20240229:000001"] {
+            assert!(decode(header.replace("1:20240229:000001", timestamp).as_bytes()).is_ok());
+        }
+        for (valid, invalid) in [
+            ("1:20240229:000001", "1::000001"),
+            ("20240229", "20230229"),
+            ("000001", "000060"),
+            ("20240229", "@8@20240229"),
+            ("2::system", "2:@0@:system"),
+            ("2::system", "2:card"),
+            ("3:@1@x", "3:certificate"),
+        ] {
+            assert!(decode(header.replace(valid, invalid).as_bytes()).is_err());
         }
     }
 

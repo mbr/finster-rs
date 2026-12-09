@@ -1,7 +1,7 @@
-//! Differential checks for institution and domestic account group shapes.
+//! Checks institution and domestic account groups in their enclosing segments.
 
 use finster::{
-    business::{encode, sal::Hksal6},
+    business::sal::Hksal6,
     field::{BankId, NationalAccount},
     parse_message,
     schema::layouts::Hkfrd2,
@@ -20,31 +20,35 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
 
 /// The shared bank shape preserves country digits and does not impose a BLZ profile.
 #[test]
-fn bank_group_matches_generated_codec() {
+fn bank_group_in_institution_request() {
     for body in [b"+028:00?+\xe4".as_slice(), b"+280"] {
         let wire = [b"HKFRD:1:2", body, b"'"].concat();
         let segment = parsed(&wire);
-        let legacy = segment.decode_as::<Hkfrd2>().expect("legacy bank");
+        let request = segment.decode_as::<Hkfrd2>().expect("institution request");
         let mut bytes = Vec::new();
-        legacy
-            .encode(&mut MessageWriter::new(&mut bytes), 1, None)
-            .expect("legacy writer");
+        MessageWriter::new(&mut bytes)
+            .write_payload(1, None, &request)
+            .expect("write institution request");
         assert_eq!(bytes, wire);
-        let bank = (legacy.kreditinstitutskennung.expect("present bank"),);
+        let bank = (request.kreditinstitutskennung.expect("present bank"),);
         assert_eq!(to_body(&bank).expect("bank group"), body);
         assert_eq!(from_body::<(BankId,)>(&segment), Ok(bank));
     }
 }
 
-/// Checks flattening, interior omissions and shortened tails against the SAL codec.
+/// Checks flattening, interior omissions, and shortened tails in a balance enquiry.
 #[test]
-fn national_group_matches_balance_enquiry() {
+fn national_group_in_balance_enquiry() {
     for body in [b"+001::280:00123456+N".as_slice(), b"+00?:1:0?+2:028+J"] {
         let wire = [b"HKSAL:1:6", body, b"'"].concat();
         let segment = parsed(&wire);
-        let legacy = segment.decode_as::<Hksal6>().expect("legacy account");
-        assert_eq!(encode(&legacy, 1, None).expect("legacy writer"), wire);
-        let fields = (legacy.account, legacy.all_accounts);
+        let enquiry = segment.decode_as::<Hksal6>().expect("balance enquiry");
+        let mut bytes = Vec::new();
+        MessageWriter::new(&mut bytes)
+            .write_payload(1, None, &enquiry)
+            .expect("write balance enquiry");
+        assert_eq!(bytes, wire);
+        let fields = (enquiry.account, enquiry.all_accounts);
         assert_eq!(to_body(&fields).expect("account group"), body);
         assert_eq!(from_body::<(NationalAccount, bool)>(&segment), Ok(fields));
     }

@@ -29,11 +29,7 @@ impl Serialize for Blob<'_> {
 
 impl Serialize for Hkazs1 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (_, version) = self.profile.fields().map_err(S::Error::custom)?;
-        let method = match self.profile {
-            Profile::Rdh(_) => "RDH",
-            Profile::Rah(_) => "RAH",
-        };
+        let (method, version) = self.profile.fields().map_err(S::Error::custom)?;
         let control = self.control_reference.reveal();
         WireText::an_required(control, 14, "control reference").map_err(S::Error::custom)?;
         if let Some(token) = &self.continuation {

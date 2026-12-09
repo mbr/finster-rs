@@ -2,13 +2,12 @@
 
 use finster::{
     business::{
-        Error,
         binary::Hikaz7,
-        encode,
         sal::{Hisal7, Hisals8, Hksal7},
     },
     parse_message,
     segments::DecodeError,
+    wire::writer::MessageWriter,
 };
 
 /// Distinguishes invalid fields from a mismatched segment ID or version.
@@ -21,7 +20,7 @@ fn distinguishes_malformed_from_wrong_layout() {
             .expect("three segments");
     assert!(matches!(
         invalid.decode_as::<Hisals8>(),
-        Err(DecodeError::Payload(Error::Invalid(_)))
+        Err(DecodeError::Payload(_))
     ));
     for seg in [version, id] {
         assert!(matches!(
@@ -31,25 +30,16 @@ fn distinguishes_malformed_from_wrong_layout() {
     }
 }
 
-/// Checks layout and reference before decoding an otherwise valid body.
+/// Rejects missing reply references and unexpected request references.
 #[test]
-fn serde_checks_business_headers() {
-    let [reply, missing, version, id, unexpected]: [_; 5] = parse_message(
-        b"HISALS:1:8:1+1+2+1+J'HISALS:1:8+1+2+1+J'HISALS:1:7:1+1+2+1+J'HIXXX:1:8:1+1+2+1+J'HKSAL:2:7:1+DE89370400440532013000:COBADEFFXXX+N'",
-    )
-    .expect("valid framing")
-    .try_into()
-    .expect("five segments");
-    assert_eq!(
-        reply.decode_as::<Hisals8>().expect("legacy reply"),
-        reply.decode_serde_as::<Hisals8>().expect("serde reply"),
-    );
-    for seg in [missing, version, id] {
-        assert!(seg.decode_as::<Hisals8>().is_err());
-        assert!(seg.decode_serde_as::<Hisals8>().is_err());
-    }
+fn checks_business_references() {
+    let [missing, unexpected]: [_; 2] =
+        parse_message(b"HISALS:1:8+1+2+1+J'HKSAL:2:7:1+DE89370400440532013000:COBADEFFXXX+N'")
+            .expect("valid framing")
+            .try_into()
+            .expect("two segments");
+    assert!(missing.decode_as::<Hisals8>().is_err());
     assert!(unexpected.decode_as::<Hksal7>().is_err());
-    assert!(unexpected.decode_serde_as::<Hksal7>().is_err());
 }
 
 /// Preserves binary framing and escaped text when re-encoding typed payloads.
@@ -60,19 +50,21 @@ fn typed_segments_preserve_mixed_framing() {
         .expect("valid segments")
         .try_into()
         .expect("two segments");
-    let mut result = encode(
-        &balance.decode_as::<Hisal7>().expect("balance"),
-        balance.seg_num(),
-        balance.reference(),
-    )
-    .expect("valid balance");
-    result.extend(
-        encode(
-            &statements.decode_as::<Hikaz7>().expect("statements"),
+    let mut result = Vec::new();
+    let mut writer = MessageWriter::new(&mut result);
+    writer
+        .write_payload(
+            balance.seg_num(),
+            balance.reference(),
+            &balance.decode_as::<Hisal7>().expect("balance"),
+        )
+        .expect("valid balance");
+    writer
+        .write_payload(
             statements.seg_num(),
             statements.reference(),
+            &statements.decode_as::<Hikaz7>().expect("statements"),
         )
-        .expect("valid statements"),
-    );
+        .expect("valid statements");
     assert_eq!(result, wire);
 }

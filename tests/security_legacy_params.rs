@@ -3,18 +3,13 @@
 
 use finster::{
     parse_message,
-    security::{
-        SecurityError,
-        legacy_params::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
-    },
+    security::legacy_params::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
     segments::{DecodeError, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
     },
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 /// First archived layout with the bank signature code and an empty list count.
 const V1: &str = "HITANS:7:1:3+1+1+0+J:N:0:2:900:2:INDEX:Index:6:1:TAN:256::J:J'";
@@ -39,24 +34,16 @@ fn parse(wire: &str) -> ParsedSegment {
 /// Writes a parameter body under a referenced response header.
 fn encode<T: SegmentPayload>(body: &T) -> Result<Vec<u8>, WriteError> {
     let mut bytes = Vec::new();
-    body.write(
-        &mut MessageWriter::new(&mut bytes)
-            .segment_with_reference(T::TYPE, 7, T::VERSION, 3)
-            .expect("valid header"),
-    )?;
+    MessageWriter::new(&mut bytes).write_payload(7, Some(3), body)?;
     Ok(bytes)
 }
 
 /// Checks that a layout accepts only its own referenced header and wire image.
-fn fixture<T>(wire: &str) -> T
-where
-    T: SegmentPayload<DecodeError = SecurityError> + Serialize + DeserializeOwned + PartialEq,
-{
+fn fixture<T: SegmentPayload>(wire: &str) -> T {
     for wrong in [
         wire.replace("HITANS", "HITAN"),
         wire.replacen(&format!(":7:{}:", T::VERSION), ":7:6:", 1),
     ] {
-        assert!(parse(&wrong).decode_serde_as::<T>().is_err());
         assert!(matches!(
             parse(&wrong).decode_as::<T>(),
             Err(DecodeError::WrongLayout { .. })
@@ -64,31 +51,13 @@ where
     }
     for replacement in ["+", ":+"] {
         let missing = parse(&wire.replacen(":3+", replacement, 1));
-        assert!(missing.decode_serde_as::<T>().is_err());
         assert!(matches!(
             missing.decode_as::<T>(),
-            Err(DecodeError::Payload(SecurityError::Field(
-                "segment reference"
-            )))
+            Err(DecodeError::Payload(_))
         ));
     }
     let body = parse(wire).decode_as::<T>().expect("valid schema");
-    let legacy = encode(&body).expect("valid body");
-    assert_eq!(legacy, wire.as_bytes());
-    let decoded = parse_message(&legacy).expect("legacy framing")[0]
-        .decode_serde_as::<T>()
-        .expect("Serde reads legacy output");
-    assert!(decoded == body);
-    let encoded = to_body(&decoded).expect("Serde writes advertisement");
-    let header = format!("HITANS:7:{}:3", T::VERSION);
-    let framed = [header.as_bytes(), encoded.as_slice(), b"'"].concat();
-    assert_eq!(framed, legacy);
-    assert!(
-        parse_message(&framed).expect("Serde framing")[0]
-            .decode_as::<T>()
-            .expect("legacy reads Serde output")
-            == decoded
-    );
+    assert_eq!(encode(&body).expect("valid body"), wire.as_bytes());
     body
 }
 
@@ -124,14 +93,10 @@ fn archived_layouts_match_independent_wire_images() {
 }
 
 /// Checks schema rejection after successful wire framing.
-fn rejects<T: SegmentPayload<DecodeError = SecurityError> + DeserializeOwned>(wires: &[String]) {
+fn rejects<T: SegmentPayload>(wires: &[String]) {
     for wire in wires {
-        assert!(from_body::<T>(&parse(wire)).is_err(), "{wire}");
         assert!(
-            matches!(
-                parse(wire).decode_as::<T>(),
-                Err(DecodeError::Payload(SecurityError::Field(_)))
-            ),
+            matches!(parse(wire).decode_as::<T>(), Err(DecodeError::Payload(_))),
             "{wire}"
         );
     }
@@ -183,25 +148,24 @@ fn canonicalizes_trailing_empty_without_losing_latin1() {
     wire[label] = 0xe4;
     let segment = parse_message(&wire).expect("wire");
     let body = segment[0].decode_as::<Hitans5>().expect("optional empty");
-    let decoded: Hitans5 = from_body(&segment[0]).expect("Serde optional empty");
-    assert!(body == decoded);
     assert_eq!(body.methods[0].display.name, "\u{e4}");
     wire.remove(wire.len() - 2);
     assert_eq!(encode(&body).expect("valid body"), wire);
-    assert_eq!(
-        to_body(&decoded).expect("Serde canonical body"),
-        &wire[b"HITANS:7:5:3".len()..wire.len() - 1]
-    );
 }
 
-/// Compares rejection of invalid constructed values without parsing wire bytes.
-fn rejects_value<T: SegmentPayload + Serialize>(value: T) {
-    assert!(encode(&value).is_err());
-    assert!(to_body(&value).is_err());
+/// Checks that invalid advertisements leave prior segments intact.
+fn rejects_value<T: SegmentPayload>(value: T) {
+    let mut bytes = V1.as_bytes().to_vec();
+    assert!(
+        MessageWriter::new(&mut bytes)
+            .write_payload(7, Some(3), &value)
+            .is_err()
+    );
+    assert_eq!(bytes, V1.as_bytes());
 }
 
 #[test]
-fn invalid_constructed_advertisements_fail_both_encoders() {
+fn rejects_invalid_constructed_advertisements() {
     let mut first = fixture::<Hitans1>(V1);
     first.signature = 1;
     rejects_value(first);
@@ -226,9 +190,5 @@ fn enforces_record_count_and_rejects_invalid_writes() {
     rejects::<Hitans1>(&[format!("{prefix}{records}:900:2:IDX:Index:6:1:TAN:6::N:N'")]);
     let mut body = parse(V5).decode_as::<Hitans5>().expect("valid fixture");
     body.methods[0].active_media = Some(10);
-    assert!(to_body(&body).is_err());
-    assert!(matches!(
-        encode(&body),
-        Err(WriteError::InvalidField("parameter number"))
-    ));
+    rejects_value(body);
 }

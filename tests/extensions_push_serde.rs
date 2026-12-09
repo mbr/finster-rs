@@ -1,4 +1,4 @@
-//! Checks push registration Serde schemas against the original wire codec.
+//! Checks canonical push registration segments and field validation.
 
 #[path = "extensions/fixture.rs"]
 mod fixture;
@@ -10,31 +10,12 @@ use finster::{
     },
     segments::SegmentPayload,
     serde::{de::from_body, ser::to_body},
-    wire::writer::{MessageWriter, WriteError},
+    wire::writer::MessageWriter,
 };
 use fixture::parsed;
-use serde::{Serialize, de::DeserializeOwned};
 
-/// Encodes either decoded value with the original codec under the test header.
-fn legacy<T: SegmentPayload>(v: &T, reference: Option<u16>) -> Result<Vec<u8>, WriteError> {
-    let mut bytes = Vec::new();
-    {
-        let mut writer = MessageWriter::new(&mut bytes);
-        let mut segment = match reference {
-            None => writer.segment(T::TYPE, 4, T::VERSION),
-            Some(r) => writer.segment_with_reference(T::TYPE, 4, T::VERSION, r),
-        }?;
-        v.write(&mut segment)?;
-    }
-    Ok(bytes)
-}
-
-/// Crosses both decoders with both encoders and compares exact canonical bytes.
-fn parity<T: SegmentPayload<DecodeError = WriteError> + Serialize + DeserializeOwned>(
-    reference: bool,
-    input: &[u8],
-    canonical: &[u8],
-) -> T {
+/// Decodes possibly unshortened groups and checks the exact canonical segment.
+fn fixture<T: SegmentPayload>(reference: bool, input: &[u8], canonical: &[u8]) -> T {
     let header = format!("{}:4:{}", T::TYPE, T::VERSION);
     let wire = [
         header.as_bytes(),
@@ -43,11 +24,7 @@ fn parity<T: SegmentPayload<DecodeError = WriteError> + Serialize + DeserializeO
         b"'",
     ]
     .concat();
-    let segment = parsed(&wire);
-    let old = segment.decode_as::<T>().expect("valid legacy payload");
-    let new = segment
-        .decode_serde_as::<T>()
-        .expect("valid derived payload");
+    let payload = parsed(&wire).decode_as::<T>().expect("valid push segment");
     let expected = [
         header.as_bytes(),
         if reference { b":2" } else { b"" },
@@ -55,24 +32,25 @@ fn parity<T: SegmentPayload<DecodeError = WriteError> + Serialize + DeserializeO
         b"'",
     ]
     .concat();
-    let reference = reference.then_some(2);
-    for value in [&old, &new] {
-        assert_eq!(to_body(value).expect("derived encode"), canonical);
-        assert_eq!(legacy(value, reference).expect("legacy encode"), expected);
-        let mut bytes = Vec::new();
-        MessageWriter::new(&mut bytes)
-            .write_payload(4, reference, value)
-            .expect("derived segment");
-        assert_eq!(bytes, expected);
-    }
-    new
+    let mut bytes = Vec::new();
+    MessageWriter::new(&mut bytes)
+        .write_payload(4, reference.then_some(2), &payload)
+        .expect("valid push payload");
+    assert_eq!(bytes, expected);
+    payload
 }
 
 /// Exercises all registration, listing, removal and parameter schemas.
 #[test]
 fn exact_push_bodies() {
     let fields = b"+Ledger?+Desk+2.3+M\xfcller+Office";
-    let product = parity::<Hiprb1>(true, fields, fields).product;
+    let product = Product {
+        name: "Ledger+Desk".into(),
+        version: "2.3".into(),
+        manufacturer: "M\u{fc}ller".into(),
+        system_name: "Office".into(),
+    };
+    assert_eq!(fixture::<Hiprb1>(true, fields, fields).product, product);
     assert_eq!(to_body(&product).expect("product encode"), fields);
     assert_eq!(
         from_body::<Product>(&parsed(&[b"HIPRB:4:1".as_slice(), fields, b"'"].concat()))
@@ -81,7 +59,7 @@ fn exact_push_bodies() {
     );
     let reg = [fields.as_slice(), b"+INFO+HKISS"].concat();
     assert_eq!(
-        parity::<Hkpur1>(false, &[reg.as_slice(), b"++"].concat(), &reg).product,
+        fixture::<Hkpur1>(false, &[reg.as_slice(), b"++"].concat(), &reg).product,
         product
     );
     for body in [
@@ -89,15 +67,15 @@ fn exact_push_bodies() {
         b"+tok??en++INFO",
         b"+tok??en+20280229+HKISS",
     ] {
-        let reply = parity::<Hipur1>(true, body, body);
+        let reply = fixture::<Hipur1>(true, body, body);
         assert_eq!(reply.token.reveal(), "tok?en");
         assert!(matches!(
-            parity::<Hipua1>(false, body, body),
+            fixture::<Hipua1>(false, body, body),
             Hipua1::Registered(_)
         ));
     }
     assert!(matches!(
-        parity::<Hipua1>(true, b"+++", b""),
+        fixture::<Hipua1>(true, b"+++", b""),
         Hipua1::Deregistered
     ));
     for body in [
@@ -105,34 +83,29 @@ fn exact_push_bodies() {
         b"+t++++Office",
         b"+t+Desk+2+Vendor+Office",
     ] {
-        parity::<Hkpua1>(false, body, body);
+        fixture::<Hkpua1>(false, body, body);
     }
     for body in [b"".as_slice(), b"++cont?'4", b"+9999", b"+1+resume"] {
-        parity::<Hkprb1>(false, body, body);
+        fixture::<Hkprb1>(false, body, body);
     }
-    parity::<Hkprl1>(true, b"+Office", b"+Office");
-    parity::<Hipuas1>(false, b"+999+3+4", b"+999+3+4");
-    parity::<Hiprls1>(true, b"+0+0+0", b"+0+0+0");
-    parity::<Hiprbs1>(true, b"+1+2+3+N", b"+1+2+3+N");
+    fixture::<Hkprl1>(true, b"+Office", b"+Office");
+    fixture::<Hipuas1>(false, b"+999+3+4", b"+999+3+4");
+    fixture::<Hiprls1>(true, b"+0+0+0", b"+0+0+0");
+    fixture::<Hiprbs1>(true, b"+1+2+3+N", b"+1+2+3+N");
     let body = b"+999+3+4+wss?://endpoint/push:99:J:INFO:HKISS";
-    parity::<Hipurs1>(true, &[body.as_slice(), b"::"].concat(), body);
-    parity::<Hipurs1>(
+    fixture::<Hipurs1>(true, &[body.as_slice(), b"::"].concat(), body);
+    fixture::<Hipurs1>(
         false,
         b"+0+0+0+https?://endpoint:1:N",
         b"+0+0+0+https?://endpoint:1:N",
     );
 }
 
-/// Requires matching rejection without comparing error text or exposing tokens.
-fn invalid<T: SegmentPayload<DecodeError = WriteError> + DeserializeOwned>(wire: &[u8]) {
-    let segment = parsed(wire);
+/// Checks rejection without logging the rejected field values.
+fn invalid<T: SegmentPayload>(wire: &[u8]) {
     assert!(
-        segment.decode_as::<T>().is_err(),
-        "legacy accepted invalid fixture"
-    );
-    assert!(
-        segment.decode_serde_as::<T>().is_err(),
-        "serde accepted invalid fixture"
+        parsed(wire).decode_as::<T>().is_err(),
+        "accepted invalid fixture"
     );
 }
 
@@ -197,14 +170,19 @@ fn outbound_push_constraints() {
     for _ in 0..99 {
         wire.extend_from_slice(b"+INFO");
     }
-    let mut request = parity::<Hkpur1>(false, &wire, &wire);
+    let mut request = fixture::<Hkpur1>(false, &wire, &wire);
     request.product.name = " A ".into();
-    assert_eq!(to_body(&request).expect("trim padded name"), wire);
+    let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
+    writer
+        .write_payload(4, None, &request)
+        .expect("trim padded name");
     request.services.push("INFO".into());
-    assert!(to_body(&request).is_err() && legacy(&request, None).is_err());
+    assert!(writer.write_payload(4, None, &request).is_err());
     invalid::<Hkpur1>(&[b"HKPUR:4:1".as_slice(), &wire, b"+'"].concat());
     for bad in [" ".into(), "x".repeat(33), "\u{100}".into()] {
         let value = Hkprl1 { system_name: bad };
-        assert!(to_body(&value).is_err() && legacy(&value, None).is_err());
+        assert!(writer.write_payload(4, None, &value).is_err());
     }
+    assert_eq!(bytes, [b"HKPUR:4:1".as_slice(), &wire, b"'"].concat());
 }

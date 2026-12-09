@@ -6,21 +6,17 @@ use finster::{
     extensions::vop::parameters::{Hivoos1, Hivpas1, Hivpps1, ReportDelivery},
     field::job::{JobParameters, SecurityClass},
     segments::SegmentPayload,
-    wire::writer::{MessageWriter, WriteError},
+    wire::writer::MessageWriter,
 };
 
 use super::fixture::parsed;
 
 /// Compares the typed payload and its wire image independently.
-fn fixture<T: SegmentPayload<DecodeError = WriteError> + Debug + Eq>(value: T, wire: &[u8]) {
+fn fixture<T: SegmentPayload + Debug + Eq>(value: T, wire: &[u8]) {
     assert_eq!(parsed(wire).decode_as::<T>().expect("valid fixture"), value);
     let mut bytes = Vec::new();
-    value
-        .write(
-            &mut MessageWriter::new(&mut bytes)
-                .segment_with_reference(T::TYPE, 2, T::VERSION, 1)
-                .expect("valid header"),
-        )
+    MessageWriter::new(&mut bytes)
+        .write_payload(2, Some(1), &value)
         .expect("valid parameters");
     assert_eq!(bytes, wire);
 }

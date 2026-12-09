@@ -5,7 +5,7 @@
 //! `HIFDLS:2` example in Formals has no such parameter group. All supported
 //! chapter C parameter tables name `HKVVB` as the reference segment.
 
-use std::{fmt, slice::Iter};
+use std::fmt;
 
 use ::serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -14,102 +14,15 @@ use ::serde::{
 };
 
 use super::CatalogError;
-use crate::{
-    field::job::{JobParameters, SecurityClass},
-    wire::{
-        ParsedSegment, RawDe,
-        writer::{DegWriter, SegmentWriter},
-    },
-};
-
-/// Reads or writes consecutive fields of a business-specific parameter DEG.
-trait Fields: Sized {
-    /// Consumes the elements belonging to this value.
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError>;
-    /// Validates and emits the corresponding elements.
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError>;
-}
-
-impl Fields for bool {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        match input.next().map(|d| d.0.as_slice()) {
-            Some(b"J") => Ok(true),
-            Some(b"N") => Ok(false),
-            _ => Err(CatalogError),
-        }
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        out.de(if *self {
-            b"J".as_slice()
-        } else {
-            b"N".as_slice()
-        });
-        Ok(())
-    }
-}
-
-/// Parses the canonical `num` representation for fields up to four digits.
-fn num(d: &RawDe, min: u16, max: u16) -> Result<u16, CatalogError> {
-    let b = d.0.as_slice();
-    if !(1..=4).contains(&b.len())
-        || (b.len() > 1 && b[0] == b'0')
-        || !b.iter().all(u8::is_ascii_digit)
-    {
-        return Err(CatalogError);
-    }
-    let n = b.iter().fold(0, |v, c| v * 10 + u16::from(c - b'0'));
-    (min..=max).contains(&n).then_some(n).ok_or(CatalogError)
-}
+use crate::field::job::{JobParameters, SecurityClass};
 
 /// A positive retention period of at most four digits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RetentionDays(pub u16);
 
-impl Fields for RetentionDays {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        Ok(Self(num(input.next().ok_or(CatalogError)?, 1, 9999)?))
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        if !(1..=9999).contains(&self.0) {
-            return Err(CatalogError);
-        }
-        out.de(self.0);
-        Ok(())
-    }
-}
-
-/// Accepts shortened and unshortened omissions of a trailing field.
-impl<T: Fields> Fields for Option<T> {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        if input.as_slice().first().is_some_and(|d| d.0.is_empty()) {
-            input.next();
-            return Ok(None);
-        }
-        (input.len() != 0).then(|| T::read(input)).transpose()
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        if let Some(value) = self {
-            value.write(out)?;
-        }
-        Ok(())
-    }
-}
-
 /// Number of days into the past for which order history is available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HistoryDays(pub u16);
-impl Fields for HistoryDays {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        Ok(Self(num(input.next().ok_or(CatalogError)?, 0, 999)?))
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        if self.0 > 999 {
-            return Err(CatalogError);
-        }
-        out.de(self.0);
-        Ok(())
-    }
-}
 
 /// Order inquiry restrictions; an empty query list means unrestricted.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,45 +32,6 @@ pub struct InquiryLimits {
     /// Status query codes accepted by the bank.
     pub permitted_queries: Vec<u8>,
 }
-impl Fields for InquiryLimits {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        let lookback_days = match input.next() {
-            None => None,
-            Some(d) if d.0.is_empty() => None,
-            Some(d) => Some(num(d, 2, 999)?),
-        };
-        if input.len() > 99 {
-            return Err(CatalogError);
-        }
-        while input.as_slice().last().is_some_and(|d| d.0.is_empty()) {
-            input.next_back();
-        }
-        let permitted_queries = input
-            .map(|d| Ok(num(d, 0, 99)? as u8))
-            .collect::<Result<_, CatalogError>>()?;
-        Ok(Self {
-            lookback_days,
-            permitted_queries,
-        })
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        if self.permitted_queries.len() > 99 || self.permitted_queries.iter().any(|&v| v > 99) {
-            return Err(CatalogError);
-        }
-        if let Some(n) = self.lookback_days {
-            if !(2..=999).contains(&n) {
-                return Err(CatalogError);
-            }
-            out.de(n);
-        } else if !self.permitted_queries.is_empty() {
-            out.de(b"".as_slice());
-        }
-        for &q in &self.permitted_queries {
-            out.de(u16::from(q));
-        }
-        Ok(())
-    }
-}
 
 /// Inclusive scheduling window, in calendar days before execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,23 +40,6 @@ pub struct LeadTime {
     pub minimum_days: u16,
     /// Maximum advance notice.
     pub maximum_days: u16,
-}
-impl Fields for LeadTime {
-    fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-        let minimum_days = num(input.next().ok_or(CatalogError)?, 0, 9999)?;
-        let maximum_days = num(input.next().ok_or(CatalogError)?, minimum_days, 9999)?;
-        Ok(Self {
-            minimum_days,
-            maximum_days,
-        })
-    }
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-        if self.minimum_days > self.maximum_days || self.maximum_days > 9999 {
-            return Err(CatalogError);
-        }
-        out.de(self.minimum_days).de(self.maximum_days);
-        Ok(())
-    }
 }
 
 /// Checks a bounded scalar before either emitting or accepting it.
@@ -211,81 +68,73 @@ macro_rules! bounded_days {
 bounded_days!(RetentionDays, 1..=9999);
 bounded_days!(HistoryDays, 0..=999);
 
-/// Defines named parameter groups from their ordered chapter D fields.
-macro_rules! groups {
-    ($($(#[$doc:meta])* $name:ident { $($(#[$desc:meta])* $field:ident: $ty:ty),+ });+ $(;)?) => {$(
-        $(#[$doc])* #[derive(Clone, Debug, Eq, PartialEq)]
-        pub struct $name { $($(#[$desc])* pub $field: $ty),+ }
-        impl Fields for $name {
-            fn read(input: &mut Iter<'_, RawDe>) -> Result<Self, CatalogError> {
-                Ok(Self { $($field: Fields::read(input)?),+ })
-            }
-            fn write(&self, out: &mut DegWriter<'_>) -> Result<(), CatalogError> {
-                $(self.$field.write(out)?;)+ Ok(())
-            }
-        }
-    )+};
+/// Order display or status query parameters.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Inquiry {
+    /// Whether selection can be limited to the customer's own orders.
+    pub own_orders_selectable: bool,
+    /// Historical and status restrictions.
+    pub limits: InquiryLimits,
 }
 
-groups! {
-    /// Order display or status query parameters.
-    Inquiry {
-        /// Whether selection can be limited to the customer's own orders.
-        own_orders_selectable: bool,
-        /// Historical and status restrictions.
-        limits: InquiryLimits
-    };
-    /// Order status with optional order information on request.
-    StatusInquiry {
-        /// Whether selection can be limited to the customer's own orders.
-        own_orders_selectable: bool,
-        /// Whether the customer may request order information.
-        permits_order_information: bool,
-        /// Historical and status restrictions.
-        limits: InquiryLimits
-    };
-    /// Securities order history parameters.
-    #[derive(Deserialize, Serialize)]
-    OrderHistory {
-        /// Whether selection can be limited to the customer's own orders.
-        own_orders_selectable: bool,
-        /// Advertised history window.
-        lookback_days: Option<HistoryDays>
-    };
-    /// Document list parameters.
-    #[derive(Deserialize, Serialize)]
-    DocumentList {
-        /// Whether an entry count may be specified.
-        permits_entry_limit: bool,
-        /// Advertised retention window.
-        retention_days: Option<RetentionDays>
-    };
-    /// Parameters for the list of disputable SEPA debits.
-    #[derive(Deserialize, Serialize)]
-    DisputableDebits {
-        /// Whether an entry count may be specified.
-        permits_entry_limit: bool,
-        /// Whether a date range may be specified.
-        permits_date_range: bool,
-        /// Number of days for which debits are retained.
-        retention_days: RetentionDays
-    };
-    /// Deletion of a standing prepaid-card load order.
-    PrepaidDeletion {
-        /// Number of days before execution that deletion can be ordered.
-        lead_time: LeadTime,
-        /// Whether deletion can be scheduled.
-        permits_scheduled_deletion: bool
-    };
-    /// Deletion of a SEPA standing order.
-    SepaDeletion {
-        /// Number of days before execution that deletion can be ordered.
-        lead_time: LeadTime,
-        /// Whether deletion can be scheduled.
-        permits_scheduled_deletion: bool,
-        /// Whether order details must accompany the request.
-        requires_order_data: bool
-    };
+/// Order status with optional order information on request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatusInquiry {
+    /// Whether selection can be limited to the customer's own orders.
+    pub own_orders_selectable: bool,
+    /// Whether the customer may request order information.
+    pub permits_order_information: bool,
+    /// Historical and status restrictions.
+    pub limits: InquiryLimits,
+}
+
+/// Securities order history parameters.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OrderHistory {
+    /// Whether selection can be limited to the customer's own orders.
+    pub own_orders_selectable: bool,
+    /// Advertised history window.
+    pub lookback_days: Option<HistoryDays>,
+}
+
+/// Document list parameters.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DocumentList {
+    /// Whether an entry count may be specified.
+    pub permits_entry_limit: bool,
+    /// Advertised retention window.
+    pub retention_days: Option<RetentionDays>,
+}
+
+/// Parameters for the list of disputable SEPA debits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DisputableDebits {
+    /// Whether an entry count may be specified.
+    pub permits_entry_limit: bool,
+    /// Whether a date range may be specified.
+    pub permits_date_range: bool,
+    /// Number of days for which debits are retained.
+    pub retention_days: RetentionDays,
+}
+
+/// Deletion of a standing prepaid-card load order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PrepaidDeletion {
+    /// Number of days before execution that deletion can be ordered.
+    pub lead_time: LeadTime,
+    /// Whether deletion can be scheduled.
+    pub permits_scheduled_deletion: bool,
+}
+
+/// Deletion of a SEPA standing order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SepaDeletion {
+    /// Number of days before execution that deletion can be ordered.
+    pub lead_time: LeadTime,
+    /// Whether deletion can be scheduled.
+    pub permits_scheduled_deletion: bool,
+    /// Whether order details must accompany the request.
+    pub requires_order_data: bool,
 }
 
 /// Maps a scheduling window and any following flags into a flat tuple.
@@ -412,34 +261,6 @@ impl<'de, G: Deserialize<'de>> Deserialize<'de> for Parameters<G> {
         let (max, signatures, class, group) = Deserialize::deserialize(deserializer)?;
         let common = JobParameters::new(max, signatures, class).map_err(D::Error::custom)?;
         Ok(Self { common, group })
-    }
-}
-
-impl<G> Parameters<G> {
-    /// Decodes exactly one nonbinary group after the common prefix.
-    fn read(s: &ParsedSegment) -> Result<Self, CatalogError>
-    where
-        G: Fields,
-    {
-        let common = JobParameters::read(s).map_err(|_| CatalogError)?;
-        let group = s.deg(3).ok_or(CatalogError)?;
-        if s.deg(4).is_some() || (0..group.0.len()).any(|i| s.is_binary(3, i)) {
-            return Err(CatalogError);
-        }
-        let mut input = group.0.iter();
-        let group = G::read(&mut input)?;
-        if input.len() != 0 {
-            return Err(CatalogError);
-        }
-        Ok(Self { common, group })
-    }
-    /// Writes the checked prefix and business-specific fields.
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), CatalogError>
-    where
-        G: Fields,
-    {
-        self.common.write(seg);
-        self.group.write(&mut seg.deg())
     }
 }
 

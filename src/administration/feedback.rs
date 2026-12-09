@@ -8,10 +8,7 @@ use sec::Secret;
 
 use crate::{
     segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
-    },
+    wire::writer::{MessageWriter, WireText, WriteError},
 };
 
 /// Identifies what the bank is responding to.
@@ -177,158 +174,34 @@ impl FeedbackEntry {
     }
 }
 
-impl FeedbackEntry {
-    /// Reads the dictionary feedback DEG used in both responses and reports.
-    pub(super) fn read_group(
-        segment: &ParsedSegment,
-        index: usize,
-        scope: Scope,
-    ) -> Result<Self, FeedbackError> {
-        let fields = &segment
-            .deg(index)
-            .ok_or(FeedbackError::Field("missing return group"))?
-            .0;
-        if !(3..=13).contains(&fields.len())
-            || (0..fields.len()).any(|i| segment.is_binary(index, i))
-        {
-            return Err(FeedbackError::Field("return group layout"));
-        }
-        if fields[0].0.len() != 4
-            || fields[1].0.len() > 7
-            || fields[2].0.len() > 80
-            || fields[3..].iter().any(|p| p.0.len() > 35)
-        {
-            return Err(FeedbackError::Field("return element length"));
-        }
-        let latin1 = |bytes: &[u8]| bytes.iter().copied().map(char::from).collect::<String>();
-        let parameters = &fields[3..];
-        let count = parameters
-            .iter()
-            .rposition(|p| !p.0.is_empty())
-            .map_or(0, |i| i + 1);
-        let entry = Self {
-            message: FeedbackMessage::new(latin1(&fields[0].0), latin1(&fields[2].0)),
-            element: (!fields[1].0.is_empty()).then(|| latin1(&fields[1].0)),
-            parameters: parameters[..count].iter().map(|p| latin1(&p.0)).collect(),
-        };
-        entry.validate(scope)?;
-        Ok(entry)
-    }
-
-    /// Writes one validated feedback DEG in the indicated historical scope.
-    pub(super) fn write_group(
-        &self,
-        segment: &mut SegmentWriter<'_>,
-        scope: Scope,
-    ) -> Result<(), WriteError> {
-        self.validate(scope).map_err(|err| match err {
-            FeedbackError::Field(field) => WriteError::InvalidField(field),
-            _ => WriteError::InvalidHeader,
-        })?;
-        let mut group = segment.deg();
-        group
-            .de(self.message.code().as_bytes())
-            .de(self.element.as_deref().unwrap_or_default().as_bytes())
-            .de(WireText::an(self.message.wire_text())?);
-        for p in &self.parameters {
-            group.de(WireText::an(p)?);
-        }
-        Ok(())
-    }
-}
-
-/// Writes the ordered feedback groups for a single response.
-fn write_entries(
-    entries: &[FeedbackEntry],
-    scope: Scope,
-    seg: &mut SegmentWriter,
-) -> Result<(), WriteError> {
-    if !(1..=99).contains(&entries.len()) {
-        return Err(WriteError::InvalidField("return group count"));
-    }
-    entries
-        .iter()
-        .try_for_each(|entry| entry.write_group(seg, scope))
-}
-
-/// Reads all groups in transmission order and checks their scope.
-fn read_entries(
-    segment: &ParsedSegment,
-    scope: Scope,
-) -> Result<Vec<FeedbackEntry>, FeedbackError> {
-    if segment.deg(0).is_none() || segment.deg(99).is_some() {
-        return Err(FeedbackError::Field("return group count"));
-    }
-    let mut entries = Vec::new();
-    while segment.deg(entries.len()).is_some() {
-        entries.push(FeedbackEntry::read_group(segment, entries.len(), scope)?);
-    }
-    Ok(entries)
-}
-
 impl SegmentPayload for Hirmg2 {
-    type DecodeError = FeedbackError;
-
     const TYPE: &'static str = "HIRMG";
     const VERSION: u16 = 2;
 
     fn accepts_reference(reference: Option<u16>) -> bool {
         reference.is_none()
     }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        write_entries(&self.entries, Scope::Message, seg)
-    }
-
-    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        if segment.reference().is_some() {
-            return Err(FeedbackError::Reference);
-        }
-        Ok(Self {
-            entries: read_entries(segment, Scope::Message)?,
-        })
-    }
 }
 
 impl SegmentPayload for Hirms2 {
-    type DecodeError = FeedbackError;
-
     const TYPE: &'static str = "HIRMS";
     const VERSION: u16 = 2;
 
     fn matches_header(&self, _number: u16, reference: Option<u16>) -> bool {
         reference == Some(self.reference)
     }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        write_entries(&self.entries, Scope::Segment(self.reference), seg)
-    }
-
-    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        let reference = segment.reference().ok_or(FeedbackError::Reference)?;
-        Ok(Self {
-            reference,
-            entries: read_entries(segment, Scope::Segment(reference))?,
-        })
-    }
 }
 
 impl Hirmg2 {
     /// Writes a complete message-wide response.
     pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
-        writer.append_segment(Self::TYPE, number, Self::VERSION, |s| self.write(s))
+        writer.write_payload(number, None, self)
     }
 }
 
 impl Hirms2 {
     /// Writes a complete response bound to the indicated customer segment.
     pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
-        writer.append_with_reference(
-            Self::TYPE,
-            number,
-            Self::VERSION,
-            Some(self.reference),
-            |s| self.write(s),
-        )
+        writer.write_payload(number, Some(self.reference), self)
     }
 }

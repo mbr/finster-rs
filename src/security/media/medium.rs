@@ -7,12 +7,9 @@ use sec::Secret;
 
 use crate::{
     field::CountryCode,
-    security::{SecurityError, number, shape, tan::Account, text},
+    security::{SecurityError, tan::Account},
     serde::value::{Element, Group},
-    wire::{
-        ParsedSegment,
-        writer::{DegWriter, WireText},
-    },
+    wire::writer::WireText,
 };
 
 /// One medium reported by the bank. Account components occupy consecutive DEs.
@@ -62,50 +59,6 @@ const SINCE: [u16; 25] = [
 const WIDTH: [usize; 25] = [
     1, 1, 3, 30, 30, 2, 30, 30, 3, 30, 8, 8, 20, 32, 35, 35, 34, 11, 30, 30, 3, 30, 3, 8, 8,
 ];
-
-/// Reads one flattened list entry; optional trailing elements may be absent.
-pub(super) fn decode(s: &ParsedSegment, g: usize, version: u16) -> Result<Medium, SecurityError> {
-    let mut count = 0;
-    let positions = SINCE.map(|first| {
-        (first <= version).then(|| {
-            count += 1;
-            count - 1
-        })
-    });
-    shape(s, g, 2, count)?;
-    let position = |slot: usize| -> Result<Option<usize>, SecurityError> {
-        let Some(i) = positions[slot] else {
-            return Ok(None);
-        };
-        if s.is_binary(g, i) {
-            return Err(SecurityError::Field("binary medium field"));
-        }
-        Ok(s.de(g, i).filter(|bytes| !bytes.is_empty()).map(|_| i))
-    };
-    let secret = |slot: usize| {
-        position(slot)?
-            .map(|i| text(s, g, i, WIDTH[slot]).map(Secret::new))
-            .transpose()
-    };
-    let num = |slot: usize| {
-        position(slot)?
-            .map(|i| number(s, g, i, WIDTH[slot]).map(|n| n as u16))
-            .transpose()
-    };
-    let date = |slot: usize| {
-        position(slot)?
-            .map(|i| {
-                let d = text(s, g, i, 8)?;
-                medium_date(&d)
-            })
-            .transpose()
-    };
-    let class = text(s, g, 0, 1)?
-        .parse()
-        .map_err(|_| SecurityError::Field("medium class"))?;
-    let status = number(s, g, 1, 1)? as u16;
-    medium_from_slots(version, class, status, secret, num, date)
-}
 
 /// Parses a fixed-width calendar date.
 fn medium_date(d: &str) -> Result<Date, SecurityError> {
@@ -263,7 +216,7 @@ impl Medium {
     }
 
     /// Checks the context-free version, class, format and presence constraints.
-    pub(super) fn validate(&self, version: u16) -> Result<(), SecurityError> {
+    fn validate(&self, version: u16) -> Result<(), SecurityError> {
         self.fields(version).map(|_| ())
     }
 
@@ -328,25 +281,6 @@ impl Medium {
             num,
             |i| fields[i].as_deref().map(medium_date).transpose(),
         )
-    }
-
-    /// Writes a validated medium, omitting only trailing unoccupied slots.
-    pub(super) fn write(
-        &self,
-        version: u16,
-        group: &mut DegWriter<'_>,
-    ) -> Result<(), SecurityError> {
-        let fields = self.fields(version)?;
-        let end = fields
-            .iter()
-            .rposition(Option::is_some)
-            .map_or(0, |i| i + 1);
-        for (i, field) in fields[..end].iter().enumerate() {
-            if SINCE[i] <= version {
-                group.de(WireText::an(field.as_deref().unwrap_or(""))?);
-            }
-        }
-        Ok(())
     }
 }
 

@@ -4,38 +4,7 @@
 
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, ser::Error as _};
 
-use crate::{
-    business::Error,
-    segments::SegmentPayload,
-    wire::{
-        MAX_BINARY_LENGTH, ParsedSegment,
-        writer::{SegmentWriter, WriteError},
-    },
-};
-
-/// Requires exactly one binary DE at the given top-level position.
-fn document(seg: &ParsedSegment, index: usize) -> Result<&[u8], Error> {
-    seg.de(index, 0)
-        .filter(|_| seg.de(index, 1).is_none() && seg.is_binary(index, 0))
-        .ok_or(Error::Invalid("expected binary statement"))
-}
-
-/// Rejects surplus statement documents.
-fn check_count(seg: &ParsedSegment, count: usize) -> Result<(), Error> {
-    if seg.deg(count).is_some() {
-        return Err(Error::Invalid("unexpected statement field"));
-    }
-    Ok(())
-}
-
-/// Emits one framed statement without inspecting or escaping document bytes.
-fn write_document(seg: &mut SegmentWriter, bytes: &[u8]) -> Result<(), WriteError> {
-    if bytes.len() > MAX_BINARY_LENGTH {
-        return Err(WriteError::InvalidField("statement length"));
-    }
-    seg.deg().de_binary(bytes);
-    Ok(())
-}
+use crate::{segments::SegmentPayload, wire::MAX_BINARY_LENGTH};
 
 /// Encodes one bounded, length-framed statement field.
 fn serialize_document<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
@@ -91,27 +60,6 @@ macro_rules! statements {
         impl SegmentPayload for $name {
             const TYPE: &'static str = $id;
             const VERSION: u16 = $version;
-            type DecodeError = Error;
-
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-                super::check_reference::<Self>(seg)?;
-                check_count(seg, 2)?;
-                Ok(Self {
-                    booked: document(seg, 0)?.to_vec(),
-                    pending: match seg.deg(1) {
-                        Some(g) if !g.0.is_empty() => Some(document(seg, 1)?.to_vec()),
-                        _ => None,
-                    },
-                })
-            }
-
-            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-                write_document(seg, &self.booked)?;
-                if let Some(pending) = &self.pending {
-                    write_document(seg, pending)?;
-                }
-                Ok(())
-            }
         }
     };
 }
@@ -135,17 +83,4 @@ pub struct Hivmk1 {
 impl SegmentPayload for Hivmk1 {
     const TYPE: &'static str = "HIVMK";
     const VERSION: u16 = 1;
-    type DecodeError = Error;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        super::check_reference::<Self>(seg)?;
-        check_count(seg, 1)?;
-        Ok(Self {
-            pending: document(seg, 0)?.to_vec(),
-        })
-    }
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        write_document(seg, &self.pending)
-    }
 }

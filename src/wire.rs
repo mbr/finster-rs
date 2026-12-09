@@ -18,7 +18,7 @@
 
 use thiserror::Error;
 
-use crate::segments::{DecodeError, SegmentPayload, SerdeSegmentPayload, accepts_header};
+use crate::segments::{DecodeError, SegmentPayload, accepts_header};
 
 pub mod writer;
 
@@ -400,8 +400,8 @@ impl ParsedSegment {
 
     /// Decodes this segment as `T` without reparsing its bytes.
     ///
-    /// The ID and version must match exactly. The decoder is selected by the
-    /// caller; unrelated and unknown segment types need not be decoded.
+    /// The ID and version must match exactly. The layout's segment number and
+    /// reference policy are checked before the body is deserialized.
     ///
     /// ```
     /// use finster::{administration::envelope::Hnhbs1, parse_message};
@@ -411,7 +411,7 @@ impl ParsedSegment {
     /// assert_eq!(trailer.message_number, 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn decode_as<T: SegmentPayload>(&self) -> Result<T, DecodeError<T::DecodeError>> {
+    pub fn decode_as<T: SegmentPayload>(&self) -> Result<T, DecodeError> {
         if self.seg_type() != T::TYPE || self.version() != T::VERSION {
             return Err(DecodeError::WrongLayout {
                 expected_id: T::TYPE,
@@ -420,21 +420,12 @@ impl ParsedSegment {
                 actual_version: self.version(),
             });
         }
-        T::decode_body(self).map_err(DecodeError::Payload)
-    }
-
-    /// Validates the requested layout's ID, version, number and reference policy,
-    /// then decodes its Serde body using the original binary framing metadata.
-    /// Unlike [`crate::serde::de::from_body`], this also binds header fields for
-    /// layouts that expose them on the decoded value.
-    pub fn decode_serde_as<T: SerdeSegmentPayload>(&self) -> Result<T, crate::serde::Error> {
-        if self.seg_type() != T::TYPE || self.version() != T::VERSION {
-            return Err(crate::serde::Error::Invalid("unexpected segment layout"));
-        }
         if !accepts_header::<T>(self.seg_num(), self.reference()) {
-            return Err(crate::serde::Error::Invalid("invalid segment header"));
+            return Err(DecodeError::Payload(crate::serde::Error::Invalid(
+                "invalid segment header",
+            )));
         }
-        T::decode_serde_body(self)
+        crate::serde::de::from_body(self).map_err(DecodeError::Payload)
     }
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").

@@ -2,27 +2,21 @@
 
 use finster::{
     administration::{
-        NumberedPayload,
         envelope::MessageReference,
         feedback::{FeedbackEntry, FeedbackMessage},
-        status::{DecodeError, Hipro4, Hipros4, Hklif1, Hkpro4},
+        status::{Hipro4, Hipros4, Hklif1, Hkpro4},
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    serde::{de::from_body, ser::to_body},
+    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 use jiff::civil::{date, time};
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Checks decoding and encoding independently against the given fixture.
 fn fixture<T>(body: T, reference: Option<u16>, wire: &[u8])
 where
-    T: NumberedPayload<DecodeError = DecodeError>
-        + std::fmt::Debug
-        + PartialEq
-        + Serialize
-        + DeserializeOwned,
+    T: SegmentPayload + std::fmt::Debug + PartialEq,
 {
     let segments = parse_message(wire).expect("valid wire");
     let [segment] = segments.as_slice() else {
@@ -30,47 +24,26 @@ where
     };
     assert_eq!(segment.decode_as::<T>().expect("valid typed body"), body);
     let mut output = Vec::new();
-    body.encode(&mut MessageWriter::new(&mut output), 3, reference)
+    MessageWriter::new(&mut output)
+        .write_payload(3, reference, &body)
         .expect("valid outbound body");
     assert_eq!(output, wire);
-    let body_start = output
-        .iter()
-        .position(|&b| b == b'+' || b == b'\'')
-        .expect("framed segment");
-    assert_eq!(
-        to_body(&body).expect("serde encode"),
-        &output[body_start..output.len() - 1]
-    );
-    assert_eq!(segment.decode_serde_as::<T>().expect("serde decode"), body);
 }
 
 /// Checks errors at the schema layer rather than in the wire lexer.
-fn rejects<T: NumberedPayload + DeserializeOwned>(wires: &[&[u8]]) {
+fn rejects<T: SegmentPayload>(wires: &[&[u8]]) {
     for &wire in wires {
         let seg = parse_message(wire).expect("lexically valid fixture");
         assert!(seg[0].decode_as::<T>().is_err(), "accepted {wire:?}");
-        assert!(
-            seg[0].decode_serde_as::<T>().is_err(),
-            "serde accepted {wire:?}"
-        );
-        if seg[0].version() == T::VERSION && seg[0].reference().is_some() == T::REQUIRES_REFERENCE {
-            assert!(
-                from_body::<T>(&seg[0]).is_err(),
-                "serde body accepted {wire:?}"
-            );
-        }
     }
 }
 
 /// Confirms a failed writer did not append even the header.
-fn rejects_write<T: NumberedPayload + Serialize>(value: T, reference: Option<u16>) {
-    if reference.is_some() == T::REQUIRES_REFERENCE {
-        assert!(to_body(&value).is_err());
-    }
+fn rejects_write<T: SegmentPayload>(value: T, reference: Option<u16>) {
     let mut out = b"prefix".to_vec();
     assert!(
-        value
-            .encode(&mut MessageWriter::new(&mut out), 3, reference)
+        MessageWriter::new(&mut out)
+            .write_payload(3, reference, &value)
             .is_err()
     );
     assert_eq!(out, b"prefix");

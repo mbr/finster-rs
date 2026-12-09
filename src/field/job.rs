@@ -4,10 +4,7 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{SegmentWriter, WriteError},
-};
+use crate::wire::writer::WriteError;
 
 /// The advertised security class (Formals F, "Sicherheitsklasse").
 ///
@@ -125,47 +122,5 @@ impl JobParameters {
     /// Returns the BPD minimum, not the user-specific UPD requirement.
     pub fn min_signatures(self) -> u8 {
         self.min_signatures
-    }
-
-    /// Reads only the leading three scalar groups, leaving the suffix to the job codec.
-    pub fn read(s: &ParsedSegment) -> Result<Self, WriteError> {
-        let error = WriteError::InvalidField("job parameters");
-        let scalar = |i| match s.deg(i).map(|g| g.0.as_slice()) {
-            Some([de]) if !s.is_binary(i, 0) => Ok(de.0.as_slice()),
-            _ => Err(error),
-        };
-        let max = scalar(0)?;
-        if !(1..=3).contains(&max.len())
-            || (max.len() > 1 && max[0] == b'0')
-            || !max.iter().all(u8::is_ascii_digit)
-        {
-            return Err(error);
-        }
-        let [sig @ b'0'..=b'9'] = scalar(1)? else {
-            return Err(error);
-        };
-        Self::new(
-            max.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0')),
-            sig - b'0',
-            std::str::from_utf8(scalar(2)?)
-                .map_err(|_| error)?
-                .parse()?,
-        )
-    }
-
-    /// Returns the values in their mandatory wire order.
-    fn numbers(self) -> [u16; 3] {
-        [
-            self.max_orders,
-            u16::from(self.min_signatures),
-            self.security_class as u16,
-        ]
-    }
-
-    /// Writes each field in its own DEG.
-    pub fn write(self, s: &mut SegmentWriter<'_>) {
-        for n in self.numbers() {
-            s.deg().de(n);
-        }
     }
 }

@@ -1,10 +1,9 @@
-//! Compares shared field Serde representations with the generated top-up codec.
+//! Checks shared fields against literal top-up request fixtures.
 
 use finster::{
     field::{Amount, Bic, CountryCode, Decimal, Iban},
     parse_message,
     schema::layouts::Hkppd2,
-    segments::Segment,
     serde::{de::from_body, ser::to_body},
     wire::{ParsedSegment, writer::MessageWriter},
 };
@@ -24,7 +23,7 @@ type Body = (
     Amount,
 );
 
-/// Frames a body for the independent generated codec.
+/// Frames a top-up fixture.
 fn frame(body: &[u8]) -> Vec<u8> {
     [b"HKPPD:1:2".as_slice(), body, b"'"].concat()
 }
@@ -40,7 +39,7 @@ fn parsed(body: &[u8]) -> ParsedSegment {
 
 /// Checks exact bytes and typed values, including Latin-1 escapes and decimal limits.
 #[test]
-fn shared_field_wire_parity() {
+fn shared_fields_in_top_up_request() {
     for (wire, value, currency) in [
         (
             b"0,0000000000001:ZZZ".as_slice(),
@@ -72,45 +71,23 @@ fn shared_field_wire_parity() {
             },
         );
         let segment = parsed(&literal);
-        let legacy = segment.decode_as::<Hkppd2>().expect("legacy fields");
-        let account = &legacy.kontoverbindung_international;
-        let bank = account.kreditinstitutskennung.as_ref().expect("bank");
-        let old_body: Body = (
-            (
-                account.iban.clone().expect("IBAN"),
-                account.bic.clone().expect("BIC"),
-                account.konto_depotnummer.clone(),
-                account.unterkontomerkmal.clone(),
-                bank.country,
-                bank.code.clone().expect("bank code"),
-            ),
-            legacy.mobilfunkprovider,
-            legacy.mobilfunknummer.clone(),
-            legacy.ladebetrag_prepaid,
-        );
-        assert_eq!(old_body, expected);
-        assert_eq!(from_body::<Body>(&segment), Ok(expected.clone()));
-        let body = to_body(&expected).expect("serialize fields");
-        assert_eq!(body, literal);
-        let mut old_wire = Vec::new();
-        Segment::new(1, legacy)
-            .write_to(&mut MessageWriter::new(&mut old_wire))
-            .expect("legacy encode");
-        assert_eq!(frame(&body), old_wire);
+        assert_eq!(to_body(&expected).expect("serialize fields"), literal);
+        let request = segment.decode_as::<Hkppd2>().expect("top-up request");
+        assert_eq!(request.ladebetrag_prepaid, expected.3);
+        assert_eq!(from_body::<Body>(&segment), Ok(expected));
+        let mut encoded = Vec::new();
+        MessageWriter::new(&mut encoded)
+            .write_payload(1, None, &request)
+            .expect("write top-up request");
+        assert_eq!(encoded, frame(&literal));
     }
 }
 
-/// Requires both decoders to reject the same malformed field at its wire position.
+/// Rejects malformed fields in both the domain tuple and the enclosing layout.
 fn rejects(body: &[u8]) {
     let segment = parsed(body);
-    assert!(
-        segment.decode_as::<Hkppd2>().is_err(),
-        "legacy accepted {body:?}"
-    );
-    assert!(
-        from_body::<Body>(&segment).is_err(),
-        "Serde accepted {body:?}"
-    );
+    assert!(segment.decode_as::<Hkppd2>().is_err());
+    assert!(from_body::<Body>(&segment).is_err());
 }
 
 /// Rejects invalid magnitudes, currency spellings, framing and group arity.

@@ -1,4 +1,4 @@
-//! Structural codecs for versioned business tables in the FinTS 3.0 GV volume.
+//! Serde payloads for versioned business tables in the FinTS 3.0 GV volume.
 //!
 //! Use [`crate::wire::ParsedSegment::decode_as`] with a type in [`layouts`] to
 //! read its named fields. For example, [`layouts::Hkipe1`] represents `HKIPE:1`.
@@ -6,14 +6,11 @@
 //! dialog-dependent presence rules, or the contents of external documents.
 
 pub mod codes;
-mod cursor;
-mod encode;
 pub mod layouts;
-mod scalar;
 mod value_cursor;
 mod value_scalar;
 
-/// Identifies a malformed element without disclosing its contents.
+/// Describes a schema constraint violation without disclosing field values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("invalid schema body: {0}")]
 pub struct Error(&'static str);

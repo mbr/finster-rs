@@ -11,7 +11,7 @@ pub mod ser;
 pub mod value;
 
 /// Describes a failure to represent or read a payload without exposing its data.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     /// A codec requirement was violated. The description never includes field values.
     #[error("{0}")]

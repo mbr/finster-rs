@@ -6,33 +6,8 @@ use std::fmt;
 
 use sec::Secret;
 
-use super::{
-    Hnvsk3,
-    fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp},
-    header, policy,
-};
-use crate::{
-    security::{SecurityError, binary, groups, shape, text},
-    segments::SegmentPayload,
-    wire::{
-        ParsedSegment,
-        writer::{SegmentWriter, WireText, WriteError},
-    },
-};
-
-/// Maximum size in bytes of an encryption algorithm parameter.
-const PARAMETER_LIMIT: usize = 512;
-
-/// Validates a required encryption header code (`code ..3`).
-fn code(value: &str) -> Result<WireText<'_>, WriteError> {
-    WireText::an_required(value, 3, "encryption header code")
-}
-
-/// Reads a code which occupies an entire group.
-fn single_code(s: &ParsedSegment, g: usize) -> Result<String, SecurityError> {
-    shape(s, g, 1, 1)?;
-    text(s, g, 0, 3)
-}
+use super::Hnvsk3;
+use crate::segments::SegmentPayload;
 
 /// Encryption algorithm and parameters in HBCI's `Verschluesselungsalgorithmus` DEG.
 #[derive(Clone, Eq, PartialEq)]
@@ -58,36 +33,6 @@ impl fmt::Debug for EncryptionAlgorithm {
     }
 }
 
-impl EncryptionAlgorithm {
-    /// Reads the six algorithm elements, rejecting any explicit IV.
-    fn decode(s: &ParsedSegment, g: usize) -> Result<Self, SecurityError> {
-        shape(s, g, 6, 6)?;
-        Ok(Self {
-            usage: text(s, g, 0, 3)?,
-            mode: text(s, g, 1, 3)?,
-            cipher: text(s, g, 2, 3)?,
-            key: Secret::new(binary(s, g, 3, PARAMETER_LIMIT)?.to_vec()),
-            key_parameter_id: text(s, g, 4, 3)?,
-            iv_parameter_id: text(s, g, 5, 3)?,
-        })
-    }
-
-    /// Writes the binary key parameter and IV identifier, but no IV value.
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if !(1..=PARAMETER_LIMIT).contains(&self.key.reveal().len()) {
-            return Err(WriteError::InvalidField("encryption algorithm parameter"));
-        }
-        let mut deg = seg.deg();
-        deg.de(code(&self.usage)?)
-            .de(code(&self.mode)?)
-            .de(code(&self.cipher)?)
-            .de_binary(self.key.reveal())
-            .de(code(&self.key_parameter_id)?)
-            .de(code(&self.iv_parameter_id)?);
-        Ok(())
-    }
-}
-
 impl fmt::Debug for Hnvsk3 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(Self::TYPE).finish_non_exhaustive()
@@ -95,54 +40,18 @@ impl fmt::Debug for Hnvsk3 {
 }
 
 impl SegmentPayload for Hnvsk3 {
-    type DecodeError = SecurityError;
     const TYPE: &'static str = "HNVSK";
     const VERSION: u16 = 3;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
-        header(s, Some(998))?;
-        groups(s, 8, 9)?;
-        let payload = Self {
-            profile: SecurityProfile::decode(s, 0)?,
-            function: single_code(s, 1)?,
-            role: single_code(s, 2)?,
-            identification: Identification::decode(s, 3)?,
-            timestamp: Timestamp::decode(s, 4)?,
-            algorithm: EncryptionAlgorithm::decode(s, 5)?,
-            key_name: KeyName::decode(s, 6)?,
-            compression: single_code(s, 7)?,
-            certificate: s.deg(8).map(|_| Certificate::decode(s, 8)).transpose()?,
-        };
-        policy::encryption(&payload)?;
-        Ok(payload)
-    }
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        policy::encryption(self)?;
-        self.profile.write(seg)?;
-        seg.deg().de(code(&self.function)?);
-        seg.deg().de(code(&self.role)?);
-        self.identification.write(seg)?;
-        self.timestamp.write(seg)?;
-        self.algorithm.write(seg)?;
-        self.key_name.write(seg)?;
-        seg.deg().de(code(&self.compression)?);
-        if let Some(certificate) = &self.certificate {
-            certificate.write(seg)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use sec::Secret;
 
-    use super::{Hnvsk3, PARAMETER_LIMIT};
+    use super::Hnvsk3;
     use crate::{
         parse_message,
-        security::SecurityError,
-        segments::{DecodeError, SegmentPayload},
+        segments::DecodeError,
         wire::writer::{MessageWriter, WriteError},
     };
 
@@ -153,26 +62,15 @@ mod tests {
     const RAH: &[u8] = b"HNVSK:998:3+RAH:7+4+4+1:@3@CID:2+1:20020610:102044+2:18:14:@3@+:':6:1+280:10020030:12345:V:7:2+6+3:@3@\0+''";
 
     /// Decodes one independently framed wire segment.
-    fn decode(bytes: &[u8]) -> Result<Hnvsk3, DecodeError<SecurityError>> {
+    fn decode(bytes: &[u8]) -> Result<Hnvsk3, DecodeError> {
         let segments = parse_message(bytes).expect("valid FinTS framing");
-        let legacy = segments[0].decode_as();
-        let derived = crate::serde::de::from_body::<Hnvsk3>(&segments[0]);
-        assert_eq!(legacy.as_ref().ok(), derived.as_ref().ok());
-        legacy
+        segments[0].decode_as()
     }
 
     /// Writes the payload under a fixture header.
     fn encode(header: &Hnvsk3) -> Result<Vec<u8>, WriteError> {
-        let mut bytes = vec![];
-        let mut message = MessageWriter::new(&mut bytes);
-        let derived = crate::serde::ser::to_body(header);
-        let legacy = header.write(&mut message.segment("HNVSK", 998, 3)?);
-        assert_eq!(legacy.is_ok(), derived.is_ok());
-        legacy?;
-        assert_eq!(
-            derived.expect("valid body"),
-            &bytes[b"HNVSK:998:3".len()..bytes.len() - 1]
-        );
+        let mut bytes = Vec::new();
+        MessageWriter::new(&mut bytes).write_payload(998, None, header)?;
         Ok(bytes)
     }
 
@@ -215,10 +113,10 @@ mod tests {
                 "{malformed:?}"
             );
         }
-        let oversized = format!("@513@{}", "A".repeat(PARAMETER_LIMIT + 1));
+        let oversized = format!("@513@{}", "A".repeat(513));
         assert!(decode(pin.replace("@8@\0\0\0\0\0\0\0\0", &oversized).as_bytes()).is_err());
         let mut header = decode(PIN).expect("valid PIN/TAN");
-        header.algorithm.key = Secret::new(vec![0; PARAMETER_LIMIT + 1]);
+        header.algorithm.key = Secret::new(vec![0; 513]);
         assert!(encode(&header).is_err());
     }
 }

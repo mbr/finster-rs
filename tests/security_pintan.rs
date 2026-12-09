@@ -3,19 +3,14 @@
 use finster::{
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    security::{
-        SecurityError,
-        pintan::{
-            Hipaes1, Hipsas1, Hipsps1, Hitaus1, Hitaus2, Hitaus3, Hitaz1, Hitaz2, Hitazs1, Hitazs2,
-            Hitsys1, Hkpae1, Hkpsa1, Hkpsp1, Hktau1, Hktau2, Hktau3, Hktaz1, Hktaz2, Hktsy1,
-        },
+    security::pintan::{
+        Hipaes1, Hipsas1, Hipsps1, Hitaus1, Hitaus2, Hitaus3, Hitaz1, Hitaz2, Hitazs1, Hitazs2,
+        Hitsys1, Hkpae1, Hkpsa1, Hkpsp1, Hktau1, Hktau2, Hktau3, Hktaz1, Hktaz2, Hktsy1,
     },
     segments::{DecodeError, Segment, SegmentPayload},
-    serde::{de::from_body, ser::to_body},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// Parses one standalone segment, retaining the original binary framing.
 fn segment(bytes: &[u8]) -> ParsedSegment {
@@ -46,9 +41,6 @@ fn pin_orders() {
     let fixture = b"HKPAE:3:1+x?+y?:z??\xe4'HKPAE:4:1'HKPSP:5:1'HKPSA:6:1'";
     assert_eq!(bytes, fixture);
     let segments = parse_message(fixture).expect("orders");
-    let decoded = from_body::<Hkpae1>(&segments[0]).expect("Serde PIN change");
-    assert!(decoded.pin.as_ref().expect("replacement PIN").reveal() == "x+y:z?ä");
-    assert!(to_body(&decoded).expect("encode replacement PIN") == b"+x?+y?:z??\xe4");
     let change = segments[0].decode_as::<Hkpae1>().expect("PIN change");
     assert_eq!(change.pin.expect("replacement PIN").reveal(), "x+y:z?ä");
     assert!(
@@ -68,13 +60,11 @@ fn pin_orders() {
 }
 
 /// Checks reference requirements, exact identity and serialization for a payload.
-fn check<T>(body: &str, reference: Option<u16>)
-where
-    T: DeserializeOwned + SegmentPayload<DecodeError = SecurityError> + Serialize,
-{
+fn check<T: SegmentPayload>(body: &str, reference: Option<u16>) {
     let kind = T::TYPE;
     let version = T::VERSION;
-    let with_reference = format!("{kind}:3:{version}:2{body}'");
+    let number = reference.unwrap_or(2);
+    let with_reference = format!("{kind}:3:{version}:{number}{body}'");
     let without_reference = format!("{kind}:3:{version}{body}'");
     let (fixture, invalid) = if reference.is_some() {
         (with_reference, without_reference)
@@ -83,35 +73,24 @@ where
     };
     let parsed = segment(fixture.as_bytes());
     let value = parsed.decode_as::<T>().expect("valid body");
-    assert!(to_body(&value).expect("encode old value") == body.as_bytes());
-    let decoded = parsed.decode_serde_as::<T>().expect("decode with Serde");
-    let invalid = segment(invalid.as_bytes());
-    assert!(invalid.decode_serde_as::<T>().is_err());
     assert!(matches!(
-        invalid.decode_as::<T>(),
-        Err(DecodeError::Payload(SecurityError::Field(
-            "segment reference"
-        )))
+        segment(invalid.as_bytes()).decode_as::<T>(),
+        Err(DecodeError::Payload(_))
     ));
     for wrong in [format!("{kind}:3:99'"), format!("HKXYZ:3:{version}'")] {
-        assert!(segment(wrong.as_bytes()).decode_serde_as::<T>().is_err());
         assert!(matches!(
             segment(wrong.as_bytes()).decode_as::<T>(),
             Err(DecodeError::WrongLayout { .. })
         ));
     }
-    for payload in [value, decoded] {
-        let mut out = vec![];
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = match reference {
-            Some(r) => writer.segment_with_reference(kind, 3, version, r),
-            None => writer.segment(kind, 3, version),
-        }
-        .expect("header");
-        payload.write(&mut seg).expect("body");
-        drop(seg);
-        assert!(out == fixture.as_bytes());
-    }
+    let mut out = Vec::new();
+    let mut writer = MessageWriter::new(&mut out);
+    let wrong_reference = if reference.is_some() { None } else { Some(2) };
+    assert!(writer.write_payload(3, wrong_reference, &value).is_err());
+    writer
+        .write_payload(3, reference, &value)
+        .expect("write payload");
+    assert!(out == fixture.as_bytes());
 }
 
 /// Exercises each PIN/TAN payload with a minimal valid wire body.
@@ -154,16 +133,17 @@ fn pin_payloads_round_trip() {
     );
 }
 
+/// Requires a payload validation error rather than a layout mismatch.
+fn rejects<T: SegmentPayload>(wire: &[u8]) {
+    assert!(matches!(
+        segment(wire).decode_as::<T>(),
+        Err(DecodeError::Payload(_))
+    ));
+}
+
 /// Rejects malformed and binary-tagged bodies.
 #[test]
 fn invalid_pin_bodies() {
-    fn rejects<T: DeserializeOwned + SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) {
-        assert!(from_body::<T>(&segment(wire)).is_err());
-        assert!(matches!(
-            segment(wire).decode_as::<T>(),
-            Err(DecodeError::Payload(SecurityError::Field(_)))
-        ));
-    }
     rejects::<Hkpae1>(b"HKPAE:3:1+@4@1234'");
     rejects::<Hkpae1>(b"HKPAE:3:1+@0@'");
     rejects::<Hkpae1>(b"HKPAE:3:1+x:y'");
@@ -182,17 +162,9 @@ fn invalid_pin_bodies() {
     rejects::<Hkpae1>(too_long.as_bytes());
 }
 
-/// Rejects invalid registration, synchronization and usage layouts in both codecs.
+/// Rejects invalid registration, synchronization and usage layouts.
 #[test]
 fn invalid_tan_administration_bodies() {
-    fn rejects<T: DeserializeOwned + SegmentPayload>(wire: &[u8]) {
-        let parsed = segment(wire);
-        assert!(from_body::<T>(&parsed).is_err());
-        assert!(matches!(
-            parsed.decode_as::<T>(),
-            Err(DecodeError::Payload(_))
-        ));
-    }
     rejects::<Hktau1>(b"HKTAU:3:1+M'");
     rejects::<Hktau2>(b"HKTAU:3:2+G+card+++123::246'");
     rejects::<Hktau3>(b"HKTAU:3:3+G+card++++20230229'");
@@ -226,7 +198,6 @@ fn failed_change_is_atomic() {
                 pin: Some(Secret::new(pin)),
             },
         );
-        assert!(to_body(&order.inner).is_err());
         let err = order
             .write_to(&mut MessageWriter::new(&mut bytes))
             .expect_err("invalid PIN");

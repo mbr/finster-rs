@@ -257,7 +257,7 @@ fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
     invalid.pin = Secret::new("private\u{20ac}".into());
     assert!(matches!(
         invalid.init_request(&req),
-        Err(WriteError::InvalidCharacter)
+        Err(WriteError::Payload(_))
     ));
     assert_eq!(invalid.sync_reference, None);
 }
