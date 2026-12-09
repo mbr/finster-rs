@@ -1,5 +1,18 @@
 //! Shared implementation macros for segment payloads.
 
+/// Declares the field types and their wire order together.
+macro_rules! record {
+    ($(#[$record_attr:meta])* $name:ident, $($(#[$attr:meta])* $field:ident: $ty:ty,)*) => {
+        $(#[$record_attr])*
+        #[doc = concat!("Decoded `", stringify!($name), "` table.")]
+        pub struct $name {
+            $(#[doc = concat!("Table field `", stringify!($field), "`.")]
+            $(#[$attr])*
+            pub $field: $ty,)*
+        }
+    };
+}
+
 /// Defines distinct wire identities for layouts sharing a body codec.
 macro_rules! catalog_layouts {
     (reference = $required:literal; $($name:ident, $id:literal, $ver:literal, $body:ty;)+) => {

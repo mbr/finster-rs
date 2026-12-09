@@ -43,19 +43,6 @@ macro_rules! payload {
     };
 }
 
-/// Declares the field types and their wire order together.
-macro_rules! record {
-    ($(#[$record_attr:meta])* $name:ident, $($(#[$attr:meta])* $field:ident: $ty:ty,)*) => {
-        $(#[$record_attr])*
-        #[doc = concat!("Decoded `", stringify!($name), "` table.")]
-        pub struct $name {
-            $(#[doc = concat!("Table field `", stringify!($field), "`.")]
-            $(#[$attr])*
-            pub $field: $ty,)*
-        }
-    };
-}
-
 use super::{value_cursor, value_scalar};
 use crate::serde::value;
 

@@ -252,230 +252,65 @@ macro_rules! tan_registration_order {
     };
 }
 
-/// Decoded `Hkadr1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkadr1 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `adressdaten`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkadr1Adressdaten::put",
-        deserialize_with = "schema_layouts::RowHkadr1Adressdaten::required"
-    )]
-    pub adressdaten: schema_layouts::AdressdatenV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkadr1,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHkadr1Adressdaten::put", deserialize_with = "schema_layouts::RowHkadr1Adressdaten::required")] adressdaten: schema_layouts::AdressdatenV1,
+);
 
-/// Decoded `Hkaom2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaom2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `auftraggebername_azv`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put",
-        deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required"
-    )]
-    pub auftraggebername_azv: String,
-    /// Table field `kontoverbindung_empfaenger`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub kontoverbindung_empfaenger: Option<crate::field::NationalAccount>,
-    /// Table field `iban_empfaenger`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieca1IbanKonto::maybe",
-        deserialize_with = "schema_layouts::RowHieca1IbanKonto::optional"
-    )]
-    pub iban_empfaenger: Option<crate::field::Iban>,
-    /// Table field `institutsname_empfaenger_azv`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put",
-        deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required"
-    )]
-    pub institutsname_empfaenger_azv: String,
-    /// Table field `empfaengername_azv`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put",
-        deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required"
-    )]
-    pub empfaengername_azv: String,
-    /// Table field `betrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub betrag: crate::field::Amount,
-    /// Table field `kostentraeger`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkaom2Kostentraeger::put",
-        deserialize_with = "schema_layouts::RowHkaom2Kostentraeger::required"
-    )]
-    pub kostentraeger: String,
-    /// Table field `verwendungszweck_azv`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::optional"
-    )]
-    pub verwendungszweck_azv: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaom2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put", deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required")] auftraggebername_azv: String,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] kontoverbindung_empfaenger: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHieca1IbanKonto::maybe", deserialize_with = "schema_layouts::RowHieca1IbanKonto::optional")] iban_empfaenger: Option<crate::field::Iban>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put", deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required")] institutsname_empfaenger_azv: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::put", deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::required")] empfaengername_azv: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] betrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHkaom2Kostentraeger::put", deserialize_with = "schema_layouts::RowHkaom2Kostentraeger::required")] kostentraeger: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::maybe", deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::optional")] verwendungszweck_azv: Option<String>,
+);
 
-/// Decoded `Hkape1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkape1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieca1Kontoauszugsnummer::put",
-        deserialize_with = "schema_layouts::RowHieca1Kontoauszugsnummer::required"
-    )]
-    pub kontoauszugsnummer: u64,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkape1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkape1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkape1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHieca1Kontoauszugsnummer::put", deserialize_with = "schema_layouts::RowHieca1Kontoauszugsnummer::required")] kontoauszugsnummer: u64,
+    #[serde(serialize_with = "schema_layouts::RowHkape1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkape1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+);
 
-/// Decoded `Hkapn1` table.
-pub struct Hkapn1 {
-    /// Table field `nachrichtentyp`.
-    pub nachrichtentyp: Vec<String>,
-}
+record!(Hkapn1,
+    nachrichtentyp: Vec<String>,
+);
 
-/// Decoded `Hkaub6` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaub6 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `dtazvdatensatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dtazvdatensatz: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaub6,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dtazvdatensatz: Vec<u8>,
+);
 
-/// Decoded `Hkaub7` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaub7 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `dtazvdatensatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dtazvdatensatz: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaub7,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dtazvdatensatz: Vec<u8>,
+);
 
-/// Decoded `Hkaub8` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaub8 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `dtazvhandbuch`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put",
-        deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required"
-    )]
-    pub dtazvhandbuch: u64,
-    /// Table field `dtazvdatensatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dtazvdatensatz: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaub8,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put", deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required")] dtazvhandbuch: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dtazvdatensatz: Vec<u8>,
+);
 
-/// Decoded `Hkaub9` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaub9 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `dtazvhandbuch`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put",
-        deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required"
-    )]
-    pub dtazvhandbuch: u64,
-    /// Table field `dtazvdatensatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dtazvdatensatz: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaub9,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put", deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required")] dtazvhandbuch: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dtazvdatensatz: Vec<u8>,
+);
 
-/// Decoded `Hkaup1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkaup1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `azv_pain_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub azv_pain_descriptor: String,
-    /// Table field `azv_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub azv_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkaup1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] azv_pain_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] azv_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkazk2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkazk2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkazk2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+);
 
 /// Function-811 customer security data (`HKAZS:1`).
 #[derive(Debug)]
@@ -495,291 +330,72 @@ impl crate::segments::SegmentPayload for Hkazs1 {
     const VERSION: u16 = 1;
 }
 
-/// Decoded `Hkbaz1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbaz1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `alle_konten`.
-    pub alle_konten: Option<bool>,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbaz1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    alle_konten: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkbbs1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbbs1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbbs1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkbbs2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbbs2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbbs2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkbmb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbmb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbmb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkbme1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbme1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbme1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkbme2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbme2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbme2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkbml1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbml1 {
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `einreichungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub einreichungsdatum: jiff::civil::Date,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub ausfuehrungsdatum: jiff::civil::Date,
-    /// Table field `anzahl_der_auftraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::put",
-        deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::required"
-    )]
-    pub anzahl_der_auftraege: u64,
-    /// Table field `summe_der_betraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub summe_der_betraege: crate::field::Amount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbml1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] einreichungsdatum: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] ausfuehrungsdatum: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::put", deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::required")] anzahl_der_auftraege: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] summe_der_betraege: crate::field::Amount,
+);
 
-/// Decoded `Hkbsa1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbsa1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbsa1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
 catalog_layouts! {
     reference = false;
@@ -791,1614 +407,397 @@ catalog_layouts! {
     Hkbse2, "HKBSE", 2, catalog_sepa::Order;
 }
 
-/// Decoded `Hkbsl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbsl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message: Option<Vec<u8>>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbsl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkbva1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbva1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentreferenzkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub epaymentreferenzkonto: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `offline_autorisierungslimit`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::maybe",
-        deserialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::optional"
-    )]
-    pub offline_autorisierungslimit: Option<crate::field::Decimal>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbva1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] epaymentreferenzkonto: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::maybe", deserialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::optional")] offline_autorisierungslimit: Option<crate::field::Decimal>,
+);
 
-/// Decoded `Hkbvb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbvb1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentbenutzername`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub epaymentbenutzername: String,
-    /// Table field `epaymenttoken`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe",
-        deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional"
-    )]
-    pub epaymenttoken: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbvb1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] epaymentbenutzername: String,
+    #[serde(serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe", deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional")] epaymenttoken: Option<String>,
+);
 
-/// Decoded `Hkbvd1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbvd1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentvertrag_deregistrieren`.
-    pub epaymentvertrag_deregistrieren: Option<bool>,
-    /// Table field `epaymentvertrag_sperren`.
-    pub epaymentvertrag_sperren: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbvd1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    epaymentvertrag_deregistrieren: Option<bool>,
+    epaymentvertrag_sperren: Option<bool>,
+);
 
-/// Decoded `Hkbve1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbve1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `entsperren_status_aendern`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbve1EntsperrenStatusAendern::put",
-        deserialize_with = "schema_layouts::RowHkbve1EntsperrenStatusAendern::required"
-    )]
-    pub entsperren_status_aendern: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbve1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHkbve1EntsperrenStatusAendern::put", deserialize_with = "schema_layouts::RowHkbve1EntsperrenStatusAendern::required")] entsperren_status_aendern: String,
+);
 
-/// Decoded `Hkbvp1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbvp1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentpasswort`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::put",
-        deserialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::required"
-    )]
-    pub epaymentpasswort: String,
-    /// Table field `epaymenttoken`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe",
-        deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional"
-    )]
-    pub epaymenttoken: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbvp1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::put", deserialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::required")] epaymentpasswort: String,
+    #[serde(serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe", deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional")] epaymenttoken: Option<String>,
+);
 
-/// Decoded `Hkbvr1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbvr1 {
-    /// Table field `epaymentreferenzkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub epaymentreferenzkonto: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentbenutzername`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub epaymentbenutzername: String,
-    /// Table field `lieferadresse`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvr1Lieferadresse::put",
-        deserialize_with = "schema_layouts::RowHkbvr1Lieferadresse::required"
-    )]
-    pub lieferadresse: schema_layouts::LieferadresseV1,
-    /// Table field `telefonnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvr1Telefonnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkbvr1Telefonnummer::optional"
-    )]
-    pub telefonnummer: Option<schema_layouts::TelefonnummerV1>,
-    /// Table field `email`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvr1Email::put",
-        deserialize_with = "schema_layouts::RowHkbvr1Email::required"
-    )]
-    pub email: schema_layouts::EmailV1,
-    /// Table field `geburtsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub geburtsdatum: Option<jiff::civil::Date>,
-    /// Table field `epaymentpasswort`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::put",
-        deserialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::required"
-    )]
-    pub epaymentpasswort: String,
-    /// Table field `epaymenttoken`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe",
-        deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional"
-    )]
-    pub epaymenttoken: Option<String>,
-    /// Table field `epayment_zwei_faktor_authentifizierung_immer_nutzen`.
-    pub epayment_zwei_faktor_authentifizierung_immer_nutzen: Option<bool>,
-    /// Table field `bezeichnung_des_tanmediums`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbvr1BezeichnungDesTanmediums::maybe",
-        deserialize_with = "schema_layouts::RowHkbvr1BezeichnungDesTanmediums::optional"
-    )]
-    pub bezeichnung_des_tanmediums: Option<String>,
-    /// Table field `offline_autorisierungslimit`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::maybe",
-        deserialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::optional"
-    )]
-    pub offline_autorisierungslimit: Option<crate::field::Decimal>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbvr1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] epaymentreferenzkonto: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] epaymentbenutzername: String,
+    #[serde(serialize_with = "schema_layouts::RowHkbvr1Lieferadresse::put", deserialize_with = "schema_layouts::RowHkbvr1Lieferadresse::required")] lieferadresse: schema_layouts::LieferadresseV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbvr1Telefonnummer::maybe", deserialize_with = "schema_layouts::RowHkbvr1Telefonnummer::optional")] telefonnummer: Option<schema_layouts::TelefonnummerV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkbvr1Email::put", deserialize_with = "schema_layouts::RowHkbvr1Email::required")] email: schema_layouts::EmailV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] geburtsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::put", deserialize_with = "schema_layouts::RowHkbvp1Epaymentpasswort::required")] epaymentpasswort: String,
+    #[serde(serialize_with = "schema_layouts::RowHibvb1RedirectUrl::maybe", deserialize_with = "schema_layouts::RowHibvb1RedirectUrl::optional")] epaymenttoken: Option<String>,
+    epayment_zwei_faktor_authentifizierung_immer_nutzen: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHkbvr1BezeichnungDesTanmediums::maybe", deserialize_with = "schema_layouts::RowHkbvr1BezeichnungDesTanmediums::optional")] bezeichnung_des_tanmediums: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::maybe", deserialize_with = "schema_layouts::RowHiwfp3Nominalzinssatz::optional")] offline_autorisierungslimit: Option<crate::field::Decimal>,
+);
 
-/// Decoded `Hkbvs1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkbvs1 {
-    /// Table field `epaymentanbieter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub epaymentanbieter: u64,
-    /// Table field `epaymentbenutzername`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub epaymentbenutzername: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkbvs1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] epaymentanbieter: u64,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] epaymentbenutzername: Option<String>,
+);
 
-/// Decoded `Hkcan1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcan1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_camtmessages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put",
-        deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required"
-    )]
-    pub unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcan1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put", deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required")] unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcaz1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcaz1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_camtmessages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put",
-        deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required"
-    )]
-    pub unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcaz1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put", deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required")] unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkccm1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkccm1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkccm1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
 catalog_layouts! {
     reference = false;
     Hkccs1, "HKCCS", 1, catalog_sepa::Order;
 }
 
-/// Decoded `Hkcda1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcda1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcda1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcdb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcdb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcdb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcde1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcde1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `dauerauftragdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put",
-        deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required"
-    )]
-    pub dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcde1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put", deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required")] dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
+);
 
-/// Decoded `Hkcdl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcdl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message: Option<Vec<u8>>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `dauerauftragdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put",
-        deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required"
-    )]
-    pub dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcdl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put", deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required")] dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
+);
 
-/// Decoded `Hkcdn1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcdn1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `dauerauftragdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::maybe",
-        deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::optional"
-    )]
-    pub dauerauftragdetails: Option<schema_layouts::DauerauftragdetailsV3>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcdn1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::maybe", deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::optional")] dauerauftragdetails: Option<schema_layouts::DauerauftragdetailsV3>,
+);
 
-/// Decoded `Hkcdu1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcdu1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `dauerauftragdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put",
-        deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required"
-    )]
-    pub dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
-    /// Table field `aussetzung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Aussetzung::put",
-        deserialize_with = "schema_layouts::RowHicda1Aussetzung::required"
-    )]
-    pub aussetzung: schema_layouts::AussetzungV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcdu1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put", deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required")] dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Aussetzung::put", deserialize_with = "schema_layouts::RowHicda1Aussetzung::required")] aussetzung: schema_layouts::AussetzungV3,
+);
 
-/// Decoded `Hkcmb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcmb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcmb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcme1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcme1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcme1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkcml1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcml1 {
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `einreichungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub einreichungsdatum: Option<jiff::civil::Date>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `anzahl_der_auftraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::maybe",
-        deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::optional"
-    )]
-    pub anzahl_der_auftraege: Option<u64>,
-    /// Table field `summe_der_betraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summe_der_betraege: Option<crate::field::Amount>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcml1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] einreichungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::maybe", deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::optional")] anzahl_der_auftraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summe_der_betraege: Option<crate::field::Amount>,
+);
 
-/// Decoded `Hkcmu1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcmu1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcmu1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkcsa1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcsa1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcsa1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkcsb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcsb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcsb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcsb2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcsb2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcsb2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 catalog_layouts! {
     reference = false;
     Hkcse1, "HKCSE", 1, catalog_sepa::Order;
 }
 
-/// Decoded `Hkcsl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcsl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message: Option<Vec<u8>>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcsl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkcsu1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcsu1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcsu1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkcta1` table.
-pub struct Hkcta1 {
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `referenz`.
-    pub referenz: Vec<String>,
-}
+record!(Hkcta1,
+    auftragsidentifikation: String,
+    kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    referenz: Vec<String>,
+);
 
-/// Decoded `Hkctd1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkctd1 {
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkctd1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcub1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcub1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcub1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcum1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcum1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcum1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkcva1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcva1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message_skeleton`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message_skeleton: Vec<u8>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcva1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message_skeleton: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkcvb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcvb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcvb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkcve1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcve1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message_skeleton`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message_skeleton: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcve1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message_skeleton: Vec<u8>,
+);
 
-/// Decoded `Hkcvl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkcvl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message_skeleton`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message_skeleton: Option<Vec<u8>>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkcvl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message_skeleton: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkdbs1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdbs1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdbs1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkdbs2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdbs2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdbs2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkdda1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdda1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdda1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkddb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkddb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkddb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkdde1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdde1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `sepadauereinzellastschriftdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put",
-        deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required"
-    )]
-    pub sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdde1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put", deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required")] sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
+);
 
-/// Decoded `Hkddl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkddl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message: Option<Vec<u8>>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `sepadauereinzellastschriftdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put",
-        deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required"
-    )]
-    pub sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkddl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put", deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required")] sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
+);
 
-/// Decoded `Hkddn1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkddn1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `sepadauereinzellastschriftdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::maybe",
-        deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::optional"
-    )]
-    pub sepadauereinzellastschriftdetails:
-        Option<schema_layouts::SepadauereinzellastschriftdetailsV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkddn1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::maybe", deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::optional")] sepadauereinzellastschriftdetails: Option<schema_layouts::SepadauereinzellastschriftdetailsV1>,
+);
 
-/// Decoded `Hkddu1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkddu1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `sepadauereinzellastschriftdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put",
-        deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required"
-    )]
-    pub sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
-    /// Table field `aussetzung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Aussetzung::put",
-        deserialize_with = "schema_layouts::RowHicda1Aussetzung::required"
-    )]
-    pub aussetzung: schema_layouts::AussetzungV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkddu1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::put", deserialize_with = "schema_layouts::RowHidda1Sepadauereinzellastschriftdetails::required")] sepadauereinzellastschriftdetails: schema_layouts::SepadauereinzellastschriftdetailsV1,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Aussetzung::put", deserialize_with = "schema_layouts::RowHicda1Aussetzung::required")] aussetzung: schema_layouts::AussetzungV3,
+);
 
-/// Decoded `Hkdmb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdmb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdmb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkdmc1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdmc1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdmc1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkdme1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdme1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdme1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkdme2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdme2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `einzelbuchung_gewuenscht`.
-    pub einzelbuchung_gewuenscht: Option<bool>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdme2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    einzelbuchung_gewuenscht: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkdml1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdml1 {
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `einreichungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub einreichungsdatum: jiff::civil::Date,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub ausfuehrungsdatum: jiff::civil::Date,
-    /// Table field `anzahl_der_auftraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::put",
-        deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::required"
-    )]
-    pub anzahl_der_auftraege: u64,
-    /// Table field `summe_der_betraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub summe_der_betraege: crate::field::Amount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdml1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] einreichungsdatum: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] ausfuehrungsdatum: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::put", deserialize_with = "schema_layouts::RowHibmb1AnzahlDerAuftraege::required")] anzahl_der_auftraege: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] summe_der_betraege: crate::field::Amount,
+);
 
-/// Decoded `Hkdsa1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdsa1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdsa1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkdsb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdsb1 {
-    /// Table field `kontoverbindung_international_kunde`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international_kunde: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdsb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international_kunde: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 catalog_layouts! {
     reference = false;
@@ -2415,433 +814,100 @@ catalog_layouts! {
     Hkdse2, "HKDSE", 2, catalog_sepa::Order;
 }
 
-/// Decoded `Hkdsl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdsl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub sepa_descriptor: Option<String>,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub sepa_pain_message: Option<Vec<u8>>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdsl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] sepa_descriptor: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] sepa_pain_message: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkdsw1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdsw1 {
-    /// Table field `kontoverbindung_international_kunde`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_kunde: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `buchungszeitpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional"
-    )]
-    pub buchungszeitpunkt: Option<schema_layouts::ZeitstempelV1>,
-    /// Table field `betrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1Betrag::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1Betrag::optional"
-    )]
-    pub betrag: Option<schema_layouts::PositiverBetragV1>,
-    /// Table field `kontoverbindung_international_zahlungsempfaenger`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_zahlungsempfaenger:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `name_zahlungsempfaenger`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub name_zahlungsempfaenger: Option<String>,
-    /// Table field `code_zur_identifizierung_des_geschaefts`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub code_zur_identifizierung_des_geschaefts: Option<String>,
-    /// Table field `endezuendeidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub endezuendeidentifikation: Option<String>,
-    /// Table field `mandatsreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub mandatsreferenz: Option<String>,
-    /// Table field `glaeubigerid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub glaeubigerid: Option<String>,
-    /// Table field `rueckgabegrund`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkdsw1Rueckgabegrund::maybe",
-        deserialize_with = "schema_layouts::RowHkdsw1Rueckgabegrund::optional"
-    )]
-    pub rueckgabegrund: Option<crate::field::schema::codes::DirectDebitReturnReason>,
-    /// Table field `verwendungszweck_sepa`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::optional"
-    )]
-    pub verwendungszweck_sepa: Option<String>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdsw1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_kunde: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe", deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional")] buchungszeitpunkt: Option<schema_layouts::ZeitstempelV1>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1Betrag::maybe", deserialize_with = "schema_layouts::RowHidsb1Betrag::optional")] betrag: Option<schema_layouts::PositiverBetragV1>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_zahlungsempfaenger: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] name_zahlungsempfaenger: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] code_zur_identifizierung_des_geschaefts: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] endezuendeidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] mandatsreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] glaeubigerid: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkdsw1Rueckgabegrund::maybe", deserialize_with = "schema_layouts::RowHkdsw1Rueckgabegrund::optional")] rueckgabegrund: Option<crate::field::schema::codes::DirectDebitReturnReason>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::maybe", deserialize_with = "schema_layouts::RowHidsb1VerwendungszweckSepa::optional")] verwendungszweck_sepa: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+);
 
-/// Decoded `Hkdvk2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkdvk2 {
-    /// Table field `fremdwaehrung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional"
-    )]
-    pub fremdwaehrung: Option<crate::field::CurrencyCode>,
-    /// Table field `abrechnungswaehrung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required"
-    )]
-    pub abrechnungswaehrung: crate::field::CurrencyCode,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkdvk2,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional")] fremdwaehrung: Option<crate::field::CurrencyCode>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required")] abrechnungswaehrung: crate::field::CurrencyCode,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkeca1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeca1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_camtmessages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put",
-        deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required"
-    )]
-    pub unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeca1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::put", deserialize_with = "schema_layouts::RowHkcan1UnterstuetzteCamtmessages::required")] unterstuetzte_camtmessages: schema_layouts::UnterstuetzteCamtmessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkeka3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeka3 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `kontoauszugsformat`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe",
-        deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional"
-    )]
-    pub kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeka3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe", deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional")] kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkeka4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeka4 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsformat`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe",
-        deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional"
-    )]
-    pub kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeka4,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe", deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional")] kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkeka5` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeka5 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsformat`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe",
-        deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional"
-    )]
-    pub kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeka5,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe", deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional")] kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkeka6` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeka6 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsformat`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe",
-        deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional"
-    )]
-    pub kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-    /// Table field `dokumentenid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub dokumentenid: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeka6,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::maybe", deserialize_with = "schema_layouts::RowHieka3Kontoauszugsformat::optional")] kontoauszugsformat: Option<crate::field::schema::codes::StatementFormat>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] dokumentenid: Option<String>,
+);
 
-/// Decoded `Hkekb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkekb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkekb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+);
 
-/// Decoded `Hkekp1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkekp1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkekp1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkekp2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkekp2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `kontoauszugsnummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional"
-    )]
-    pub kontoauszugsnummer: Option<u64>,
-    /// Table field `kontoauszugsjahr`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe",
-        deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional"
-    )]
-    pub kontoauszugsjahr: Option<u64>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkekp2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsnummer::optional")] kontoauszugsnummer: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::maybe", deserialize_with = "schema_layouts::RowHkeca1Kontoauszugsjahr::optional")] kontoauszugsjahr: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 /// End the named dialog (`HKEND:1`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2857,712 +923,187 @@ impl crate::segments::SegmentPayload for Hkend1 {
     const VERSION: u16 = 1;
 }
 
-/// Decoded `Hkeue2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkeue2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `dtazvhandbuch`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put",
-        deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required"
-    )]
-    pub dtazvhandbuch: u64,
-    /// Table field `dtazvdatensatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dtazvdatensatz: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkeue2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::put", deserialize_with = "schema_layouts::RowHieca1Kontoauszugsjahr::required")] dtazvhandbuch: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dtazvdatensatz: Vec<u8>,
+);
 
-/// Decoded `Hkfda3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfda3 {
-    /// Table field `kontoverbindung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung: crate::field::NationalAccount,
-    /// Table field `dokumentid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub dokumentid: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfda3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] dokumentid: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfdb3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfdb3 {
-    /// Table field `kontoverbindung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung: crate::field::NationalAccount,
-    /// Table field `dokumentid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub dokumentid: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfdb3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] dokumentid: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfdl3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfdl3 {
-    /// Table field `kontoverbindung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung: crate::field::NationalAccount,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `dokumentenart`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub dokumentenart: Option<String>,
-    /// Table field `formatinformation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifda3Formatinformation::maybe",
-        deserialize_with = "schema_layouts::RowHifda3Formatinformation::optional"
-    )]
-    pub formatinformation: Option<schema_layouts::FormatinformationV2>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfdl3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] dokumentenart: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifda3Formatinformation::maybe", deserialize_with = "schema_layouts::RowHifda3Formatinformation::optional")] formatinformation: Option<schema_layouts::FormatinformationV2>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfds3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfds3 {
-    /// Table field `kontoverbindung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung: crate::field::NationalAccount,
-    /// Table field `formatinformation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifda3Formatinformation::put",
-        deserialize_with = "schema_layouts::RowHifda3Formatinformation::required"
-    )]
-    pub formatinformation: schema_layouts::FormatinformationV2,
-    /// Table field `dokument`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub dokument: Vec<u8>,
-    /// Table field `bezugszeitpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional"
-    )]
-    pub bezugszeitpunkt: Option<schema_layouts::ZeitstempelV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfds3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHifda3Formatinformation::put", deserialize_with = "schema_layouts::RowHifda3Formatinformation::required")] formatinformation: schema_layouts::FormatinformationV2,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] dokument: Vec<u8>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe", deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional")] bezugszeitpunkt: Option<schema_layouts::ZeitstempelV1>,
+);
 
-/// Decoded `Hkfga4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfga4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub anlagekonto: Option<crate::field::NationalAccount>,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `anlagebetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub anlagebetrag: crate::field::Amount,
-    /// Table field `festgeldkondition`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put",
-        deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required"
-    )]
-    pub festgeldkondition: schema_layouts::FestgeldkonditionV3,
-    /// Table field `belastungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub belastungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `eigene_rechnung`.
-    pub eigene_rechnung: bool,
-    /// Table field `wiederanlagekennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::maybe",
-        deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::optional"
-    )]
-    pub wiederanlagekennzeichen: Option<crate::field::schema::codes::MaturityInstruction>,
-    /// Table field `kontoauszugskennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kontoauszugskennzeichen: Option<String>,
-    /// Table field `ausbuchungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub ausbuchungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `zinsgutschriftkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub zinsgutschriftkonto: Option<crate::field::NationalAccount>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfga4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] anlagekonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] anlagebetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put", deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required")] festgeldkondition: schema_layouts::FestgeldkonditionV3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] belastungskonto: Option<crate::field::NationalAccount>,
+    eigene_rechnung: bool,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::maybe", deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::optional")] wiederanlagekennzeichen: Option<crate::field::schema::codes::MaturityInstruction>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kontoauszugskennzeichen: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] ausbuchungskonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] zinsgutschriftkonto: Option<crate::field::NationalAccount>,
+);
 
-/// Decoded `Hkfgb4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfgb4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub anlagekonto: crate::field::NationalAccount,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfgb4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] anlagekonto: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfgk3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfgk3 {
-    /// Table field `waehrung_der_konditionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required"
-    )]
-    pub waehrung_der_konditionen: crate::field::CurrencyCode,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfgk3,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required")] waehrung_der_konditionen: crate::field::CurrencyCode,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfgn4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfgn4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub anlagekonto: Option<crate::field::NationalAccount>,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `anlagebetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub anlagebetrag: crate::field::Amount,
-    /// Table field `festgeldkondition`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put",
-        deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required"
-    )]
-    pub festgeldkondition: schema_layouts::FestgeldkonditionV3,
-    /// Table field `belastungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub belastungskonto: crate::field::NationalAccount,
-    /// Table field `eigene_rechnung`.
-    pub eigene_rechnung: bool,
-    /// Table field `wiederanlagekennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put",
-        deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required"
-    )]
-    pub wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
-    /// Table field `kontoauszugskennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kontoauszugskennzeichen: Option<String>,
-    /// Table field `ausbuchungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub ausbuchungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `zinsgutschriftkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub zinsgutschriftkonto: Option<crate::field::NationalAccount>,
-    /// Table field `version_der_konditionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::put",
-        deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::required"
-    )]
-    pub version_der_konditionen: schema_layouts::VersionDerKonditionenV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfgn4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] anlagekonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] anlagebetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put", deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required")] festgeldkondition: schema_layouts::FestgeldkonditionV3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] belastungskonto: crate::field::NationalAccount,
+    eigene_rechnung: bool,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put", deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required")] wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kontoauszugskennzeichen: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] ausbuchungskonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] zinsgutschriftkonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::put", deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::required")] version_der_konditionen: schema_layouts::VersionDerKonditionenV1,
+);
 
-/// Decoded `Hkfgp4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfgp4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub anlagekonto: Option<crate::field::NationalAccount>,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `anlagebetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub anlagebetrag: crate::field::Amount,
-    /// Table field `festgeldkondition`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put",
-        deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required"
-    )]
-    pub festgeldkondition: schema_layouts::FestgeldkonditionV3,
-    /// Table field `belastungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub belastungskonto: crate::field::NationalAccount,
-    /// Table field `eigene_rechnung`.
-    pub eigene_rechnung: bool,
-    /// Table field `wiederanlagekennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put",
-        deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required"
-    )]
-    pub wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
-    /// Table field `kontoauszugskennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kontoauszugskennzeichen: Option<String>,
-    /// Table field `ausbuchungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub ausbuchungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `zinsgutschriftkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub zinsgutschriftkonto: Option<crate::field::NationalAccount>,
-    /// Table field `version_der_konditionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe",
-        deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional"
-    )]
-    pub version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
-    /// Table field `prolongation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Prolongation::put",
-        deserialize_with = "schema_layouts::RowHifgb4Prolongation::required"
-    )]
-    pub prolongation: schema_layouts::ProlongationV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfgp4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] anlagekonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] anlagebetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put", deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required")] festgeldkondition: schema_layouts::FestgeldkonditionV3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] belastungskonto: crate::field::NationalAccount,
+    eigene_rechnung: bool,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put", deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required")] wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kontoauszugskennzeichen: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] ausbuchungskonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] zinsgutschriftkonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe", deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional")] version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Prolongation::put", deserialize_with = "schema_layouts::RowHifgb4Prolongation::required")] prolongation: schema_layouts::ProlongationV2,
+);
 
-/// Decoded `Hkfgw4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfgw4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub anlagekonto: crate::field::NationalAccount,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `anlagebetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub anlagebetrag: crate::field::Amount,
-    /// Table field `festgeldkondition`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put",
-        deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required"
-    )]
-    pub festgeldkondition: schema_layouts::FestgeldkonditionV3,
-    /// Table field `belastungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub belastungskonto: crate::field::NationalAccount,
-    /// Table field `eigene_rechnung`.
-    pub eigene_rechnung: bool,
-    /// Table field `wiederanlagekennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put",
-        deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required"
-    )]
-    pub wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
-    /// Table field `kontoauszugskennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kontoauszugskennzeichen: Option<String>,
-    /// Table field `ausbuchungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub ausbuchungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `zinsgutschriftkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub zinsgutschriftkonto: Option<crate::field::NationalAccount>,
-    /// Table field `version_der_konditionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe",
-        deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional"
-    )]
-    pub version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfgw4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] anlagekonto: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] anlagebetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put", deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required")] festgeldkondition: schema_layouts::FestgeldkonditionV3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] belastungskonto: crate::field::NationalAccount,
+    eigene_rechnung: bool,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put", deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required")] wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kontoauszugskennzeichen: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] ausbuchungskonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] zinsgutschriftkonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe", deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional")] version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
+);
 
-/// Decoded `Hkfpb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfpb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `alle_konten`.
-    pub alle_konten: Option<bool>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfpb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    alle_konten: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfpb2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfpb2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `alle_konten`.
-    pub alle_konten: Option<bool>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfpb2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    alle_konten: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkfpo2` table.
-pub struct Hkfpo2 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `festpreisangebotsnummer`.
-    pub festpreisangebotsnummer: Option<String>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkfpo2,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    festpreisangebotsnummer: Option<String>,
+    verrechnungskonto: Option<crate::field::NationalAccount>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkfpo3` table.
-pub struct Hkfpo3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `festpreisangebotsnummer`.
-    pub festpreisangebotsnummer: Option<String>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `priipsidentifikation`.
-    pub priipsidentifikation: Option<String>,
-    /// Table field `link_kid_wai`.
-    pub link_kid_wai: Option<String>,
-    /// Table field `versionsnummer_link_kid_wai`.
-    pub versionsnummer_link_kid_wai: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkfpo3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    festpreisangebotsnummer: Option<String>,
+    verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
+    priipsidentifikation: Option<String>,
+    link_kid_wai: Option<String>,
+    versionsnummer_link_kid_wai: Option<String>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkfpw4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfpw4 {
-    /// Table field `anlagekonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub anlagekonto: crate::field::NationalAccount,
-    /// Table field `kontraktreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kontraktreferenz: Option<String>,
-    /// Table field `anlagebetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub anlagebetrag: crate::field::Amount,
-    /// Table field `festgeldkondition`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put",
-        deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required"
-    )]
-    pub festgeldkondition: schema_layouts::FestgeldkonditionV3,
-    /// Table field `belastungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub belastungskonto: crate::field::NationalAccount,
-    /// Table field `eigene_rechnung`.
-    pub eigene_rechnung: bool,
-    /// Table field `wiederanlagekennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put",
-        deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required"
-    )]
-    pub wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
-    /// Table field `kontoauszugskennzeichen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kontoauszugskennzeichen: Option<String>,
-    /// Table field `ausbuchungskonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub ausbuchungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `zinsgutschriftkonto`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub zinsgutschriftkonto: Option<crate::field::NationalAccount>,
-    /// Table field `version_der_konditionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe",
-        deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional"
-    )]
-    pub version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
-    /// Table field `prolongation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifgb4Prolongation::put",
-        deserialize_with = "schema_layouts::RowHifgb4Prolongation::required"
-    )]
-    pub prolongation: schema_layouts::ProlongationV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfpw4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] anlagekonto: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kontraktreferenz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] anlagebetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Festgeldkondition::put", deserialize_with = "schema_layouts::RowHifgb4Festgeldkondition::required")] festgeldkondition: schema_layouts::FestgeldkonditionV3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] belastungskonto: crate::field::NationalAccount,
+    eigene_rechnung: bool,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::put", deserialize_with = "schema_layouts::RowHifgb4Wiederanlagekennzeichen::required")] wiederanlagekennzeichen: crate::field::schema::codes::MaturityInstruction,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kontoauszugskennzeichen: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] ausbuchungskonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] zinsgutschriftkonto: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::maybe", deserialize_with = "schema_layouts::RowHifgb4VersionDerKonditionen::optional")] version_der_konditionen: Option<schema_layouts::VersionDerKonditionenV1>,
+    #[serde(serialize_with = "schema_layouts::RowHifgb4Prolongation::put", deserialize_with = "schema_layouts::RowHifgb4Prolongation::required")] prolongation: schema_layouts::ProlongationV2,
+);
 
-/// Decoded `Hkfra1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfra1 {
-    /// Table field `kreditinstitutskennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::maybe",
-        deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::optional"
-    )]
-    pub kreditinstitutskennung: Option<crate::field::BankId>,
-    /// Table field `gueltig_ab`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub gueltig_ab: jiff::civil::Date,
-    /// Table field `gueltig_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub gueltig_bis: Option<jiff::civil::Date>,
-    /// Table field `freistellungsbetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub freistellungsbetrag: crate::field::Amount,
-    /// Table field `familienstand_freistellungsauftrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put",
-        deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required"
-    )]
-    pub familienstand_freistellungsauftrag: String,
-    /// Table field `einverstaendnis_des_partners`.
-    pub einverstaendnis_des_partners: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfra1,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::maybe", deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::optional")] kreditinstitutskennung: Option<crate::field::BankId>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] gueltig_ab: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] gueltig_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] freistellungsbetrag: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put", deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required")] familienstand_freistellungsauftrag: String,
+    einverstaendnis_des_partners: Option<bool>,
+);
 
-/// Decoded `Hkfrd2` table.
-pub struct Hkfrd2 {
-    /// Table field `kreditinstitutskennung`.
-    pub kreditinstitutskennung: Option<crate::field::BankId>,
-    /// Table field `konto_depotnummer`.
-    pub konto_depotnummer: Option<String>,
-    /// Table field `jahr_der_gueltigkeit`.
-    pub jahr_der_gueltigkeit: Vec<u64>,
-}
+record!(Hkfrd2,
+    kreditinstitutskennung: Option<crate::field::BankId>,
+    konto_depotnummer: Option<String>,
+    jahr_der_gueltigkeit: Vec<u64>,
+);
 
-/// Decoded `Hkfrd3` table.
-pub struct Hkfrd3 {
-    /// Table field `kreditinstitutskennung`.
-    pub kreditinstitutskennung: Option<crate::field::BankId>,
-    /// Table field `konto_depotnummer`.
-    pub konto_depotnummer: Option<String>,
-    /// Table field `jahr_der_gueltigkeit`.
-    pub jahr_der_gueltigkeit: Vec<u64>,
-}
+record!(Hkfrd3,
+    kreditinstitutskennung: Option<crate::field::BankId>,
+    konto_depotnummer: Option<String>,
+    jahr_der_gueltigkeit: Vec<u64>,
+);
 
 /// Names the institution, account and years whose exemption data are sought.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -3588,132 +1129,34 @@ impl crate::segments::SegmentPayload for Hkfrd4 {
     const VERSION: u16 = 4;
 }
 
-/// Decoded `Hkfrl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfrl1 {
-    /// Table field `kreditinstitutskennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::put",
-        deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::required"
-    )]
-    pub kreditinstitutskennung: crate::field::BankId,
-    /// Table field `gueltig_ab`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::put",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required"
-    )]
-    pub gueltig_ab: jiff::civil::Date,
-    /// Table field `gueltig_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub gueltig_bis: Option<jiff::civil::Date>,
-    /// Table field `freistellungsbetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub freistellungsbetrag: Option<crate::field::Amount>,
-    /// Table field `einreichungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub einreichungsdatum: Option<jiff::civil::Date>,
-    /// Table field `familienstand_freistellungsauftrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put",
-        deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required"
-    )]
-    pub familienstand_freistellungsauftrag: String,
-    /// Table field `einverstaendnis_des_partners`.
-    pub einverstaendnis_des_partners: Option<bool>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfrl1,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::put", deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::required")] kreditinstitutskennung: crate::field::BankId,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::put", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::required")] gueltig_ab: jiff::civil::Date,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] gueltig_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] freistellungsbetrag: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] einreichungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put", deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required")] familienstand_freistellungsauftrag: String,
+    einverstaendnis_des_partners: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkfrn1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkfrn1 {
-    /// Table field `kreditinstitutskennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::put",
-        deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::required"
-    )]
-    pub kreditinstitutskennung: crate::field::BankId,
-    /// Table field `gueltig_ab`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub gueltig_ab: Option<jiff::civil::Date>,
-    /// Table field `gueltig_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub gueltig_bis: Option<jiff::civil::Date>,
-    /// Table field `freistellungsbetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub freistellungsbetrag: Option<crate::field::Amount>,
-    /// Table field `einreichungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub einreichungsdatum: Option<jiff::civil::Date>,
-    /// Table field `familienstand_freistellungsauftrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put",
-        deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required"
-    )]
-    pub familienstand_freistellungsauftrag: String,
-    /// Table field `einverstaendnis_des_partners`.
-    pub einverstaendnis_des_partners: Option<bool>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkfrn1,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::put", deserialize_with = "schema_layouts::RowHkfra1Kreditinstitutskennung::required")] kreditinstitutskennung: crate::field::BankId,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] gueltig_ab: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] gueltig_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] freistellungsbetrag: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] einreichungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::put", deserialize_with = "schema_layouts::RowHkfra1FamilienstandFreistellungsauftrag::required")] familienstand_freistellungsauftrag: String,
+    einverstaendnis_des_partners: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkgam4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkgam4 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub kontoverbindung_auftraggeber: Option<crate::field::NationalAccount>,
-    /// Table field `freitextmeldung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Bemerkungen::put",
-        deserialize_with = "schema_layouts::RowHiazk2Bemerkungen::required"
-    )]
-    pub freitextmeldung: String,
-    /// Table field `betreff`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub betreff: Option<String>,
-    /// Table field `adresse`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkgam4Adresse::maybe",
-        deserialize_with = "schema_layouts::RowHkgam4Adresse::optional"
-    )]
-    pub adresse: Option<schema_layouts::AdresseV2>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkgam4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] kontoverbindung_auftraggeber: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Bemerkungen::put", deserialize_with = "schema_layouts::RowHiazk2Bemerkungen::required")] freitextmeldung: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] betreff: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkgam4Adresse::maybe", deserialize_with = "schema_layouts::RowHkgam4Adresse::optional")] adresse: Option<schema_layouts::AdresseV2>,
+);
 
 /// Reports a reader and the customer's explicit procedure confirmation.
 #[derive(Debug)]
@@ -3752,195 +1195,58 @@ impl crate::segments::SegmentPayload for Hkidn2 {
     const VERSION: u16 = 2;
 }
 
-/// Decoded `Hkinf4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkinf4 {
-    /// Table field `informationscodes`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkinf4Informationscodes::put",
-        deserialize_with = "schema_layouts::RowHkinf4Informationscodes::required"
-    )]
-    pub informationscodes: schema_layouts::InformationscodesV1,
-    /// Table field `adresse`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkgam4Adresse::maybe",
-        deserialize_with = "schema_layouts::RowHkgam4Adresse::optional"
-    )]
-    pub adresse: Option<schema_layouts::AdresseV2>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkinf4,
+    #[serde(serialize_with = "schema_layouts::RowHkinf4Informationscodes::put", deserialize_with = "schema_layouts::RowHkinf4Informationscodes::required")] informationscodes: schema_layouts::InformationscodesV1,
+    #[serde(serialize_with = "schema_layouts::RowHkgam4Adresse::maybe", deserialize_with = "schema_layouts::RowHkgam4Adresse::optional")] adresse: Option<schema_layouts::AdresseV2>,
+);
 
-/// Decoded `Hkipe1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkipe1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkipe1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkipe2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkipe2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `umwandlung_nach_sepaueberweisung_zulaessig`.
-    pub umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkipe2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
+);
 
-/// Decoded `Hkipm1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkipm1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkipm1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkipm2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkipm2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `umwandlung_nach_sepaueberweisung_zulaessig`.
-    pub umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkipm2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
+);
 
-/// Decoded `Hkips1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkips1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkips1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
 catalog_layouts! {
     reference = false;
     Hkipz1, "HKIPZ", 1, catalog_sepa::Order;
 }
 
-/// Decoded `Hkipz2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkipz2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-    /// Table field `umwandlung_nach_sepaueberweisung_zulaessig`.
-    pub umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkipz2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+    umwandlung_nach_sepaueberweisung_zulaessig: Option<bool>,
+);
 
 /// Requests the institute key.
 #[derive(Clone, Debug)]
@@ -3953,366 +1259,102 @@ pub struct Hkisa3 {
     pub certificate: Option<crate::field::security::hbci::Certificate>,
 }
 
-/// Decoded `Hkiss1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkiss1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `unterstuetze_payment_status_reports`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkiss1UnterstuetzePaymentStatusReports::put",
-        deserialize_with = "schema_layouts::RowHkiss1UnterstuetzePaymentStatusReports::required"
-    )]
-    pub unterstuetze_payment_status_reports: schema_layouts::UnterstuetzePaymentStatusReportsV1,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkiss1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkiss1UnterstuetzePaymentStatusReports::put", deserialize_with = "schema_layouts::RowHkiss1UnterstuetzePaymentStatusReports::required")] unterstuetze_payment_status_reports: schema_layouts::UnterstuetzePaymentStatusReportsV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+);
 
-/// Decoded `Hkkaa1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkaa1 {
-    /// Table field `dokumentid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub dokumentid: Option<String>,
-    /// Table field `formattyp`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHikaa1Formattyp::maybe",
-        deserialize_with = "schema_layouts::RowHikaa1Formattyp::optional"
-    )]
-    pub formattyp: Option<String>,
-    /// Table field `alle_dokumente`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub alle_dokumente: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkaa1,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] dokumentid: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHikaa1Formattyp::maybe", deserialize_with = "schema_layouts::RowHikaa1Formattyp::optional")] formattyp: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] alle_dokumente: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkaa2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkaa2 {
-    /// Table field `dokumentid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional"
-    )]
-    pub dokumentid: Option<String>,
-    /// Table field `formattyp`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiips1StatusSepaauftrag::maybe",
-        deserialize_with = "schema_layouts::RowHiips1StatusSepaauftrag::optional"
-    )]
-    pub formattyp: Option<String>,
-    /// Table field `alle_dokumente`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub alle_dokumente: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkaa2,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::maybe", deserialize_with = "schema_layouts::RowHiape1Dokumentid::optional")] dokumentid: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiips1StatusSepaauftrag::maybe", deserialize_with = "schema_layouts::RowHiips1StatusSepaauftrag::optional")] formattyp: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] alle_dokumente: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkan6` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkan6 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkan6,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 business_transactions_hk! {
     Hkkan7(Inquiry) = ("HKKAN", 7);
 }
 
-/// Decoded `Hkkas2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkas2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `kartenart`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub kartenart: u64,
-    /// Table field `kartennummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::required"
-    )]
-    pub kartennummer: String,
-    /// Table field `kartenfolgenummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kartenfolgenummer: Option<String>,
-    /// Table field `name_karteninhaber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub name_karteninhaber: Option<String>,
-    /// Table field `gueltig_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub gueltig_bis: Option<jiff::civil::Date>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkas2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] kartenart: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::put", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::required")] kartennummer: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kartenfolgenummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] name_karteninhaber: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] gueltig_bis: Option<jiff::civil::Date>,
+);
 
-/// Decoded `Hkkau1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkau1 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkau1,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkau2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkau2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkau2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkau3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkau3 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkau3,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkaz6` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkaz6 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkaz6,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 business_transactions_hk! {
     Hkkaz7(PeriodInquiry) = ("HKKAZ", 7);
 }
 
-/// Decoded `Hkkdd1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkdd1 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkdd1,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+);
 
-/// Decoded `Hkkdm5` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkdm5 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub kontoverbindung_auftraggeber: Option<crate::field::NationalAccount>,
-    /// Table field `freitextmeldung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Bemerkungen::put",
-        deserialize_with = "schema_layouts::RowHiazk2Bemerkungen::required"
-    )]
-    pub freitextmeldung: String,
-    /// Table field `betreff`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub betreff: Option<String>,
-    /// Table field `empfaengerangaben`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub empfaengerangaben: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkdm5,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] kontoverbindung_auftraggeber: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Bemerkungen::put", deserialize_with = "schema_layouts::RowHiazk2Bemerkungen::required")] freitextmeldung: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] betreff: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] empfaengerangaben: Option<String>,
+);
 
-/// Decoded `Hkkia4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkia4 {
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkia4,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkkif2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkkif2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkif2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 business_transactions_hk! {
     Hkkif3(Inquiry) = ("HKKIF", 3);
@@ -4417,201 +1459,68 @@ legacy_mobile_register!(Hkmts2, "HKMTS", 2, Options2);
 
 mobile_registration!(Hkmts3, "HKMTS");
 
-/// Decoded `Hknea2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hknea2 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `filter_neuemissionen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHknea2FilterNeuemissionen::maybe",
-        deserialize_with = "schema_layouts::RowHknea2FilterNeuemissionen::optional"
-    )]
-    pub filter_neuemissionen: Option<schema_layouts::FilterNeuemissionenV1>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hknea2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHknea2FilterNeuemissionen::maybe", deserialize_with = "schema_layouts::RowHknea2FilterNeuemissionen::optional")] filter_neuemissionen: Option<schema_layouts::FilterNeuemissionenV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hknez2` table.
-pub struct Hknez2 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `beguenstigter`.
-    pub beguenstigter: Option<schema_layouts::AdresseV2>,
-    /// Table field `geburtsdatum_beguenstigter`.
-    pub geburtsdatum_beguenstigter: Option<jiff::civil::Date>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hknez2,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    beguenstigter: Option<schema_layouts::AdresseV2>,
+    geburtsdatum_beguenstigter: Option<jiff::civil::Date>,
+    verrechnungskonto: Option<crate::field::NationalAccount>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hknez3` table.
-pub struct Hknez3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `beguenstigter`.
-    pub beguenstigter: Option<schema_layouts::AdresseV2>,
-    /// Table field `geburtsdatum_beguenstigter`.
-    pub geburtsdatum_beguenstigter: Option<jiff::civil::Date>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `priipsidentifikation`.
-    pub priipsidentifikation: Option<String>,
-    /// Table field `link_kid_wai`.
-    pub link_kid_wai: Option<String>,
-    /// Table field `versionsnummer_link_kid_wai`.
-    pub versionsnummer_link_kid_wai: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hknez3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    beguenstigter: Option<schema_layouts::AdresseV2>,
+    geburtsdatum_beguenstigter: Option<jiff::civil::Date>,
+    verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
+    priipsidentifikation: Option<String>,
+    link_kid_wai: Option<String>,
+    versionsnummer_link_kid_wai: Option<String>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkoan2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkoan2 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkoan2,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkoan3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkoan3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `nur_selbst_erteilte_auftraege`.
-    pub nur_selbst_erteilte_auftraege: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkoan3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    nur_selbst_erteilte_auftraege: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkoan4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkoan4 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `nur_selbst_erteilte_auftraege`.
-    pub nur_selbst_erteilte_auftraege: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkoan4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    nur_selbst_erteilte_auftraege: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 /// Carries a replacement PIN for a PIN change order.
 #[derive(::serde::Deserialize, ::serde::Serialize)]
@@ -4626,425 +1535,120 @@ impl crate::segments::SegmentPayload for Hkpae1 {
     const VERSION: u16 = 1;
 }
 
-/// Decoded `Hkpba1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpba1 {
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpba1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpcr1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpcr1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `tpp_name`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required"
-    )]
-    pub tpp_name: String,
-    /// Table field `eidasregistrierung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub eidasregistrierung: String,
-    /// Table field `piispkartennummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub piispkartennummer: String,
-    /// Table field `piispkartenproduktbezeichnung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub piispkartenproduktbezeichnung: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpcr1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required")] tpp_name: String,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] eidasregistrierung: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] piispkartennummer: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] piispkartenproduktbezeichnung: Option<String>,
+);
 
-/// Decoded `Hkpcr2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpcr2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `tpp_name`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpcr2TppName::put",
-        deserialize_with = "schema_layouts::RowHkpcr2TppName::required"
-    )]
-    pub tpp_name: String,
-    /// Table field `eidasregistrierung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub eidasregistrierung: String,
-    /// Table field `piispkartennummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub piispkartennummer: Option<String>,
-    /// Table field `piispkartenproduktbezeichnung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub piispkartenproduktbezeichnung: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpcr2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHkpcr2TppName::put", deserialize_with = "schema_layouts::RowHkpcr2TppName::required")] tpp_name: String,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] eidasregistrierung: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] piispkartennummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] piispkartenproduktbezeichnung: Option<String>,
+);
 
-/// Decoded `Hkpka1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpka1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `zugang_ueber_drittdienstleister_moeglich`.
-    pub zugang_ueber_drittdienstleister_moeglich: Option<bool>,
-    /// Table field `anzahl_tage_ohne_sca`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::optional"
-    )]
-    pub anzahl_tage_ohne_sca: Option<u64>,
-    /// Table field `anzahl_unbedienter_abrufe_pro_tag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1AnzahlUnbedienterAbrufeProTag::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1AnzahlUnbedienterAbrufeProTag::optional"
-    )]
-    pub anzahl_unbedienter_abrufe_pro_tag: Option<u64>,
-    /// Table field `whitelist_verwenden`.
-    pub whitelist_verwenden: Option<bool>,
-    /// Table field `zahlung_an_sich_selbst`.
-    pub zahlung_an_sich_selbst: Option<bool>,
-    /// Table field `maximaler_kleinbetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::optional"
-    )]
-    pub maximaler_kleinbetrag: Option<u64>,
-    /// Table field `summe_kleinbetragszahlungen_in_folge`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::optional"
-    )]
-    pub summe_kleinbetragszahlungen_in_folge: Option<u64>,
-    /// Table field `anzahl_kleinbetragszahlungen_in_folge`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::optional"
-    )]
-    pub anzahl_kleinbetragszahlungen_in_folge: Option<u64>,
-    /// Table field `tra_verwenden`.
-    pub tra_verwenden: Option<bool>,
-    /// Table field `maximaler_betrag_gemaess_tra`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1MaximalerBetragGemaessTra::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1MaximalerBetragGemaessTra::optional"
-    )]
-    pub maximaler_betrag_gemaess_tra: Option<u64>,
-    /// Table field `sca_ausnahmen_verwenden`.
-    pub sca_ausnahmen_verwenden: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpka1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    zugang_ueber_drittdienstleister_moeglich: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::maybe", deserialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::optional")] anzahl_tage_ohne_sca: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1AnzahlUnbedienterAbrufeProTag::maybe", deserialize_with = "schema_layouts::RowHipkb1AnzahlUnbedienterAbrufeProTag::optional")] anzahl_unbedienter_abrufe_pro_tag: Option<u64>,
+    whitelist_verwenden: Option<bool>,
+    zahlung_an_sich_selbst: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::maybe", deserialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::optional")] maximaler_kleinbetrag: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::maybe", deserialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::optional")] summe_kleinbetragszahlungen_in_folge: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::maybe", deserialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::optional")] anzahl_kleinbetragszahlungen_in_folge: Option<u64>,
+    tra_verwenden: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1MaximalerBetragGemaessTra::maybe", deserialize_with = "schema_layouts::RowHipkb1MaximalerBetragGemaessTra::optional")] maximaler_betrag_gemaess_tra: Option<u64>,
+    sca_ausnahmen_verwenden: Option<bool>,
+);
 
-/// Decoded `Hkpka2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpka2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `scaausnahmen_verwenden_fuer_kontozugriff`.
-    pub scaausnahmen_verwenden_fuer_kontozugriff: Option<bool>,
-    /// Table field `anzahl_tage_ohne_sca`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::optional"
-    )]
-    pub anzahl_tage_ohne_sca: Option<u64>,
-    /// Table field `status_whitelist_zahlungsempfaengerkonten`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpka2StatusWhitelistZahlungsempfaengerkonten::maybe",
-        deserialize_with = "schema_layouts::RowHkpka2StatusWhitelistZahlungsempfaengerkonten::optional"
-    )]
-    pub status_whitelist_zahlungsempfaengerkonten: Option<String>,
-    /// Table field `zahlung_an_sich_selbst`.
-    pub zahlung_an_sich_selbst: Option<bool>,
-    /// Table field `scaausnahmen_verwenden_fuer_kleinbetragszahlungen`.
-    pub scaausnahmen_verwenden_fuer_kleinbetragszahlungen: Option<bool>,
-    /// Table field `maximaler_kleinbetrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::optional"
-    )]
-    pub maximaler_kleinbetrag: Option<u64>,
-    /// Table field `summe_kleinbetragszahlungen_in_folge`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::optional"
-    )]
-    pub summe_kleinbetragszahlungen_in_folge: Option<u64>,
-    /// Table field `anzahl_kleinbetragszahlungen_in_folge`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::maybe",
-        deserialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::optional"
-    )]
-    pub anzahl_kleinbetragszahlungen_in_folge: Option<u64>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpka2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    scaausnahmen_verwenden_fuer_kontozugriff: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::maybe", deserialize_with = "schema_layouts::RowHipkb1AnzahlTageOhneSca::optional")] anzahl_tage_ohne_sca: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHkpka2StatusWhitelistZahlungsempfaengerkonten::maybe", deserialize_with = "schema_layouts::RowHkpka2StatusWhitelistZahlungsempfaengerkonten::optional")] status_whitelist_zahlungsempfaengerkonten: Option<String>,
+    zahlung_an_sich_selbst: Option<bool>,
+    scaausnahmen_verwenden_fuer_kleinbetragszahlungen: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::maybe", deserialize_with = "schema_layouts::RowHipkb1MaximalerKleinbetrag::optional")] maximaler_kleinbetrag: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::maybe", deserialize_with = "schema_layouts::RowHipkb1SummeKleinbetragszahlungenInFolge::optional")] summe_kleinbetragszahlungen_in_folge: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::maybe", deserialize_with = "schema_layouts::RowHipkb1AnzahlKleinbetragszahlungenInFolge::optional")] anzahl_kleinbetragszahlungen_in_folge: Option<u64>,
+);
 
-/// Decoded `Hkpkb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpkb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpkb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+);
 
-/// Decoded `Hkpkb2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpkb2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpkb2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+);
 
-/// Decoded `Hkpks1` table.
-pub struct Hkpks1 {
-    /// Table field `sachgebietsindex`.
-    pub sachgebietsindex: Option<u64>,
-    /// Table field `dokumentid`.
-    pub dokumentid: Option<String>,
-    /// Table field `betrefftext`.
-    pub betrefftext: String,
-    /// Table field `konversation`.
-    pub konversation: schema_layouts::KonversationV1,
-    /// Table field `kontaktartindex`.
-    pub kontaktartindex: Vec<u64>,
-    /// Table field `dateiname`.
-    pub dateiname: Option<String>,
-}
+record!(Hkpks1,
+    sachgebietsindex: Option<u64>,
+    dokumentid: Option<String>,
+    betrefftext: String,
+    konversation: schema_layouts::KonversationV1,
+    kontaktartindex: Vec<u64>,
+    dateiname: Option<String>,
+);
 
-/// Decoded `Hkpna1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpna1 {
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpna1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpnl1` table.
-pub struct Hkpnl1 {
-    /// Table field `dokumentid`.
-    pub dokumentid: Vec<String>,
-}
+record!(Hkpnl1,
+    dokumentid: Vec<String>,
+);
 
-/// Decoded `Hkpof1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpof1 {
-    /// Table field `nachrichtentyp`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpof1Nachrichtentyp::maybe",
-        deserialize_with = "schema_layouts::RowHkpof1Nachrichtentyp::optional"
-    )]
-    pub nachrichtentyp: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpof1,
+    #[serde(serialize_with = "schema_layouts::RowHkpof1Nachrichtentyp::maybe", deserialize_with = "schema_layouts::RowHkpof1Nachrichtentyp::optional")] nachrichtentyp: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkppb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkppb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkppd1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkppd1 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `mobilfunkprovider`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub mobilfunkprovider: u64,
-    /// Table field `mobilfunknummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required"
-    )]
-    pub mobilfunknummer: String,
-    /// Table field `ladebetrag_prepaid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub ladebetrag_prepaid: crate::field::Amount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppd1,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] mobilfunkprovider: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required")] mobilfunknummer: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] ladebetrag_prepaid: crate::field::Amount,
+);
 
-/// Decoded `Hkppd2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkppd2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `mobilfunkprovider`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub mobilfunkprovider: u64,
-    /// Table field `mobilfunknummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required"
-    )]
-    pub mobilfunknummer: String,
-    /// Table field `ladebetrag_prepaid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub ladebetrag_prepaid: crate::field::Amount,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppd2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] mobilfunkprovider: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required")] mobilfunknummer: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] ladebetrag_prepaid: crate::field::Amount,
+);
 
-/// Decoded `Hkppe1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkppe1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `mobilfunkprovider`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub mobilfunkprovider: u64,
-    /// Table field `mobilfunknummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required"
-    )]
-    pub mobilfunknummer: String,
-    /// Table field `ladebetrag_prepaid`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required"
-    )]
-    pub ladebetrag_prepaid: crate::field::Amount,
-    /// Table field `dauerauftragdetails`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put",
-        deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required"
-    )]
-    pub dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppe1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] mobilfunkprovider: u64,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required")] mobilfunknummer: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::put", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::required")] ladebetrag_prepaid: crate::field::Amount,
+    #[serde(serialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::put", deserialize_with = "schema_layouts::RowHicda1Dauerauftragdetails::required")] dauerauftragdetails: schema_layouts::DauerauftragdetailsV3,
+);
 
-/// Decoded `Hkppl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkppl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `ausfuehrungsdatum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] ausfuehrungsdatum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+);
 
 /// Requests a page of registered products.
 #[derive(Clone, Debug, Default, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
@@ -5116,377 +1720,94 @@ pub struct Hkpur1 {
     pub services: Vec<String>,
 }
 
-/// Decoded `Hkpvb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpvb1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `alle_konten`.
-    pub alle_konten: Option<bool>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpvb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    alle_konten: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpvb2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpvb2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `alle_konten`.
-    pub alle_konten: Option<bool>,
-    /// Table field `tpprolle`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipvb1Tpprolle::maybe",
-        deserialize_with = "schema_layouts::RowHipvb1Tpprolle::optional"
-    )]
-    pub tpprolle: Option<crate::field::schema::codes::ThirdPartyRole>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpvb2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    alle_konten: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHipvb1Tpprolle::maybe", deserialize_with = "schema_layouts::RowHipvb1Tpprolle::optional")] tpprolle: Option<crate::field::schema::codes::ThirdPartyRole>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpvl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpvl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `tpp_name`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required"
-    )]
-    pub tpp_name: String,
-    /// Table field `eidasregistrierung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub eidasregistrierung: String,
-    /// Table field `tpprolle`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipvb1Tpprolle::put",
-        deserialize_with = "schema_layouts::RowHipvb1Tpprolle::required"
-    )]
-    pub tpprolle: crate::field::schema::codes::ThirdPartyRole,
-    /// Table field `technische_kennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub technische_kennung: Option<String>,
-    /// Table field `nur_abonnement_widerrufen`.
-    pub nur_abonnement_widerrufen: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpvl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::put", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::required")] tpp_name: String,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] eidasregistrierung: String,
+    #[serde(serialize_with = "schema_layouts::RowHipvb1Tpprolle::put", deserialize_with = "schema_layouts::RowHipvb1Tpprolle::required")] tpprolle: crate::field::schema::codes::ThirdPartyRole,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] technische_kennung: Option<String>,
+    nur_abonnement_widerrufen: Option<bool>,
+);
 
-/// Decoded `Hkpvl2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpvl2 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `tpp_name`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpcr2TppName::put",
-        deserialize_with = "schema_layouts::RowHkpcr2TppName::required"
-    )]
-    pub tpp_name: String,
-    /// Table field `eidasregistrierung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub eidasregistrierung: String,
-    /// Table field `tpprolle`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHipvb1Tpprolle::put",
-        deserialize_with = "schema_layouts::RowHipvb1Tpprolle::required"
-    )]
-    pub tpprolle: crate::field::schema::codes::ThirdPartyRole,
-    /// Table field `technische_kennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub technische_kennung: Option<String>,
-    /// Table field `information_aisp`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpvl2InformationAisp::maybe",
-        deserialize_with = "schema_layouts::RowHkpvl2InformationAisp::optional"
-    )]
-    pub information_aisp: Option<schema_layouts::InformationAispV1>,
-    /// Table field `information_piisp`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkpvl2InformationPiisp::maybe",
-        deserialize_with = "schema_layouts::RowHkpvl2InformationPiisp::optional"
-    )]
-    pub information_piisp: Option<schema_layouts::InformationPiispV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpvl2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkpcr2TppName::put", deserialize_with = "schema_layouts::RowHkpcr2TppName::required")] tpp_name: String,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] eidasregistrierung: String,
+    #[serde(serialize_with = "schema_layouts::RowHipvb1Tpprolle::put", deserialize_with = "schema_layouts::RowHipvb1Tpprolle::required")] tpprolle: crate::field::schema::codes::ThirdPartyRole,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] technische_kennung: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkpvl2InformationAisp::maybe", deserialize_with = "schema_layouts::RowHkpvl2InformationAisp::optional")] information_aisp: Option<schema_layouts::InformationAispV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkpvl2InformationPiisp::maybe", deserialize_with = "schema_layouts::RowHkpvl2InformationPiisp::optional")] information_piisp: Option<schema_layouts::InformationPiispV1>,
+);
 
-/// Decoded `Hkpwa1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwa1 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `technische_kennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub technische_kennung: String,
-    /// Table field `name_whitelisteintrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub name_whitelisteintrag: Option<String>,
-    /// Table field `sepaname_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub sepaname_beguenstigter: Option<String>,
-    /// Table field `kontoverbindung_international_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_beguenstigter:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwa1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] technische_kennung: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] name_whitelisteintrag: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] sepaname_beguenstigter: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_beguenstigter: Option<schema_layouts::KontoverbindungInternationalV1>,
+);
 
-/// Decoded `Hkpwa2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwa2 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `technische_kennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub technische_kennung: String,
-    /// Table field `name_whitelisteintrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub name_whitelisteintrag: Option<String>,
-    /// Table field `sepaname_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub sepaname_beguenstigter: Option<String>,
-    /// Table field `kontoverbindung_international_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_beguenstigter:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwa2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] technische_kennung: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] name_whitelisteintrag: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] sepaname_beguenstigter: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_beguenstigter: Option<schema_layouts::KontoverbindungInternationalV1>,
+);
 
-/// Decoded `Hkpwb1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwb1 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwb1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpwb2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwb2 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwb2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkpwe1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwe1 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `name_whitelisteintrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub name_whitelisteintrag: String,
-    /// Table field `sepaname_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub sepaname_beguenstigter: String,
-    /// Table field `kontoverbindung_international_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international_beguenstigter: schema_layouts::KontoverbindungInternationalV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwe1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] name_whitelisteintrag: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] sepaname_beguenstigter: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international_beguenstigter: schema_layouts::KontoverbindungInternationalV1,
+);
 
-/// Decoded `Hkpwe2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwe2 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `name_whitelisteintrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub name_whitelisteintrag: String,
-    /// Table field `sepaname_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required"
-    )]
-    pub sepaname_beguenstigter: String,
-    /// Table field `kontoverbindung_international_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international_beguenstigter: schema_layouts::KontoverbindungInternationalV1,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwe2,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] name_whitelisteintrag: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::put", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::required")] sepaname_beguenstigter: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international_beguenstigter: schema_layouts::KontoverbindungInternationalV1,
+);
 
-/// Decoded `Hkpwl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkpwl1 {
-    /// Table field `kontoverbindung_international_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_auftraggeber:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `technische_kennung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub technische_kennung: String,
-    /// Table field `name_whitelisteintrag`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub name_whitelisteintrag: Option<String>,
-    /// Table field `sepaname_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional"
-    )]
-    pub sepaname_beguenstigter: Option<String>,
-    /// Table field `kontoverbindung_international_beguenstigter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional"
-    )]
-    pub kontoverbindung_international_beguenstigter:
-        Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `alle_eintraege`.
-    pub alle_eintraege: Option<bool>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkpwl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_auftraggeber: Option<schema_layouts::KontoverbindungInternationalV1>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] technische_kennung: String,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] name_whitelisteintrag: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::maybe", deserialize_with = "schema_layouts::RowHidsb1NameZahlungsempfaenger::optional")] sepaname_beguenstigter: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::maybe", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::optional")] kontoverbindung_international_beguenstigter: Option<schema_layouts::KontoverbindungInternationalV1>,
+    alle_eintraege: Option<bool>,
+);
 
-/// Decoded `Hkqtg1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkqtg1 {
-    /// Table field `quittungscode`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub quittungscode: Option<Vec<u8>>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkqtg1,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] quittungscode: Option<Vec<u8>>,
+);
 
 /// Announces a replacement customer key.
 #[derive(Clone, Debug)]
@@ -5564,115 +1885,47 @@ impl crate::segments::SegmentPayload for Hksal8 {
     const VERSION: u16 = 8;
 }
 
-/// Decoded `Hkscc1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkscc1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `summenfeld`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional"
-    )]
-    pub summenfeld: Option<crate::field::Amount>,
-    /// Table field `sepa_descriptor`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiape1Dokumentid::put",
-        deserialize_with = "schema_layouts::RowHiape1Dokumentid::required"
-    )]
-    pub sepa_descriptor: String,
-    /// Table field `sepa_pain_message`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required"
-    )]
-    pub sepa_pain_message: Vec<u8>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkscc1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenlimit::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartenlimit::optional")] summenfeld: Option<crate::field::Amount>,
+    #[serde(serialize_with = "schema_layouts::RowHiape1Dokumentid::put", deserialize_with = "schema_layouts::RowHiape1Dokumentid::required")] sepa_descriptor: String,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::put", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::required")] sepa_pain_message: Vec<u8>,
+);
 
-/// Decoded `Hkspa1` table.
-pub struct Hkspa1 {
-    /// Table field `kontoverbindung`.
-    pub kontoverbindung: Vec<crate::field::NationalAccount>,
-}
+record!(Hkspa1,
+    kontoverbindung: Vec<crate::field::NationalAccount>,
+);
 
-/// Decoded `Hkspa2` table.
-pub struct Hkspa2 {
-    /// Table field `kontoverbindung`.
-    pub kontoverbindung: Vec<crate::field::NationalAccount>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-}
+record!(Hkspa2,
+    kontoverbindung: Vec<crate::field::NationalAccount>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkspa3` table.
-pub struct Hkspa3 {
-    /// Table field `kontoverbindung`.
-    pub kontoverbindung: Vec<crate::field::NationalAccount>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-}
+record!(Hkspa3,
+    kontoverbindung: Vec<crate::field::NationalAccount>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hksrb2` table.
-pub struct Hksrb2 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `produktart_sorten_reiseschecks`.
-    pub produktart_sorten_reiseschecks: String,
-    /// Table field `konditionenversion`.
-    pub konditionenversion: Option<String>,
-    /// Table field `auslieferungsart`.
-    pub auslieferungsart: Option<String>,
-    /// Table field `abweichende_lieferadresse`.
-    pub abweichende_lieferadresse: Option<schema_layouts::AdresseV2>,
-    /// Table field `abweichende_geschaeftsstelle`.
-    pub abweichende_geschaeftsstelle: Option<String>,
-    /// Table field `gewuenschtes_ausfuehrungsdatum`.
-    pub gewuenschtes_ausfuehrungsdatum: Option<jiff::civil::Date>,
-    /// Table field `bestellung`.
-    pub bestellung: Vec<schema_layouts::BestellungV2>,
-}
+record!(Hksrb2,
+    kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    produktart_sorten_reiseschecks: String,
+    konditionenversion: Option<String>,
+    auslieferungsart: Option<String>,
+    abweichende_lieferadresse: Option<schema_layouts::AdresseV2>,
+    abweichende_geschaeftsstelle: Option<String>,
+    gewuenschtes_ausfuehrungsdatum: Option<jiff::civil::Date>,
+    bestellung: Vec<schema_layouts::BestellungV2>,
+);
 
-/// Decoded `Hksrk2` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hksrk2 {
-    /// Table field `produktart_sorten_reiseschecks`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkaom2Kostentraeger::put",
-        deserialize_with = "schema_layouts::RowHkaom2Kostentraeger::required"
-    )]
-    pub produktart_sorten_reiseschecks: String,
-    /// Table field `fremdwaehrung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional"
-    )]
-    pub fremdwaehrung: Option<crate::field::CurrencyCode>,
-    /// Table field `abrechnungswaehrung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required"
-    )]
-    pub abrechnungswaehrung: crate::field::CurrencyCode,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hksrk2,
+    #[serde(serialize_with = "schema_layouts::RowHkaom2Kostentraeger::put", deserialize_with = "schema_layouts::RowHkaom2Kostentraeger::required")] produktart_sorten_reiseschecks: String,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional")] fremdwaehrung: Option<crate::field::CurrencyCode>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::put", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::required")] abrechnungswaehrung: crate::field::CurrencyCode,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 /// Revokes the customer signing key.
 #[derive(Clone, Debug)]
@@ -5689,52 +1942,15 @@ pub struct Hkssp3 {
     pub certificate: Option<crate::field::security::hbci::Certificate>,
 }
 
-/// Decoded `Hkssr1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkssr1 {
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `von_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub von_datum: Option<jiff::civil::Date>,
-    /// Table field `bis_datum`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub bis_datum: Option<jiff::civil::Date>,
-    /// Table field `unterstuetzte_sepa_pain_messages`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put",
-        deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required"
-    )]
-    pub unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkssr1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] von_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] bis_datum: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::put", deserialize_with = "schema_layouts::RowHkbbs1UnterstuetzteSepaPainMessages::required")] unterstuetzte_sepa_pain_messages: schema_layouts::UnterstuetzteSepaPainMessagesV1,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 /// Synchronization request (`HKSYN:3`).
 #[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
@@ -5751,9 +1967,10 @@ impl crate::segments::SegmentPayload for Hksyn3 {
     const VERSION: u16 = 3;
 }
 
-/// Decoded `Hkszt1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkszt1 {}
+record!(
+    #[derive(::serde::Deserialize, ::serde::Serialize)]
+    Hkszt1,
+);
 
 media_inventory_order!(Hktab1, 1);
 
@@ -5940,52 +2157,15 @@ impl crate::segments::SegmentPayload for Hktml2 {
     const VERSION: u16 = 2;
 }
 
-/// Decoded `Hktmv3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hktmv3 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `terminwunsch`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe",
-        deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional"
-    )]
-    pub terminwunsch: Option<schema_layouts::ZeitstempelV1>,
-    /// Table field `geschaeftsstelle`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub geschaeftsstelle: Option<String>,
-    /// Table field `kundenberater`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub kundenberater: Option<String>,
-    /// Table field `telefonnummer_fuer_bestaetigung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub telefonnummer_fuer_bestaetigung: Option<String>,
-    /// Table field `informationscode`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHktmv3Informationscode::maybe",
-        deserialize_with = "schema_layouts::RowHktmv3Informationscode::optional"
-    )]
-    pub informationscode: Option<String>,
-    /// Table field `thema`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHktmv3Thema::maybe",
-        deserialize_with = "schema_layouts::RowHktmv3Thema::optional"
-    )]
-    pub thema: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hktmv3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::maybe", deserialize_with = "schema_layouts::RowHidsb1Buchungszeitpunkt::optional")] terminwunsch: Option<schema_layouts::ZeitstempelV1>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] geschaeftsstelle: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] kundenberater: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] telefonnummer_fuer_bestaetigung: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHktmv3Informationscode::maybe", deserialize_with = "schema_layouts::RowHktmv3Informationscode::optional")] informationscode: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHktmv3Thema::maybe", deserialize_with = "schema_layouts::RowHktmv3Thema::optional")] thema: Option<String>,
+);
 
 /// Synchronizes the bank's counter with the card's current counter.
 #[derive(Clone, Debug)]
@@ -6008,67 +2188,21 @@ business_transactions_hk! {
     Hkuta2(PeriodInquiry) = ("HKUTA", 2);
 }
 
-/// Decoded `Hkvdb3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkvdb3 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `auslieferung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::put",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::required"
-    )]
-    pub auslieferung: String,
-    /// Table field `formularcode`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartenart::put",
-        deserialize_with = "schema_layouts::RowHiazk2Kartenart::required"
-    )]
-    pub formularcode: u64,
-    /// Table field `gewuenschte_anzahl`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkvdb3GewuenschteAnzahl::maybe",
-        deserialize_with = "schema_layouts::RowHkvdb3GewuenschteAnzahl::optional"
-    )]
-    pub gewuenschte_anzahl: Option<u64>,
-    /// Table field `adressaufdruck`.
-    pub adressaufdruck: Option<bool>,
-    /// Table field `adresse`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkgam4Adresse::maybe",
-        deserialize_with = "schema_layouts::RowHkgam4Adresse::optional"
-    )]
-    pub adresse: Option<schema_layouts::AdresseV2>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkvdb3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::put", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::required")] auslieferung: String,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartenart::put", deserialize_with = "schema_layouts::RowHiazk2Kartenart::required")] formularcode: u64,
+    #[serde(serialize_with = "schema_layouts::RowHkvdb3GewuenschteAnzahl::maybe", deserialize_with = "schema_layouts::RowHkvdb3GewuenschteAnzahl::optional")] gewuenschte_anzahl: Option<u64>,
+    adressaufdruck: Option<bool>,
+    #[serde(serialize_with = "schema_layouts::RowHkgam4Adresse::maybe", deserialize_with = "schema_layouts::RowHkgam4Adresse::optional")] adresse: Option<schema_layouts::AdresseV2>,
+);
 
-/// Decoded `Hkvmk1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkvmk1 {
-    /// Table field `kontoverbindung_auftraggeber`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub kontoverbindung_auftraggeber: crate::field::NationalAccount,
-    /// Table field `alle_konten`.
-    pub alle_konten: bool,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkvmk1,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
+    alle_konten: bool,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
 /// Opts out of verification for an eligible batch payment.
 #[derive(Clone, Copy, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
@@ -6117,749 +2251,232 @@ impl crate::segments::SegmentPayload for Hkvvb3 {
     const VERSION: u16 = 3;
 }
 
-/// Decoded `Hkwdu5` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwdu5 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::optional"
-    )]
-    pub wertpapierreferenz: Option<schema_layouts::WertpapierreferenzV2>,
-    /// Table field `zeitraum_von`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_von: Option<jiff::civil::Date>,
-    /// Table field `zeitraum_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_bis: Option<jiff::civil::Date>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwdu5,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::maybe", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::optional")] wertpapierreferenz: Option<schema_layouts::WertpapierreferenzV2>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_von: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwek1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwek1 {
-    /// Table field `ergebnis_kundeninteraktion`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwek1ErgebnisKundeninteraktion::put",
-        deserialize_with = "schema_layouts::RowHkwek1ErgebnisKundeninteraktion::required"
-    )]
-    pub ergebnis_kundeninteraktion: crate::field::schema::codes::CustomerDecision,
-    /// Table field `bestaetigungstext`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungstext::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungstext::optional"
-    )]
-    pub bestaetigungstext: Option<String>,
-    /// Table field `bestaetigungscode`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional"
-    )]
-    pub bestaetigungscode: Option<Vec<u8>>,
-    /// Table field `auftragsreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub auftragsreferenz: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwek1,
+    #[serde(serialize_with = "schema_layouts::RowHkwek1ErgebnisKundeninteraktion::put", deserialize_with = "schema_layouts::RowHkwek1ErgebnisKundeninteraktion::required")] ergebnis_kundeninteraktion: crate::field::schema::codes::CustomerDecision,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungstext::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungstext::optional")] bestaetigungstext: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::maybe", deserialize_with = "schema_layouts::RowHiapn1Bestaetigungscode::optional")] bestaetigungscode: Option<Vec<u8>>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] auftragsreferenz: Option<String>,
+);
 
-/// Decoded `Hkwfo2` table.
-pub struct Hkwfo2 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `wiederanlagerabatt`.
-    pub wiederanlagerabatt: Option<bool>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwfo2,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    verrechnungskonto: Option<crate::field::NationalAccount>,
+    wiederanlagerabatt: Option<bool>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwfo3` table.
-pub struct Hkwfo3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `wiederanlagerabatt`.
-    pub wiederanlagerabatt: Option<bool>,
-    /// Table field `priipsidentifikation`.
-    pub priipsidentifikation: Option<String>,
-    /// Table field `link_kid_wai`.
-    pub link_kid_wai: Option<String>,
-    /// Table field `versionsnummer_link_kid_wai`.
-    pub versionsnummer_link_kid_wai: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwfo3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
+    wiederanlagerabatt: Option<bool>,
+    priipsidentifikation: Option<String>,
+    link_kid_wai: Option<String>,
+    versionsnummer_link_kid_wai: Option<String>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwfp3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwfp3 {
-    /// Table field `wertpapiergruppe_text`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub wertpapiergruppe_text: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwfp3,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] wertpapiergruppe_text: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwoa3` table.
-pub struct Hkwoa3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `art_des_limits`.
-    pub art_des_limits: Option<String>,
-    /// Table field `preislimit`.
-    pub preislimit: Option<crate::field::Amount>,
-    /// Table field `prozentlimit`.
-    pub prozentlimit: Option<crate::field::Decimal>,
-    /// Table field `art_des_zeitlimits`.
-    pub art_des_zeitlimits: Option<String>,
-    /// Table field `zeitlimit`.
-    pub zeitlimit: Option<jiff::civil::Date>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `nominale`.
-    pub nominale: Option<crate::field::Decimal>,
-    /// Table field `telefon`.
-    pub telefon: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwoa3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    art_des_limits: Option<String>,
+    preislimit: Option<crate::field::Amount>,
+    prozentlimit: Option<crate::field::Decimal>,
+    art_des_zeitlimits: Option<String>,
+    zeitlimit: Option<jiff::civil::Date>,
+    verrechnungskonto: Option<crate::field::NationalAccount>,
+    nominale: Option<crate::field::Decimal>,
+    telefon: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwoh3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwoh3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwoh3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwpd6` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwpd6 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `waehrung_der_depotaufstellung`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional"
-    )]
-    pub waehrung_der_depotaufstellung: Option<crate::field::CurrencyCode>,
-    /// Table field `kursqualitaet`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kursqualitaet: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwpd6,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::maybe", deserialize_with = "schema_layouts::RowHidvk2Fremdwaehrung::optional")] waehrung_der_depotaufstellung: Option<crate::field::CurrencyCode>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kursqualitaet: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwph3` table.
-pub struct Hkwph3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwph3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwpi3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwpi3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required"
-    )]
-    pub wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwpi3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required")] wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
+);
 
-/// Decoded `Hkwpk3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwpk3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::optional"
-    )]
-    pub wertpapierreferenz: Option<schema_layouts::WertpapierreferenzV2>,
-    /// Table field `boersenplatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwpk3Boersenplatz::maybe",
-        deserialize_with = "schema_layouts::RowHiwpk3Boersenplatz::optional"
-    )]
-    pub boersenplatz: Option<String>,
-    /// Table field `kurspaket`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional"
-    )]
-    pub kurspaket: Option<String>,
-    /// Table field `kursqualitaet`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe",
-        deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional"
-    )]
-    pub kursqualitaet: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwpk3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::maybe", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::optional")] wertpapierreferenz: Option<schema_layouts::WertpapierreferenzV2>,
+    #[serde(serialize_with = "schema_layouts::RowHiwpk3Boersenplatz::maybe", deserialize_with = "schema_layouts::RowHiwpk3Boersenplatz::optional")] boersenplatz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2Kartennummer::maybe", deserialize_with = "schema_layouts::RowHiazk2Kartennummer::optional")] kurspaket: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::maybe", deserialize_with = "schema_layouts::RowHidvk2Kursnotierungsart::optional")] kursqualitaet: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwpo3` table.
-pub struct Hkwpo3 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<crate::field::NationalAccount>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwpo3,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    verrechnungskonto: Option<crate::field::NationalAccount>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwpo4` table.
-pub struct Hkwpo4 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwpo4,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwpo5` table.
-pub struct Hkwpo5 {
-    /// Table field `depot`.
-    pub depot: crate::field::NationalAccount,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `wertpapierorder`.
-    pub wertpapierorder: Option<Vec<u8>>,
-    /// Table field `verrechnungskonto`.
-    pub verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
-    /// Table field `priipsidentifikation`.
-    pub priipsidentifikation: Option<String>,
-    /// Table field `link_kid_wai`.
-    pub link_kid_wai: Option<String>,
-    /// Table field `versionsnummer_link_kid_wai`.
-    pub versionsnummer_link_kid_wai: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    pub aufsetzpunkt: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwpo5,
+    depot: crate::field::NationalAccount,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    wertpapierorder: Option<Vec<u8>>,
+    verrechnungskonto: Option<schema_layouts::KontoverbindungInternationalV1>,
+    priipsidentifikation: Option<String>,
+    link_kid_wai: Option<String>,
+    versionsnummer_link_kid_wai: Option<String>,
+    maximale_anzahl_eintraege: Option<u64>,
+    aufsetzpunkt: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwpr3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwpr3 {
-    /// Table field `wertpapierbezeichnung_suchbegriff`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub wertpapierbezeichnung_suchbegriff: Option<String>,
-    /// Table field `region`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwpr3Region::put",
-        deserialize_with = "schema_layouts::RowHkwpr3Region::required"
-    )]
-    pub region: String,
-    /// Table field `wertpapiergruppen`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwpr3Wertpapiergruppen::maybe",
-        deserialize_with = "schema_layouts::RowHkwpr3Wertpapiergruppen::optional"
-    )]
-    pub wertpapiergruppen: Option<schema_layouts::WertpapiergruppenV1>,
-    /// Table field `nur_standardangebot`.
-    pub nur_standardangebot: bool,
-    /// Table field `nur_neuemissionen`.
-    pub nur_neuemissionen: bool,
-    /// Table field `boersenplatz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwpk3Boersenplatz::maybe",
-        deserialize_with = "schema_layouts::RowHiwpk3Boersenplatz::optional"
-    )]
-    pub boersenplatz: Option<String>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwpr3,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] wertpapierbezeichnung_suchbegriff: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkwpr3Region::put", deserialize_with = "schema_layouts::RowHkwpr3Region::required")] region: String,
+    #[serde(serialize_with = "schema_layouts::RowHkwpr3Wertpapiergruppen::maybe", deserialize_with = "schema_layouts::RowHkwpr3Wertpapiergruppen::optional")] wertpapiergruppen: Option<schema_layouts::WertpapiergruppenV1>,
+    nur_standardangebot: bool,
+    nur_neuemissionen: bool,
+    #[serde(serialize_with = "schema_layouts::RowHiwpk3Boersenplatz::maybe", deserialize_with = "schema_layouts::RowHiwpk3Boersenplatz::optional")] boersenplatz: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwps3` table.
-pub struct Hkwps3 {
-    /// Table field `depot`.
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `auftragsidentifikation`.
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    pub ordernummer: Option<String>,
-    /// Table field `referenz_auf_wichtige_informationen`.
-    pub referenz_auf_wichtige_informationen:
-        Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
-}
+record!(Hkwps3,
+    depot: Option<crate::field::NationalAccount>,
+    auftragsidentifikation: Option<String>,
+    ordernummer: Option<String>,
+    referenz_auf_wichtige_informationen: Vec<schema_layouts::ReferenzAufWichtigeInformationenV2>,
+);
 
-/// Decoded `Hkwsd3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwsd3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required"
-    )]
-    pub wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwsd3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required")] wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
+);
 
-/// Decoded `Hkwsd4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwsd4 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required"
-    )]
-    pub wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwsd4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required")] wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
+);
 
-/// Decoded `Hkwsd5` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwsd5 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional"
-    )]
-    pub depot: Option<crate::field::NationalAccount>,
-    /// Table field `kennzeichen_kauf_verkauf_tausch`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwsd5KennzeichenKaufVerkaufTausch::maybe",
-        deserialize_with = "schema_layouts::RowHkwsd5KennzeichenKaufVerkaufTausch::optional"
-    )]
-    pub kennzeichen_kauf_verkauf_tausch: Option<String>,
-    /// Table field `wertpapierreferenz`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put",
-        deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required"
-    )]
-    pub wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwsd5,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::maybe", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::optional")] depot: Option<crate::field::NationalAccount>,
+    #[serde(serialize_with = "schema_layouts::RowHkwsd5KennzeichenKaufVerkaufTausch::maybe", deserialize_with = "schema_layouts::RowHkwsd5KennzeichenKaufVerkaufTausch::optional")] kennzeichen_kauf_verkauf_tausch: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::put", deserialize_with = "schema_layouts::RowHiwfp3Wertpapierreferenz::required")] wertpapierreferenz: schema_layouts::WertpapierreferenzV2,
+);
 
-/// Decoded `Hkwso3` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwso3 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `weitere_informationen_gewuenscht`.
-    pub weitere_informationen_gewuenscht: bool,
-    /// Table field `nur_selbst_erteilte_auftraege`.
-    pub nur_selbst_erteilte_auftraege: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `zeitraum_von`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_von: Option<jiff::civil::Date>,
-    /// Table field `zeitraum_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_bis: Option<jiff::civil::Date>,
-    /// Table field `auftragsfilter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwso3Auftragsfilter::maybe",
-        deserialize_with = "schema_layouts::RowHkwso3Auftragsfilter::optional"
-    )]
-    pub auftragsfilter: Option<schema_layouts::AuftragsfilterV3>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwso3,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    weitere_informationen_gewuenscht: bool,
+    nur_selbst_erteilte_auftraege: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_von: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkwso3Auftragsfilter::maybe", deserialize_with = "schema_layouts::RowHkwso3Auftragsfilter::optional")] auftragsfilter: Option<schema_layouts::AuftragsfilterV3>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwso4` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwso4 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `orderauskunft_gewuenscht`.
-    pub orderauskunft_gewuenscht: Option<bool>,
-    /// Table field `weitere_informationen_gewuenscht`.
-    pub weitere_informationen_gewuenscht: bool,
-    /// Table field `nur_selbst_erteilte_auftraege`.
-    pub nur_selbst_erteilte_auftraege: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `zeitraum_von`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_von: Option<jiff::civil::Date>,
-    /// Table field `zeitraum_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_bis: Option<jiff::civil::Date>,
-    /// Table field `auftragsfilter`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwso3Auftragsfilter::maybe",
-        deserialize_with = "schema_layouts::RowHkwso3Auftragsfilter::optional"
-    )]
-    pub auftragsfilter: Option<schema_layouts::AuftragsfilterV3>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwso4,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    orderauskunft_gewuenscht: Option<bool>,
+    weitere_informationen_gewuenscht: bool,
+    nur_selbst_erteilte_auftraege: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_von: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkwso3Auftragsfilter::maybe", deserialize_with = "schema_layouts::RowHkwso3Auftragsfilter::optional")] auftragsfilter: Option<schema_layouts::AuftragsfilterV3>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkwso5` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkwso5 {
-    /// Table field `depot`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHifga4Anlagekonto::put",
-        deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required"
-    )]
-    pub depot: crate::field::NationalAccount,
-    /// Table field `alle_depots`.
-    pub alle_depots: bool,
-    /// Table field `orderauskunft_gewuenscht`.
-    pub orderauskunft_gewuenscht: Option<bool>,
-    /// Table field `weitere_informationen_gewuenscht`.
-    pub weitere_informationen_gewuenscht: bool,
-    /// Table field `nur_selbst_erteilte_auftraege`.
-    pub nur_selbst_erteilte_auftraege: bool,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub auftragsidentifikation: Option<String>,
-    /// Table field `ordernummer`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional"
-    )]
-    pub ordernummer: Option<String>,
-    /// Table field `zeitraum_von`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_von: Option<jiff::civil::Date>,
-    /// Table field `zeitraum_bis`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe",
-        deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional"
-    )]
-    pub zeitraum_bis: Option<jiff::civil::Date>,
-    /// Table field `auftragsfilter_v4`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkwso5AuftragsfilterV4::maybe",
-        deserialize_with = "schema_layouts::RowHkwso5AuftragsfilterV4::optional"
-    )]
-    pub auftragsfilter_v4: Option<schema_layouts::AuftragsfilterV4>,
-    /// Table field `maximale_anzahl_eintraege`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe",
-        deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional"
-    )]
-    pub maximale_anzahl_eintraege: Option<u64>,
-    /// Table field `aufsetzpunkt`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe",
-        deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional"
-    )]
-    pub aufsetzpunkt: Option<String>,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkwso5,
+    #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] depot: crate::field::NationalAccount,
+    alle_depots: bool,
+    orderauskunft_gewuenscht: Option<bool>,
+    weitere_informationen_gewuenscht: bool,
+    nur_selbst_erteilte_auftraege: bool,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] auftragsidentifikation: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::maybe", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::optional")] ordernummer: Option<String>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_von: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHiazk2GueltigAb::maybe", deserialize_with = "schema_layouts::RowHiazk2GueltigAb::optional")] zeitraum_bis: Option<jiff::civil::Date>,
+    #[serde(serialize_with = "schema_layouts::RowHkwso5AuftragsfilterV4::maybe", deserialize_with = "schema_layouts::RowHkwso5AuftragsfilterV4::optional")] auftragsfilter_v4: Option<schema_layouts::AuftragsfilterV4>,
+    #[serde(serialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::maybe", deserialize_with = "schema_layouts::RowHkbaz1MaximaleAnzahlEintraege::optional")] maximale_anzahl_eintraege: Option<u64>,
+    #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
+);
 
-/// Decoded `Hkzda1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkzda1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `dateiinformation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put",
-        deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required"
-    )]
-    pub dateiinformation: schema_layouts::DateiinformationV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkzda1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put", deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required")] dateiinformation: schema_layouts::DateiinformationV3,
+);
 
-/// Decoded `Hkzdf1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkzdf1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `dateiinformation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put",
-        deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required"
-    )]
-    pub dateiinformation: schema_layouts::DateiinformationV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkzdf1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put", deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required")] dateiinformation: schema_layouts::DateiinformationV3,
+);
 
-/// Decoded `Hkzdl1` table.
-#[derive(::serde::Deserialize, ::serde::Serialize)]
-pub struct Hkzdl1 {
-    /// Table field `kontoverbindung_international`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put",
-        deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required"
-    )]
-    pub kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
-    /// Table field `auftragsidentifikation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put",
-        deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required"
-    )]
-    pub auftragsidentifikation: String,
-    /// Table field `dateiinformation`.
-    #[serde(
-        serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put",
-        deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required"
-    )]
-    pub dateiinformation: schema_layouts::DateiinformationV3,
-}
+record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkzdl1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::put", deserialize_with = "schema_layouts::RowHibbs1KontoverbindungInternational::required")] kontoverbindung_international: schema_layouts::KontoverbindungInternationalV1,
+    #[serde(serialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::put", deserialize_with = "schema_layouts::RowHibbs1Auftragsidentifikation::required")] auftragsidentifikation: String,
+    #[serde(serialize_with = "schema_layouts::RowHkzda1Dateiinformation::put", deserialize_with = "schema_layouts::RowHkzda1Dateiinformation::required")] dateiinformation: schema_layouts::DateiinformationV3,
+);
