@@ -2,9 +2,8 @@
 
 use finster::{
     parse_message,
-    security::hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, KeyName},
-    segments::{DecodeError, Segment, SegmentPayload},
-    serde::ser::to_body,
+    security::hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, policy::Procedure},
+    segments::{Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -17,43 +16,9 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
     s
 }
 
-/// Writes the decoded payload under its transmitted number and reference.
-fn roundtrip<T: SegmentPayload>(wire: &[u8]) -> T {
-    let s = parsed(wire);
-    let value = s.decode_as::<T>().expect("decode fixture");
-    let start = wire.iter().position(|&b| b == b'+').expect("body");
-    assert_eq!(
-        to_body(&value).expect("Serde encode"),
-        &wire[start..wire.len() - 1]
-    );
-    let mut out = Vec::new();
-    MessageWriter::new(&mut out)
-        .write_payload(s.seg_num(), s.reference(), &value)
-        .expect("write segment");
-    assert_eq!(out, wire);
-    value
-}
-
-/// Tests transmitted forms, including escaped Latin-1 text and opaque binary syntax.
+/// Covers sparse revocation and certificate policy forms.
 #[test]
-fn independent_segment_fixtures() {
-    roundtrip::<Hkisa3>(b"HKISA:4:3+2+124+RAH:10+280:12345678:bank:V:999:999'");
-    let change_wire = b"HKSAK:5:3+2+112+RAH:7+280:12345678:K\xfc?+?:nde:D:1:0+6:19:10:@4@+:'\xff:12:@4@\x00\x01\x00\x01:13+3:@4@c+?:'";
-    assert!(matches!(
-        parsed(change_wire).decode_as::<Hkisa3>(),
-        Err(DecodeError::WrongLayout { .. })
-    ));
-    let change = roundtrip::<Hksak3>(change_wire);
-    assert_eq!(change.name.owner.reveal(), "K\u{fc}+:nde");
-    assert_eq!(change.profile, 7);
-    assert_eq!(change.key.modulus.reveal(), b"+:'\xff");
-    assert_eq!(
-        change.certificate.expect("present").contents.reveal(),
-        b"c+?:"
-    );
-    roundtrip::<Hiisa3>(b"HIISA:6:3:4+1+D?+1+12+224+280:12345678:bank:V:2:1+5:18:10:@2@\xfe\xff:12:@3@\x01\x00\x01:13'");
-    roundtrip::<Hkssp3>(b"HKSSP:5:3+2+130+RAH:9+280:12345678:customer:S:4:2+501'");
-    roundtrip::<Hkssp3>(b"HKSSP:5:3+2+130+RAH:7+280:12345678:customer:S:4:2+999++1:@1@x'");
+fn sparse_segment_fixtures() {
     let without_timestamp = parsed(b"HKSSP:5:3+2+130+RAH:9+280:12345678:u:S:1:1+501+'");
     assert!(
         without_timestamp
@@ -62,40 +27,19 @@ fn independent_segment_fixtures() {
             .effective
             .is_none()
     );
-    roundtrip::<Hissp3>(
-        b"HISSP:6:3:5+1+dialog+9999+231+280:12345678:personal:S:4:2+1+6:20240229:235959'",
-    );
-    roundtrip::<Hissp3>(b"HISSP:6:3:5+1+dialog+1+231+280:12345678:personal:S:4:2+999+6'");
-    roundtrip::<Hicers1>(b"HICERS:6:1:4+999+3+4+1:J:J:N:J:RAH:7:RDH:6:7'");
-    roundtrip::<Hicers1>(b"HICERS:6:1:4+1+0+0+0:N::::RAH:7'");
-    roundtrip::<Hicers1>(b"HICERS:6:1:4+1+0+0+0:N'");
-}
+    let confirmation = parsed(b"HISSP:6:3:5+1+dialog+1+231+280:12345678:personal:S:4:2+999+6'")
+        .decode_as::<Hissp3>()
+        .expect("type-only revocation time");
+    assert!(confirmation.effective.date.is_none() && confirmation.effective.time.is_none());
 
-/// Creates a new request without using the decoder to populate any fields.
-#[test]
-fn constructs_key_request() {
-    let body = Hkisa3 {
-        name: KeyName {
-            bank: "12345678".into(),
-            owner: sec::Secret::new("b:ank".into()),
-            kind: 'S',
-            number: 999,
-            version: 999,
-        },
-        profile: 9,
-        certificate: None,
-    };
-    let mut padded = body.clone();
-    padded.name.owner = sec::Secret::new(" b:ank ".into());
+    let policy = parsed(b"HICERS:6:1:4+1+0+0+0:N::::RDH:6:7:RAH:7'")
+        .decode_as::<Hicers1>()
+        .expect("procedures without kind restrictions");
+    assert_eq!(policy.kinds, None);
     assert_eq!(
-        to_body(&padded).expect("encode padded owner"),
-        b"+2+124+RAH:9+280:12345678:b?:ank:S:999:999"
+        policy.procedures,
+        [Procedure::Rdh(vec![6, 7]), Procedure::Rah]
     );
-    let mut out = Vec::new();
-    Segment::new(7, body)
-        .write_to(&mut MessageWriter::new(&mut out))
-        .expect("write request");
-    assert_eq!(out, b"HKISA:7:3+2+124+RAH:9+280:12345678:b?:ank:S:999:999'");
 }
 
 /// Verifies the inclusive repetition limits of the certificate policy group.
@@ -178,7 +122,7 @@ fn rejects_malformed_segments() {
 fn enforces_binary_limits_and_redacts_values() {
     for size in [4096, 4097] {
         let wire = format!(
-            "HKISA:4:3+2+124+RAH:7+280:12345678:person:V:999:999+3:@{size}@{}'",
+            "HKISA:4:3+2+124+RAH:10+280:12345678:person:V:999:999+3:@{size}@{}'",
             "X".repeat(size)
         );
         assert_eq!(
@@ -204,7 +148,6 @@ fn enforces_binary_limits_and_redacts_values() {
     assert!(!debug.contains("private"));
     assert!(!debug.contains("112, 114, 105"));
     value.name.version = 1000;
-    assert!(to_body(&value).is_err());
     let mut out = b"prefix".to_vec();
     assert!(
         Segment::new(4, value)

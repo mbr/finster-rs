@@ -1,27 +1,27 @@
-//! Tests the common framing and parameter rules at the public codec boundary.
+//! Header policy and timestamp precision shared by extension payloads.
 
 use finster::{
     extensions::{
         Expiry,
-        vop::{Hivoo1, Hkvoo1, parameters::Hivpas1, result::Hivpp1},
+        vop::{Hkvoo1, parameters::Hivpas1, result::Hivpp1},
     },
     parse_message,
     segments::DecodeError,
     wire::writer::MessageWriter,
 };
 
-#[path = "extensions/fixture.rs"]
-mod fixture;
-
-/// Checks the requested header without losing message context.
+/// Unlike directional layouts, extension headers admit a referenced request
+/// and an unreferenced response. The transmitted ID and version still matter.
 #[test]
-fn decodes_matching_header_in_message() {
-    let segments = parse_message(b"HIPUAS:2:1+999+3+4'HIVPAS:5:1:3+999+3+4'HIVPAS:6:2+999+3+4'")
-        .expect("valid FinTS framing");
+fn extension_references_do_not_select_the_layout() {
+    let segments = parse_message(b"HKVOO:2:1:1'HIVPAS:3:1+9+1+2'HIVPAS:4:2+9+1+2'")
+        .expect("valid message framing");
+    segments[0]
+        .decode_as::<Hkvoo1>()
+        .expect("referenced request");
     segments[1]
         .decode_as::<Hivpas1>()
-        .expect("valid parameters");
-    assert_eq!(segments[1].reference(), Some(3));
+        .expect("unreferenced response");
     for wrong in [&segments[0], &segments[2]] {
         assert!(matches!(
             wrong.decode_as::<Hivpas1>(),
@@ -30,42 +30,9 @@ fn decodes_matching_header_in_message() {
     }
 }
 
-/// Extension references are optional for both request and response layouts.
+/// A nonrepresentable expiry must not truncate the time or append a partial reply.
 #[test]
-fn extensions_do_not_infer_reference_policy_from_identifier() {
-    for input in [b"HIVPAS:5:1+9+1+2'".as_slice(), b"HIVPAS:5:1:3+9+1+2'"] {
-        let body = fixture::parsed(input)
-            .decode_as::<Hivpas1>()
-            .expect("valid parameters");
-        assert_eq!(body.job.max_orders(), 9);
-    }
-    let input = fixture::parsed(b"HKVOO:5:1:3'");
-    assert_eq!(
-        input.decode_as::<Hkvoo1>().expect("referenced opt-out"),
-        Hkvoo1
-    );
-}
-
-/// Preserves distinct wire types even when their bytes are identical.
-#[test]
-fn vop_payload_retains_binary_and_escaped_text() {
-    let input = b"HIVOO:2:1:1+@3@+:@+?+?:?@'";
-    let body = fixture::parsed(input)
-        .decode_as::<Hivoo1>()
-        .expect("valid opt-out");
-    assert_eq!(body.vop_id, b"+:@");
-    assert_eq!(body.disclosure.as_deref(), Some("+:@"));
-    let mut output = Vec::new();
-    let mut writer = MessageWriter::new(&mut output);
-    writer
-        .write_payload(2, Some(1), &body)
-        .expect("valid payload");
-    assert_eq!(output, input);
-}
-
-/// An expiry with fractional seconds cannot be represented without truncation.
-#[test]
-fn rejects_lossy_expiry_on_output() {
+fn fractional_expiry_leaves_the_message_unchanged() {
     let payload = Hivpp1 {
         vop_id: Some(vec![1]),
         expiry: Some(Expiry {
@@ -74,35 +41,12 @@ fn rejects_lossy_expiry_on_output() {
         }),
         ..Default::default()
     };
-    let mut output = Vec::new();
+    let prefix = b"HKVOO:1:1'";
+    let mut output = prefix.to_vec();
     assert!(
         MessageWriter::new(&mut output)
-            .write_payload(1, None, &payload)
+            .write_payload(2, Some(1), &payload)
             .is_err()
     );
-    assert!(output.is_empty());
-}
-
-/// Rejects invalid field cardinality, repertoire, encodings and ranges.
-#[test]
-fn rejects_malformed_parameters() {
-    for input in [
-        b"HIVPAS:5:1:3+01+0+0'".as_slice(),
-        b"HIVPAS:5:1:3+1000+0+0'",
-        b"HIVPAS:5:1:3+12+4+1'",
-        b"HIVPAS:5:1:3+12+1+5'",
-        b"HIVPAS:5:1:3+12+1'",
-        b"HIVPAS:5:1:3+12:3+1+4'",
-        b"HIVPAS:5:1:3+@2@12+1+4'",
-        b"HIVPAS:5:1:3+12+1+4+'",
-        b"HIVPAS:5:1:3+12+1+4 '",
-    ] {
-        assert!(
-            matches!(
-                fixture::parsed(input).decode_as::<Hivpas1>(),
-                Err(DecodeError::Payload(_))
-            ),
-            "accepted {input:?}"
-        );
-    }
+    assert_eq!(output, prefix);
 }

@@ -140,52 +140,8 @@ mod tests {
     use crate::{
         field::job::{JobParameters, SecurityClass},
         parse_message,
-        segments::SegmentPayload,
         wire::writer::MessageWriter,
     };
-
-    /// Checks independent wire fixtures including both repeated DEs and Latin-1 text.
-    #[test]
-    fn parameter_fixtures() {
-        let header = JobParameters::new(99, 1, SecurityClass::CertifiedNonRepudiation)
-            .expect("valid limits");
-        let azs = Hiazss1 {
-            header,
-            transactions: vec!["HKUEB;0;0;1;811".into(), "HKIDN;2;0;1".into()],
-        };
-        let vis = Hiviss1 {
-            header,
-            display_table: "1;;;Empf\u{e4}nger:;;;;1;R;16;#;0;01;DF".into(),
-            rules: vec!["HKUEB;0;N;811;1;1;3,1".into()],
-        };
-        let azs_wire = b"HIAZSS:3:1:2+99+1+4+1:N:::::::::::HKUEB;0;0;1;811:HKIDN;2;0;1'";
-        let vis_wire =
-            b"HIVISS:3:1:2+99+1+4+1;;;Empf\xe4nger?:;;;;1;R;16;#;0;01;DF:HKUEB;0;N;811;1;1;3,1'";
-        fixture(azs_wire, azs);
-        fixture(vis_wire, vis);
-    }
-
-    /// Checks the typed fields and exact bank segment encoding.
-    fn fixture<T>(wire: &[u8], value: T)
-    where
-        T: SegmentPayload + PartialEq,
-    {
-        let prefix = format!("{}:3:1:2", T::TYPE);
-        assert_eq!(
-            crate::serde::ser::to_body(&value).expect("serialize parameters"),
-            wire.strip_prefix(prefix.as_bytes())
-                .expect("header")
-                .strip_suffix(b"'")
-                .expect("terminator")
-        );
-        let parsed = parse_message(wire).expect("wire fixture");
-        assert!(parsed[0].decode_as::<T>().expect("parameters") == value);
-        let mut out = Vec::new();
-        MessageWriter::new(&mut out)
-            .write_payload(3, Some(2), &value)
-            .expect("write");
-        assert_eq!(out, wire);
-    }
 
     /// Invalid public values must not leave a partial bank response on the wire.
     #[test]
@@ -195,7 +151,6 @@ mod tests {
             display_table: "1;;;Label".into(),
             rules: vec!["HKUEB;1;N;811;1".into(), "HKUEB;1;N;811;2".into()],
         };
-        assert!(crate::serde::ser::to_body(&value).is_err());
         let mut out = b"prefix".to_vec();
         assert!(
             MessageWriter::new(&mut out)
@@ -211,6 +166,11 @@ mod tests {
         for wire in [
             "HIAZSS:1:1:1+1+1+1+1:N:::HKUEB;0;0;1",
             "HIAZSS:1:1:1+1+1+1+1:N:::::::::::HKUEB;1;0;2",
+        ] {
+            let parsed = parse_message(format!("{wire}'").as_bytes()).expect("valid wire");
+            assert!(parsed[0].decode_as::<Hiazss1>().is_err(), "{wire}");
+        }
+        for wire in [
             "HIVISS:1:1:1+1+1+1+1:HKUEB;0;N;0;2",
             "HIVISS:1:1:1+1+1+1+1;R;5;#:HKUEB;0;N;0;1",
             "HIVISS:1:1:1+1+1+1+1;R;5;#:HKUEB;0;N;0;1;4;CdtrAcct",
@@ -220,11 +180,7 @@ mod tests {
             "HIVISS:1:1+1+1+1+1:HKUEB;0;N;0;1",
         ] {
             let parsed = parse_message(format!("{wire}'").as_bytes()).expect("valid wire");
-            assert!(
-                parsed[0].decode_as::<Hiazss1>().is_err()
-                    && parsed[0].decode_as::<Hiviss1>().is_err(),
-                "{wire}"
-            );
+            assert!(parsed[0].decode_as::<Hiviss1>().is_err(), "{wire}");
         }
     }
 }

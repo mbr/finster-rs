@@ -1,10 +1,7 @@
-//! Cross-checks simple parameter layouts against Formals and GV chapter C.
+//! Checks BPD header policy and version-specific fields against Formals and GV.
 
 use finster::{
-    catalog::{
-        CatalogError,
-        parameters::{self, Hikifs2},
-    },
+    catalog::parameters::{Hiekps1, Hiekps2, Hikifs2},
     field::job::{JobParameters, SecurityClass},
     parse_message,
     segments::{DecodeError, SegmentPayload},
@@ -15,79 +12,48 @@ fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
     parse_message(wire).expect("valid wire grammar")[0].decode_as::<T>()
 }
 
+/// The Formals HIKIFS example references the HKVVB segment.
 #[test]
-fn decodes_formals_example_with_reference() {
-    let wire = b"HIKIFS:14:2:5+1+2+1'";
-    let expected = Hikifs2 {
-        common: JobParameters::new(1, 2, SecurityClass::Authentication).expect("valid limits"),
-    };
-    assert_eq!(decode::<Hikifs2>(wire).expect("valid parameters"), expected);
+fn decodes_formals_example_only_with_reference() {
+    let value = decode::<Hikifs2>(b"HIKIFS:14:2:5+1+2+1'").expect("valid parameters");
     assert_eq!(
-        expected.encode(14, Some(5)).expect("valid parameters"),
-        wire
+        value.common,
+        JobParameters::new(1, 2, SecurityClass::Authentication).expect("valid limits")
     );
+    assert!(matches!(
+        decode::<Hikifs2>(b"HIKIFS:14:2+1+2+1'"),
+        Err(DecodeError::Payload(_))
+    ));
+    assert!(value.encode(14, None).is_err());
 }
 
-/// Encodes a concrete catalog payload with its number and optional reference.
-type Encoder<T> = fn(&T, u16, Option<u16>) -> Result<Vec<u8>, CatalogError>;
-
-/// Verifies a four-row HKVVB-referenced GV table against its concrete codec.
-fn check_layout<T: SegmentPayload>(key: &str, encode: Encoder<T>) {
-    let (id, version) = key.split_at(6);
-    let body = format!("{id}:1:{version}:2+999+3+4");
-    let wire = format!("{body}'");
-    let p = decode::<T>(wire.as_bytes()).expect("valid limits");
-    assert_eq!(
-        encode(&p, 1, Some(2)).expect("valid header"),
-        wire.as_bytes(),
-        "{key}"
-    );
-    assert_eq!(encode(&p, 1, None), Err(CatalogError), "{key}");
-    for invalid in [format!("{id}:1:{version}+999+3+4'"), format!("{body}+'")] {
-        assert!(
-            matches!(
-                decode::<T>(invalid.as_bytes()),
-                Err(DecodeError::Payload(_))
-            ),
-            "{invalid}"
-        );
-    }
-}
-
-/// Selects each independently enumerated layout by its concrete payload name.
-macro_rules! check_layouts {
-    ($($name:ident),+) => {$(check_layout(&stringify!($name).to_ascii_uppercase(), parameters::$name::encode);)+};
-}
-
+/// The BPD prefix limits orders to three digits, signatures to 0..=3, and class to 0..=4.
 #[test]
-fn complete_common_only_layouts_reject_an_extra_group() {
-    check_layouts!(
-        Hiadrs1, Hiapes1, Hiazks2, Hibmls1, Hibvbs1, Hibvds1, Hiccss1, Hicmls1, Hicvas1, Hicves1,
-        Hidmls1, Hifdbs3, Hifgbs4, Hifgps4, Hifgws4, Hifpws4, Hifras1, Hifrds2, Hifrls1, Hifrns1,
-        Hiinfs4, Hikaus1, Hikaus2, Hikaus3, Hikdds1, Hikias4, Hikifs2, Hikifs3, Hipbas1, Hipcrs1,
-        Hipcrs2, Hiqtgs1, Hiszts1, Hitmvs3, Hizdls1
-    );
-}
-
-#[test]
-fn rejects_numeric_shape_domain_and_encoding_errors() {
-    for body in [
-        "1+2", "1+2+", "1+2+5", "1+4+1", "01+2+1", "1000+0+1", "@1@1+2+1", "1+2:0+1", "1+2+A",
-    ] {
-        let wire = format!("HIKIFS:1:2:5+{body}'");
-        assert!(
-            matches!(
-                decode::<Hikifs2>(wire.as_bytes()),
-                Err(DecodeError::Payload(_))
-            ),
-            "{body}"
-        );
-    }
-    assert!(JobParameters::new(1000, 0, SecurityClass::NoService).is_err());
-    for wire in [b"HIKIFS:1:99+1+2+1'".as_slice(), b"HISALS:1:6+1+2+1'"] {
+fn rejects_out_of_domain_job_parameters() {
+    for body in ["1000+0+0", "1+4+0", "1+0+5"] {
+        let wire = format!("HIKIFS:14:2:5+{body}'");
         assert!(matches!(
-            decode::<Hikifs2>(wire),
-            Err(DecodeError::WrongLayout { .. })
+            decode::<Hikifs2>(wire.as_bytes()),
+            Err(DecodeError::Payload(_))
         ));
     }
+}
+
+/// GV pp. 90/92 and 801 add the mandatory Base64 flag in HIEKPS:2.
+#[test]
+fn statement_parameters_gain_a_fourth_flag_in_version_two() {
+    assert!(decode::<Hiekps1>(b"HIEKPS:7:1:5+2+1+3+N:N:N'").is_ok());
+    assert!(
+        decode::<Hiekps2>(b"HIEKPS:7:2:5+2+1+3+N:N:N:J'")
+            .expect("version two")
+            .base64_kodiert
+    );
+    assert!(matches!(
+        decode::<Hiekps1>(b"HIEKPS:7:1:5+2+1+3+N:N:N:J'"),
+        Err(DecodeError::Payload(_))
+    ));
+    assert!(matches!(
+        decode::<Hiekps2>(b"HIEKPS:7:2:5+2+1+3+N:N:N'"),
+        Err(DecodeError::Payload(_))
+    ));
 }

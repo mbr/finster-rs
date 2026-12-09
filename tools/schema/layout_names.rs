@@ -1,4 +1,4 @@
-smoke_layouts!(
+layout_names!(
     Hiaoms2,
     Hiape1,
     Hiapn1,

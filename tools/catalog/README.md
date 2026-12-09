@@ -17,4 +17,4 @@ python3 tools/catalog/sepa_verify.py
 cargo test --offline --test 'catalog*'
 ```
 
-Omit `--check` to regenerate the Rust declarations. The SEPA cross-check requires `pdftotext`; Rust generation requires `rustfmt`. The packet fixtures are independent of the generator, including the Formals `HIKIFS:2` example, CAMT examples adapted from GV E.7, and PDF page references for the generated boolean groups. No live banking data is needed.
+Omit `--check` to regenerate the Rust declarations. The SEPA cross-check requires `pdftotext`; Rust generation requires `rustfmt`. The packet fixtures include the Formals `HIKIFS:2` example and CAMT examples adapted from GV E.7. `inventory_test.py` checks the compiler's ordered boolean fields against `bpd_groups.tsv`, an independent transcription of the numbered GV PDF rows with chapter C/D page references. No live banking data is needed.

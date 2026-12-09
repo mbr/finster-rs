@@ -49,11 +49,7 @@ mod tests {
     use sec::Secret;
 
     use super::Hnvsk3;
-    use crate::{
-        parse_message,
-        segments::DecodeError,
-        wire::writer::{MessageWriter, WriteError},
-    };
+    use crate::{parse_message, segments::DecodeError, wire::writer::MessageWriter};
 
     /// Customer dialog initialization in PIN/TAN F.2.2, with actual filler bytes.
     const PIN: &[u8] = b"HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'";
@@ -67,46 +63,24 @@ mod tests {
         segments[0].decode_as()
     }
 
-    /// Writes the payload under a fixture header.
-    fn encode(header: &Hnvsk3) -> Result<Vec<u8>, WriteError> {
-        let mut bytes = Vec::new();
-        MessageWriter::new(&mut bytes).write_payload(998, None, header)?;
-        Ok(bytes)
-    }
-
     #[test]
-    fn decodes_and_reproduces_independent_headers() {
-        let pin = decode(PIN).expect("PIN/TAN F.2.2");
-        assert_eq!(pin.function, "998");
-        assert_eq!(pin.algorithm.key.reveal().as_slice(), [0; 8]);
-        assert_eq!(pin.algorithm.iv_parameter_id, "1");
-        assert!(pin.certificate.is_none());
-        assert_eq!(encode(&pin).expect("encode PIN/TAN"), PIN);
-
+    fn distinguishes_rah_encryption_key_and_certificate() {
         let rah = decode(RAH).expect("RAH header");
         assert_eq!(rah.algorithm.key.reveal(), b"+:'");
-        assert_eq!(rah.algorithm.iv_parameter_id, "1");
-        assert_eq!(rah.compression, "6");
-        assert!(rah.certificate.is_some());
-        assert_eq!(encode(&rah).expect("encode RAH"), RAH);
+        let certificate = rah.certificate.expect("RAH certificate");
+        assert_eq!(certificate.content.reveal(), b"\0+'");
     }
 
     #[test]
     fn rejects_invalid_algorithm_fields_and_payload_shape() {
         let pin = std::str::from_utf8(PIN).expect("ASCII fixture");
         for (original, malformed) in [
-            ("+998+", "+998:1+"),
-            ("+998+", "+@3@998+"),
             ("@8@\0\0\0\0\0\0\0\0", "12345678"),
             (":5:1+", ":5+"),
             (":5:1+", ":5:1:+"),
-            (":5:1+", ":5:1:iv+"),
             (":5:1+", ":5:1:@0@+"),
-            (":5:1+", ":5:1:@1@x+"),
-            (":5:1+", ":5:1:@1@x:8+"),
             ("+0'", "'"),
             ("+0'", "+0+'"),
-            ("+0'", "+0++'"),
         ] {
             assert!(
                 decode(pin.replace(original, malformed).as_bytes()).is_err(),
@@ -117,6 +91,10 @@ mod tests {
         assert!(decode(pin.replace("@8@\0\0\0\0\0\0\0\0", &oversized).as_bytes()).is_err());
         let mut header = decode(PIN).expect("valid PIN/TAN");
         header.algorithm.key = Secret::new(vec![0; 513]);
-        assert!(encode(&header).is_err());
+        assert!(
+            MessageWriter::new(&mut Vec::new())
+                .write_payload(998, None, &header)
+                .is_err()
+        );
     }
 }

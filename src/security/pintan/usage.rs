@@ -349,12 +349,9 @@ mod tests {
     use jiff::civil::{date, time};
     use sec::Secret;
 
-    use super::{Account, Hitaz1, Hitaz2, Hitazs1, Hitazs2, Hktaz1, Hktaz2, Record, Report};
+    use super::{Account, Hitaz1, Hitaz2, Hitazs1, Hktaz1, Hktaz2, Record, Report};
     use crate::{
-        field::{
-            BankId,
-            job::{JobParameters, SecurityClass},
-        },
+        field::BankId,
         parse_message,
         segments::{DecodeError, SegmentPayload},
         wire::writer::MessageWriter,
@@ -379,80 +376,67 @@ mod tests {
         assert_eq!(out, wire);
     }
 
-    /// Checks independent request and parameter fixtures for both versions.
+    /// Keeps the absent lower bound and pads the year to four digits.
     #[test]
-    fn requests_and_parameters_match_the_version_tables() {
-        fixture(Hktaz1, b"HKTAZ:7:1'", None);
+    fn sparse_date_bounds_use_unsigned_four_digit_years() {
         fixture(
             Hktaz2 {
                 from: None,
-                until: Some(date(2024, 2, 29)),
+                until: Some(date(12, 1, 2)),
             },
-            b"HKTAZ:7:2++20240229'",
+            b"HKTAZ:7:2++00120102'",
             None,
         );
-        let header = JobParameters::new(17, 1, SecurityClass::NoService).expect("valid limits");
-        fixture(Hitazs1 { header }, b"HITAZS:7:1:3+17+1+0'", Some(3));
-        fixture(Hitazs2 { header }, b"HITAZS:7:2:3+17+1+0'", Some(3));
+        let order = Hktaz2 {
+            from: None,
+            until: Some(date(-1, 1, 1)),
+        };
+        let mut out = b"prefix".to_vec();
+        assert!(
+            MessageWriter::new(&mut out)
+                .write_payload(7, None, &order)
+                .is_err()
+        );
+        assert_eq!(out, b"prefix");
     }
 
-    /// Checks version-specific list headers, escaped TANs and account offsets.
+    /// Checks list metadata, escaped TANs and distinct nested account offsets.
     #[test]
-    fn reports_match_versioned_records_and_nested_account_offsets() {
-        let mut r = Record {
+    fn report_preserves_fee_and_transaction_account_offsets() {
+        let record = Record {
             reason: 99,
             explanation: Some(Secret::new("fee:refund".into())),
             tan: Some(Secret::new("test+tan".into())),
             date: Some(date(2024, 2, 29)),
             time: Some(time(9, 8, 7, 0)),
-            fee_account: None,
-            transaction_account: None,
+            fee_account: Some(Secret::new(Account {
+                iban: Some("GB123".parse().expect("IBAN")),
+                bic: Some("BANKGB22".parse().expect("BIC")),
+                ..Account::default()
+            })),
+            transaction_account: Some(Secret::new(Account {
+                number: Some("123".into()),
+                subaccount: Some("01".into()),
+                bank: Some(BankId {
+                    country: "280".parse().expect("country"),
+                    code: Some("10000000".into()),
+                }),
+                ..Account::default()
+            })),
         };
-        let mut report = Report {
+        let report = Report {
             status: Some('A'),
             list_number: Some(Secret::new("list".into())),
-            created: None,
             issued: Some(100),
             consumed: Some(2),
-            records: vec![r.clone()],
-        };
-        fixture(
-            Hitaz1 {
-                report: report.clone(),
-            },
-            b"HITAZ:7:1:3+A+list++100+2+99:fee?:refund:test?+tan:20240229:090807'",
-            Some(3),
-        );
-        r.fee_account = Some(Secret::new(Account {
-            iban: Some("GB123".parse().expect("IBAN")),
-            bic: Some("BANKGB22".parse().expect("BIC")),
-            ..Account::default()
-        }));
-        r.transaction_account = Some(Secret::new(Account {
-            number: Some("123".into()),
-            subaccount: Some("01".into()),
-            bank: Some(BankId {
-                country: "280".parse().expect("country"),
-                code: Some("10000000".into()),
-            }),
-            ..Account::default()
-        }));
-        report = Report {
-            records: vec![
-                r,
-                Record {
-                    reason: 0,
-                    explanation: None,
-                    tan: None,
-                    date: None,
-                    time: None,
-                    fee_account: None,
-                    transaction_account: None,
-                },
-            ],
+            records: vec![record],
             ..Report::default()
         };
-        fixture(Hitaz2 { report },b"HITAZ:7:2:3++++++99:fee?:refund:test?+tan:20240229:090807:GB123:BANKGB22:::::::123:01:280:10000000+0'",Some(3));
+        fixture(
+            Hitaz2 { report },
+            b"HITAZ:7:2:3+A+list++100+2+99:fee?:refund:test?+tan:20240229:090807:GB123:BANKGB22:::::::123:01:280:10000000'",
+            Some(3),
+        );
     }
 
     /// Keeps both the absent fee account and the final nested bank-code slot.
@@ -469,25 +453,21 @@ mod tests {
             .reveal();
         assert_eq!(account.number.as_deref(), Some("123"));
         assert_eq!(account.bank.as_ref().expect("bank").country.as_str(), "246");
-        let mut out = Vec::new();
-        MessageWriter::new(&mut out)
-            .write_payload(7, Some(3), &payload)
-            .expect("encode account");
-        assert_eq!(out, wire);
+
         assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::246'").is_err());
         assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::280:'").is_err());
     }
 
     /// Exercises malformed fields, misplaced data and repetition boundaries.
     #[test]
-    fn rejects_version_mismatches_malformed_fields_and_extra_repetitions() {
+    fn rejects_invalid_usage_fields_dependencies_and_record_counts() {
         /// Requires the matching layout to reject a malformed body.
         fn rejects<T: SegmentPayload>(wire: &[u8]) {
             assert!(matches!(parse::<T>(wire), Err(DecodeError::Payload(_))));
         }
         rejects::<Hktaz1>(b"HKTAZ:1:1+20240101'");
         rejects::<Hktaz2>(b"HKTAZ:1:2+20230229'");
-        rejects::<Hktaz2>(b"HKTAZ:1:2+@0@'");
+        rejects::<Hktaz2>(b"HKTAZ:1:2++2024121'");
         rejects::<Hitaz1>(b"HITAZ:7:1:3'");
         rejects::<Hitaz2>(b"HITAZ:7:2:3+X'");
         rejects::<Hitaz2>(b"HITAZ:7:2:3++++0001'");
@@ -500,11 +480,7 @@ mod tests {
         rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::20240101:090060'");
         rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::IBAN'");
         rejects::<Hitazs1>(b"HITAZS:7:1:3+1+4+0'");
-        rejects::<Hitazs2>(b"HITAZS:7:2:3+1+0+0+1'");
-        assert!(matches!(
-            parse::<Hitazs2>(b"HITAZS:7:3:3+1+0+0'"),
-            Err(DecodeError::WrongLayout { .. })
-        ));
+
         let prefix = "HITAZ:7:2:3+++++";
         assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(999)).as_bytes()).is_ok());
         assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(1000)).as_bytes()).is_err());

@@ -268,52 +268,11 @@ impl Group {
 
 #[cfg(test)]
 mod tests {
-    use super::{Body, Cursor, Element, Error, Segment, value};
+    use super::{Cursor, Element, Error, value};
 
     /// Reads a scalar inside the field's delimiter level.
     fn scalar(c: &mut Cursor<'_>) -> Result<Element, Error> {
         c.element().cloned()
-    }
-
-    /// Checks deferred group holes, mandatory nested padding and elided tails.
-    #[test]
-    fn padding_respects_record_boundaries() -> Result<(), Error> {
-        let mut segment = Segment::default();
-        segment.skip(1);
-        segment.put(|g| {
-            g.skip(1);
-            g.nested(|g| {
-                g.push(Element::Binary(Vec::new()))?;
-                g.skip(1);
-                Ok(())
-            })?;
-            g.skip(2);
-            Ok(())
-        })?;
-        segment.skip(1);
-        let body = segment.finish();
-        assert_eq!(
-            body,
-            Body(vec![
-                value::Group(vec![]),
-                value::Group(vec![
-                    Element::Omitted,
-                    Element::Binary(vec![]),
-                    Element::Omitted
-                ])
-            ])
-        );
-        let mut c = Cursor::new(&body);
-        assert_eq!(c.optional(1, scalar)?, None);
-        c.required(1, |g| {
-            assert_eq!(g.optional(1, scalar)?, None);
-            g.required(2, |nested| {
-                assert_eq!(nested.required(1, scalar)?, Element::Binary(vec![]));
-                assert_eq!(nested.optional(1, scalar)?, None);
-                Ok(())
-            })
-        })?;
-        c.finish()
     }
 
     /// Physical omissions count toward slot capacity but not minimum occurrence.

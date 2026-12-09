@@ -1,13 +1,13 @@
 //! Public FinTS field syntax and representation checks.
 
-#[path = "field/account_serde.rs"]
-mod account_serde;
-#[path = "field/job_serde.rs"]
-mod job_serde;
-#[path = "field/scalar_serde.rs"]
-mod scalar_serde;
-
-use finster::field::{Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Error, Iban};
+use finster::{
+    field::{
+        Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Error, Iban, NationalAccount,
+    },
+    parse_message,
+    schema::layouts::Hkfrd2,
+    serde::ser::to_body,
+};
 
 /// Canonical wire decimals retain their value and their exact spelling.
 #[test]
@@ -83,10 +83,12 @@ fn codes_and_amount() {
 /// Only the German profile requires an eight-digit BLZ.
 #[test]
 fn german_blz_profile() {
-    let mut bank = BankId {
-        country: CountryCode::GERMANY,
-        code: None,
-    };
+    let segments = parse_message(b"HKFRD:1:2+280'").expect("bank inquiry");
+    let mut bank = segments[0]
+        .decode_as::<Hkfrd2>()
+        .expect("version 2 permits a country without a bank code")
+        .kreditinstitutskennung
+        .expect("present bank");
     assert_eq!(bank.validate_german_blz(), Err(Error::GermanBlz));
     bank.code = Some("0000000X".into());
     assert_eq!(bank.validate_german_blz(), Err(Error::GermanBlz));
@@ -95,6 +97,25 @@ fn german_blz_profile() {
     bank.country = "056".parse().expect("three digits");
     bank.code = None;
     assert_eq!(bank.validate_german_blz(), Ok(()));
+}
+
+/// Domestic identifiers allow 30 Latin-1 characters, but not padded values.
+#[test]
+fn domestic_account_text_bounds() {
+    let mut account = NationalAccount {
+        number: "\u{e4}".repeat(30),
+        subaccount: None,
+        bank: BankId {
+            country: CountryCode::GERMANY,
+            code: Some("00123456".into()),
+        },
+    };
+    assert!(to_body(&(&account,)).is_ok());
+    account.subaccount = Some("x".repeat(31));
+    assert!(to_body(&(&account,)).is_err());
+    account.subaccount = None;
+    account.bank.code = Some(" padded".into());
+    assert!(to_body(&(&account,)).is_err());
 }
 
 /// Identifier limits count decoded wire characters, not UTF-8 bytes.

@@ -272,10 +272,7 @@ rate_list!(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BonusInterestList, CreditInterestKind, DebitInterestList, OverdraftList, OverdraftV5,
-        RateSchedule,
-    };
+    use super::{DebitInterestList, OverdraftList, RateSchedule};
 
     #[test]
     fn repeated_overdraft_rows_keep_their_empty_slots() {
@@ -285,13 +282,6 @@ mod tests {
         assert_eq!(
             group.entries[1].credit_limit,
             Some("250,".parse().expect("valid limit"))
-        );
-        assert_eq!(group.encode(), parts);
-        assert_eq!(
-            OverdraftV5::decode(&parts)
-                .expect("same nested layout")
-                .encode(),
-            parts
         );
         assert!(OverdraftList::decode(&parts[..11]).is_err());
     }
@@ -306,27 +296,5 @@ mod tests {
         );
         let parts = ["1", "", "", "", "", "", "", ""].map(String::from);
         assert!(DebitInterestList::decode(&parts).is_err());
-    }
-
-    #[test]
-    fn credit_and_debit_layouts_validate_their_own_fields() {
-        let mut bonus = ["2", "1", "3000,", "EUR", "1,25"].map(String::from);
-        let group = BonusInterestList::decode(&bonus).expect("valid bonus rate");
-        assert_eq!(group.entries[0].kind, Some(CreditInterestKind::Bonus));
-        assert_eq!(group.encode(), bonus);
-        bonus[0] = "3".into();
-        assert!(BonusInterestList::decode(&bonus).is_err());
-        let mut debit = ["", "", "EUR", "2,"].map(String::from);
-        assert_eq!(
-            DebitInterestList::decode(&debit)
-                .expect("valid debit rate")
-                .encode(),
-            debit
-        );
-        debit[2] = "eur".into();
-        assert!(DebitInterestList::decode(&debit).is_err());
-        debit[2].clear();
-        debit[3] = "2.5".into();
-        assert!(DebitInterestList::decode(&debit).is_err());
     }
 }

@@ -1,15 +1,38 @@
 """Regression checks against the bundled GV text. Run with python3 -B."""
 
+import csv
 import json
 import re
 import unittest
 from pathlib import Path
 
+import generate
 import inventory
 
 
 class SourceInventoryTest(unittest.TestCase):
     """Check reproducibility and coverage independently of the extractor's field grammar."""
+
+    def test_boolean_group_dictionary_order(self):
+        """Check compiled fields against numbered rows transcribed from the GV PDF."""
+        with Path(__file__).with_name("bpd_groups.tsv").open(
+            encoding="utf-8"
+        ) as source:
+            rows = csv.DictReader(source, delimiter="\t")
+            expected = {
+                (row["id"], int(row["version"])): row[
+                    "boolean fields in PDF order"
+                ].split()
+                for row in rows
+            }
+        actual = {
+            (code, version): fields
+            for code, version, fields in generate.schemas(
+                generate.SOURCE.read_text(encoding="utf-8")
+            )
+            if fields
+        }
+        self.assertEqual(actual, expected)
 
     def test_bundled_report(self):
         """Account for every typed table line, including split row numbers and scalar illustrations."""

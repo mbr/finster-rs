@@ -3,10 +3,7 @@
 use finster::{
     business::{
         encode,
-        kif::{
-            Hikif7,
-            codes::{Authority, Delivery, Frequency, Role},
-        },
+        kif::{Hikif7, codes::Authority},
     },
     parse_message,
     wire::ParsedSegment,
@@ -33,16 +30,6 @@ fn segment(wire: &[u8]) -> ParsedSegment {
     seg
 }
 
-/// Checks that decoding and encoding produce the canonical contact layout.
-fn check(input: &[u8], canonical: &[u8]) -> Hikif7 {
-    let report = segment(input).decode_as::<Hikif7>().expect("valid report");
-    assert_eq!(
-        encode(&report, 8, Some(3)).expect("encode report"),
-        canonical
-    );
-    report
-}
-
 /// Keeps the mandatory empty KIK component while shortening optional contact tails.
 #[test]
 fn contact_positions_and_dictionary_bounds() {
@@ -57,46 +44,30 @@ fn contact_positions_and_dictionary_bounds() {
     let input = fixture(&groups);
     groups[1].1 = b"M\xfcller::Gro\xdfe Stra\xdfe:01001:K\xf6ln";
     groups[4].1 = b"Andr\xe9::1:0:1,23:EUR";
-    let report = check(&input, &fixture(&groups)).contract;
-    let address = report.address.expect("contact");
+    let report = segment(&input).decode_as::<Hikif7>().expect("valid report");
     assert_eq!(
-        (address.street.as_str(), address.city.as_str()),
-        ("Große Straße", "Köln")
+        encode(&report, 8, Some(3)).expect("canonical contacts"),
+        fixture(&groups)
     );
-    assert_eq!(
-        (report.delivery, report.frequency),
-        (Some(Delivery::NoStatement), Some(Frequency::Annual))
-    );
-    let first = report.signatories[0].as_ref().expect("first signer");
-    assert_eq!(
-        (first.role, first.authority),
-        (Some(Role::Holder), Some(Authority::ReadOnly))
-    );
-    assert!(report.signatories[1].is_none());
-    let third = report.signatories[2].as_ref().expect("third signer");
-    assert_eq!(
-        (third.name1.as_str(), third.role, third.authority),
-        (
-            "Zoë+B",
-            Some(Role::Creditor),
-            Some(Authority::RestrictedJoint)
-        )
-    );
-    assert!(third.amount.is_none());
-    let wire = fixture(&[(14, b"4"), (15, b"1")]);
-    let report = check(&wire, &wire).contract;
-    assert_eq!(
-        (report.delivery, report.frequency),
-        (Some(Delivery::Electronic), Some(Frequency::Daily))
-    );
+    assert!(report.contract.signatories[1].is_none());
+    let third = report.contract.signatories[2]
+        .as_ref()
+        .expect("third signer");
+    assert_eq!(third.authority, Some(Authority::RestrictedJoint));
 }
 
 /// Rejects incomplete nested KIKs and out-of-domain codes.
 #[test]
 fn rejects_malformed_contacts() {
     for (position, group) in [
-        (2, &b"::012345678901::056"[..]),
+        (2, &b""[..]),
+        (2, b"DE123"),
+        (2, b":BIC"),
+        (2, b":::S:280:12345678"),
+        (2, b"::01::280:"),
+        (2, b"::012345678901::056"),
         (12, b"::012345678901::056:12345678"),
+        (13, b"Name:::01001:City"),
         (13, b"Name::Street:01001:City:::::"),
         (13, b"Name::Street:01001:@4@City"),
         (14, b"5"),
@@ -106,6 +77,7 @@ fn rejects_malformed_contacts() {
         (17, b"Signer::4"),
         (17, b"Signer:::4"),
         (17, b"Signer:::::EUR"),
+        (17, b"Signer::::1,"),
     ] {
         let seg = segment(&fixture(&[(position, group)]));
         assert!(seg.decode_as::<Hikif7>().is_err(), "accepted {group:?}");

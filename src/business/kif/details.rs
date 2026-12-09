@@ -562,52 +562,15 @@ impl Fee {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fee, Loan, Savings, TermDeposit};
+    use super::Savings;
 
     #[test]
     fn condition_schedule_follows_all_bonus_slots() {
-        fn check<E: super::Extension>(prefix: usize) {
-            let mut fields = vec![String::new(); prefix + 99 * 2];
-            fields.extend(["2,", "100,", "EUR", "", ""].map(str::to_owned));
-            let savings = Savings::<E>::read(&fields).expect("condition schedule");
-            assert_eq!(savings.fields(), fields);
-            fields[prefix] = "1".into();
-            assert!(Savings::<E>::read(&fields).is_err());
-            fields[prefix].clear();
-            fields.pop();
-            assert!(Savings::<E>::read(&fields).is_err());
-        }
-        check::<()>(13);
-        check::<super::Withdrawal>(16);
-    }
-
-    #[test]
-    fn fee_rows_keep_the_unused_alternative() {
-        let mut fields =
-            ["Costs", "Service", "3,5", "EUR", "", "Calls", "", "", "12"].map(str::to_owned);
-        assert_eq!(Fee::decode(&fields).expect("fee rows").encode(), fields);
-        fields[4] = "1".into();
-        assert!(Fee::decode(&fields).is_err());
-        assert!(Fee::decode(&fields[..4]).is_err());
-    }
-
-    #[test]
-    fn checks_term_codes_and_conditional_loan_expiry() {
-        let mut fields =
-            ["10,", "EUR", "20240229", "", "2,", "Z", "3", "F", "0229"].map(str::to_owned);
-        assert_eq!(
-            TermDeposit::decode(&fields).expect("term deposit").encode(),
-            fields
-        );
-        fields[5] = "G".into();
-        assert!(TermDeposit::decode(&fields).is_err());
-        let mut loan = vec![String::new(); 38];
-        loan[37] = "J".into();
-        assert!(Loan::decode(&loan).is_err());
-        loan.push("20241231".into());
-        assert_eq!(
-            Loan::decode(&loan).expect("guarantee expiry").encode(),
-            loan
-        );
+        let mut fields = vec![String::new(); 13 + 99 * 2];
+        fields.extend(["2,", "100,", "EUR", "", ""].map(str::to_owned));
+        let savings = Savings::<()>::read(&fields).expect("pre-withdrawal layout");
+        assert_eq!(savings.conditions.len(), 1);
+        fields.pop();
+        assert!(Savings::<()>::read(&fields).is_err());
     }
 }

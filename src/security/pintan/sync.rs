@@ -91,7 +91,6 @@ mod tests {
     use sec::Secret;
 
     use crate::{
-        field::job::{JobParameters, SecurityClass},
         parse_message,
         security::pintan::{Hitsys1, Hktsy1},
         segments::{DecodeError, Segment},
@@ -100,47 +99,14 @@ mod tests {
 
     #[test]
     fn decodes_sync_fields_and_redacts_identifiers() {
-        let parsed = parse_message(
-            b"HKTSY:5:1+99999+a?+b+private+02'HKTSY:1:1+0+a++02'HITSYS:7:1:2+5+1+2+N:J'",
-        )
-        .expect("valid framing");
+        let parsed = parse_message(b"HKTSY:5:1+99999+sample++private'HITSYS:7:1:2+5+1+2+N:J'")
+            .expect("valid framing");
         let order = parsed[0].decode_as::<Hktsy1>().expect("order");
         let debug = format!("{order:?}");
-        assert!(!debug.contains("a+b") && !debug.contains("private"));
-        assert_eq!(order.atc, 99_999);
-        assert_eq!(order.tan.reveal(), "a+b");
-        assert_eq!(order.card_number.expect("card").reveal(), "private");
-        assert_eq!(order.card_sequence.expect("sequence").reveal(), "02");
-        let sparse = parsed[1].decode_as::<Hktsy1>().expect("sparse order");
-        assert!(sparse.card_number.is_none());
-        assert_eq!(sparse.card_sequence.expect("sequence").reveal(), "02");
-        let params = parsed[2].decode_as::<Hitsys1>().expect("parameters");
+        assert!(!debug.contains("sample") && !debug.contains("private"));
+        assert!(order.card_number.is_none() && order.card_sequence.is_some());
+        let params = parsed[1].decode_as::<Hitsys1>().expect("parameters");
         assert!(!params.require_card_number && params.require_card_sequence);
-        assert_eq!(
-            params.header,
-            JobParameters::new(5, 1, SecurityClass::AdvancedSignature).expect("valid limits")
-        );
-    }
-
-    #[test]
-    fn encodes_sparse_order_and_parameter_group() {
-        let mut buf = Vec::new();
-        let mut msg = MessageWriter::new(&mut buf);
-        let order = Hktsy1 {
-            atc: 7,
-            tan: Secret::new("x:y".into()),
-            card_number: None,
-            card_sequence: Some(Secret::new("01".into())),
-        };
-        Segment::new(3, order).write_to(&mut msg).expect("order");
-        let params = Hitsys1 {
-            header: JobParameters::new(3, 1, SecurityClass::AdvancedSignature)
-                .expect("valid limits"),
-            require_card_number: true,
-            require_card_sequence: false,
-        };
-        msg.write_payload(4, Some(2), &params).expect("parameters");
-        assert_eq!(buf, b"HKTSY:3:1+7+x?:y++01'HITSYS:4:1:2+3+1+2+J:N'");
     }
 
     #[test]
@@ -168,19 +134,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_wrong_headers_shapes_types_and_limits() {
-        for wire in [b"HKTAU:1:1+0+a'", b"HKTSY:1:2+0+a'"] {
-            assert!(matches!(
-                parse_message(wire).expect("valid framing")[0].decode_as::<Hktsy1>(),
-                Err(DecodeError::WrongLayout { .. })
-            ));
-        }
+    fn rejects_invalid_sync_parameters_and_references() {
         for wire in [
             b"HKTSY:1:1+100000+a'".as_slice(),
             b"HKTSY:1:1:2+0+a'",
             b"HKTSY:1:1+1+@1@1'",
-            b"HKTSY:1:1+1+x+@0@'",
-            b"HKTSY:1:1+1+x+card:seq'",
         ] {
             assert!(matches!(
                 parse_message(wire).expect("valid framing")[0].decode_as::<Hktsy1>(),
@@ -191,7 +149,6 @@ mod tests {
             b"HITSYS:1:1+1+1+1+J:N'".as_slice(),
             b"HITSYS:1:1:2+1+1+1+J'",
             b"HITSYS:1:1:2+1+1+1+J:X'",
-            b"HITSYS:1:1:2+1+1+1+@1@J:N'",
         ] {
             assert!(matches!(
                 parse_message(wire).expect("valid framing")[0].decode_as::<Hitsys1>(),

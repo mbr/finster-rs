@@ -260,7 +260,7 @@ def record(name, fields, adapters=None):
 
 
 def main():
-    """Regenerate concrete codecs, smoke test cases and the chapter C manifest."""
+    """Regenerate concrete codecs, the type-name index and the chapter C manifest."""
     inv = json.loads(INVENTORY.read_text())
     assert (
         hashlib.sha256((ROOT / inv["source"]).read_bytes()).hexdigest() == inv["sha256"]
@@ -274,11 +274,8 @@ def main():
     source = (ROOT / inv["source"]).read_text().splitlines()
     references = {}
     adapters = value_fixed.Adapters()
-    layouts, smoke_types, report = (
-        [],
-        [],
-        ["segment_id\tversion\tline\tstatus\tdetail"],
-    )
+    layouts = []
+    report = ["segment_id\tversion\tline\tstatus\tdetail"]
     groups = {}
     for d in sorted(
         (d for d in inv["definitions"] if d["kind"] == "Segment"),
@@ -315,7 +312,6 @@ def main():
                     if not fixed:
                         layouts.extend(value_records.record(name, fields, segment=True))
                     layouts.append(f'payload!({name}, "{code}", {ver}, {str(required).lower()});')
-                    smoke_types.append(name)
                 status = "generated"
             except Unsupported as e:
                 status, detail = "unsupported", str(e)
@@ -368,8 +364,8 @@ macro_rules! record {
             output.extend(record(name, groups[name]))
         output.extend(value_records.record(name, groups[name], segment=False))
     output.extend(layouts)
-    (HERE / "smoke_layouts.rs").write_text(
-        "smoke_layouts!(\n" + "".join(f"    {name},\n" for name in smoke_types) + ")\n"
+    (HERE / "layout_names.rs").write_text(
+        "layout_names!(\n" + "".join(f"    {name},\n" for name in seen) + ")\n"
     )
     RUST.write_text("\n".join(output))
     subprocess.run(

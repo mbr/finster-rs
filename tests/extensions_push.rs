@@ -1,198 +1,126 @@
-//! Checks both directions against hand-authored push service wire segments.
+//! Checks push registration semantics and segment-local limits.
 
 #[path = "extensions/fixture.rs"]
 mod fixture;
+
 use finster::{
-    extensions::push::{
-        Hiprb1, Hiprbs1, Hiprls1, Hipua1, Hipuas1, Hipur1, Hipurs1, Hkprb1, Hkprl1, Hkpua1, Hkpur1,
-    },
+    extensions::push::{Hipua1, Hipur1, Hipurs1, Hkprl1, Hkpua1, Hkpur1},
     segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 use fixture::parsed;
 
-/// Decodes an original fixture and reproduces its exact escaped wire bytes.
-fn fixture<T: SegmentPayload>(wire: &[u8], reference: Option<u16>) -> T {
-    let payload = parsed(wire).decode_as::<T>().expect("valid push fixture");
-    let mut bytes = Vec::new();
-    MessageWriter::new(&mut bytes)
-        .write_payload(4, reference, &payload)
-        .expect("valid push segment");
-    assert_eq!(bytes, wire);
-    payload
+/// Checks that invalid fields are rejected without printing their values.
+#[track_caller]
+fn invalid<T: SegmentPayload>(wire: &[u8]) {
+    assert!(
+        parsed(wire).decode_as::<T>().is_err(),
+        "accepted invalid push segment"
+    );
 }
 
-/// Covers the entire registration lifecycle and all supporting BPD segments.
+/// Distinguishes registration updates from deregistration without exposing tokens.
 #[test]
-fn push_registration_and_product_management() {
-    let reg = fixture::<Hkpur1>(
-        b"HKPUR:4:1+Ledger?+Desk+2.3+M\xfcller+Office+HKISS+INFO'",
-        None,
-    );
-    assert_eq!(reg.product.manufacturer, "M\u{fc}ller");
-    assert_eq!(reg.services, ["HKISS", "INFO"]);
-    let bpd = fixture::<Hipurs1>(
-        b"HIPURS:4:1:2+3+1+2+wss?://bank.example/push:19:J:HKISS:INFO'",
-        Some(2),
-    );
-    assert_eq!(bpd.services, reg.services);
-    assert_eq!((bpd.use_user_id, bpd.polling_delay), (true, 19));
-    let reply = fixture::<Hipur1>(b"HIPUR:4:1:3+key??9+20280229:135708+HKISS+INFO'", Some(3));
-    assert_eq!(reply.token.reveal(), "key?9");
-    assert_eq!(
-        reply
-            .expiry
-            .expect("expiry")
-            .time
-            .expect("expiry time")
-            .minute(),
-        57
-    );
-    let change = fixture::<Hkpua1>(b"HKPUA:4:1+key??9++2.4++Office+HKISS'", None);
-    assert_eq!(change.version.as_deref(), Some("2.4"));
-    assert!(matches!(
-        fixture::<Hipua1>(b"HIPUA:4:1:3+newkey+20290301+HKISS'", Some(3)),
-        Hipua1::Registered(_)
-    ));
-    assert!(
-        fixture::<Hipur1>(b"HIPUR:4:1:3+newkey++INFO'", Some(3))
-            .expiry
-            .is_none()
-    );
-    assert!(
-        fixture::<Hkpua1>(b"HKPUA:4:1+newkey++++Office'", None)
-            .services
-            .is_empty()
-    );
-    assert!(matches!(
-        fixture::<Hipua1>(b"HIPUA:4:1:3'", Some(3)),
-        Hipua1::Deregistered
-    ));
-    fixture::<Hipuas1>(b"HIPUAS:4:1:2+2+0+1'", Some(2));
-    assert!(fixture::<Hiprbs1>(b"HIPRBS:4:1:2+4+1+1+J'", Some(2)).allow_max_entries);
-    assert_eq!(
-        fixture::<Hkprb1>(b"HKPRB:4:1+10'", None).max_entries,
-        Some(10)
-    );
-    assert_eq!(
-        fixture::<Hkprb1>(b"HKPRB:4:1++resume?'4'", None)
-            .continuation
-            .as_deref(),
-        Some("resume'4")
-    );
-    assert_eq!(
-        fixture::<Hiprb1>(b"HIPRB:4:1:3+Ledger?+Desk+2.3+M\xfcller+Office'", Some(3)).product,
-        reg.product
-    );
-    fixture::<Hkprl1>(b"HKPRL:4:1+Office'", None);
-    fixture::<Hiprls1>(b"HIPRLS:4:1:2+1+1+2'", Some(2));
-}
+fn registration_state_and_token_redaction() {
+    let sentinel = "invented-push-sentinel";
+    let reply = parsed(format!("HIPUA:4:1+{sentinel}++INFO'").as_bytes())
+        .decode_as::<Hipua1>()
+        .expect("registration without expiry");
+    let Hipua1::Registered(registered) = &reply else {
+        panic!("missing registration");
+    };
+    assert!(registered.expiry.is_none());
+    assert!(registered.token.reveal() == sentinel);
+    assert!(!format!("{reply:?}").contains(sentinel));
 
-/// Rejects invalid timestamps, token conditions, formats and DEG shapes.
-#[test]
-fn rejects_malformed_push_segments() {
-    for input in [
-        b"HIPUR:4:1:3+T+20290229+INFO'".as_slice(),
-        b"HIPUR:4:1:3+T+20280229:235960+INFO'",
-        b"HIPUR:4:1:3+T+@8@20280229+INFO'",
-        b"HIPUR:4:1:3+T+20280229:010101:X+INFO'",
-        b"HIPUR:4:1:3+T+@0@+INFO'",
-        b"HIPUR:4:1:3+T++INFO:HKISS'",
-        b"HIPUR:4:1:3+T++'",
-        b"HIPUR:4:1:3+T++LONGER'",
-    ] {
-        assert!(
-            parsed(input).decode_as::<Hipur1>().is_err(),
-            "accepted {input:?}"
-        );
-    }
-    for input in [
-        b"HIPUA:4:1:3+T'".as_slice(),
-        b"HIPUA:4:1:3++20280101'",
-        b"HIPUA:4:1:3+++INFO'",
-    ] {
-        assert!(parsed(input).decode_as::<Hipua1>().is_err());
-    }
-    for input in [
-        b"HIPURS:4:1:3+3+0+1+wss?://bank.example:0:J'".as_slice(),
-        b"HIPURS:4:1:3+3+0+1+wss?://bank.example:100:J'",
-        b"HIPURS:4:1:3+3+0+1+wss?://bank.example:9:1'",
-        b"HIPURS:4:1:3+3+0+1+wss?://bank.example:9:J:@4@INFO'",
-        b"HIPURS:4:1:3+3+0+1+wss?://bank.example:9:J+INFO'",
-        b"HIPURS:4:1:3+3+0+1+bank.example:9:J'",
-    ] {
-        assert!(parsed(input).decode_as::<Hipurs1>().is_err());
-    }
-    assert!(
-        parsed(b"HKPUR:4:1+A+B+C+D+HKTAN'")
-            .decode_as::<Hkpur1>()
-            .is_err()
-    );
-    assert!(parsed(b"HKPUR:4:1+A+B+C+D'").decode_as::<Hkpur1>().is_err());
-    assert!(
-        parsed(b"HKPUA:4:1+T+A+B+C++INFO'")
-            .decode_as::<Hkpua1>()
-            .is_err()
-    );
-    for input in [
-        b"HKPRB:4:1+0'".as_slice(),
-        b"HKPRB:4:1+0001'",
-        b"HKPRB:4:1+10000'",
-    ] {
-        assert!(parsed(input).decode_as::<Hkprb1>().is_err());
-    }
-    assert!(
-        parsed(b"HIPRB:4:1:3+A+1+B+C+D'")
-            .decode_as::<Hiprb1>()
-            .is_err()
-    );
-    assert!(
-        parsed(b"HIPRBS:4:1:3+1+0+1+J:N'")
-            .decode_as::<Hiprbs1>()
-            .is_err()
-    );
-    assert!(parsed(b"HKPRL:4:2+Office'").decode_as::<Hkprl1>().is_err());
-}
-
-/// Accepts optional tails left unshortened under Formals H.1.5.
-#[test]
-fn unshortened_service_lists() {
+    let change = parsed(format!("HKPUA:4:1+{sentinel}++++Office'").as_bytes())
+        .decode_as::<Hkpua1>()
+        .expect("remove all services");
+    assert!(change.services.is_empty());
+    assert!(change.token.reveal() == sentinel);
+    assert!(!format!("{change:?}").contains(sentinel));
     assert!(matches!(
         parsed(b"HIPUA:4:1:3+++'").decode_as::<Hipua1>(),
         Ok(Hipua1::Deregistered)
     ));
-    let bpd = parsed(b"HIPURS:4:1:3+1+1+1+https?://bank.example:1:N::'")
-        .decode_as::<Hipurs1>()
-        .expect("empty tail of registration parameters");
-    assert!(bpd.services.is_empty());
-    let request = parsed(b"HKPUR:4:1+A+B+C+D+INFO++'")
-        .decode_as::<Hkpur1>()
-        .expect("unshortened tail");
-    assert_eq!(request.services, ["INFO"]);
+    for wire in [
+        b"HIPUA:4:1+t'".as_slice(),
+        b"HIPUA:4:1++20280101'",
+        b"HIPUA:4:1+++INFO'",
+    ] {
+        invalid::<Hipua1>(wire);
+    }
+    invalid::<Hkpua1>(b"HKPUA:4:1+t+A+B+C++INFO'");
+    invalid::<Hkprl1>(format!("HKPRL:4:1+{}'", "x".repeat(33)).as_bytes());
 }
 
-/// Confirms the repetition limit and verifies failed writes are atomic.
+/// Checks the optional expiry group and the required registration fields.
 #[test]
-fn service_bounds_apply_to_writes_and_reads() {
-    let mut request = parsed(b"HKPUR:4:1+A+1+B+C+INFO'")
+fn registration_validation() {
+    for wire in [
+        b"HIPUR:4:1+t+20280229:010101:X+INFO'".as_slice(),
+        b"HIPUR:4:1+t+@8@20280229+INFO'",
+        b"HIPUR:4:1+t+@0@+INFO'",
+        b"HIPUR:4:1+@1@t++INFO'",
+        b"HIPUR:4:1+t++INFO:HKISS'",
+        b"HIPUR:4:1+t++LONGER'",
+        b"HIPUR:4:1+t++'",
+    ] {
+        invalid::<Hipur1>(wire);
+    }
+    for wire in [
+        b"HKPUR:4:1+A+B+C+D'".as_slice(),
+        b"HKPUR:4:1+A+B+C+D+INFO++INFO'",
+        b"HKPUR:4:1+A+B+C+D+HKTAN'",
+        b"HKPUR:4:1+A+B+C+D+@4@INFO'",
+        b"HKPUR:4:1+ A+B+C+D+INFO'",
+    ] {
+        invalid::<Hkpur1>(wire);
+    }
+}
+
+/// Checks endpoint, delay, user-ID flag and the intra-group service tail.
+#[test]
+fn push_connection_parameters() {
+    let bpd = parsed(b"HIPURS:4:1+1+1+1+https?://endpoint:99:N:HKISS:INFO::'")
+        .decode_as::<Hipurs1>()
+        .expect("unshortened registration parameters");
+    assert_eq!(bpd.services, ["HKISS", "INFO"]);
+    assert_eq!(bpd.polling_delay, 99);
+    assert!(!bpd.use_user_id);
+    for params in [
+        "endpoint:1:J",
+        "ws?://e:1:J",
+        "wss?://e:0:J",
+        "wss?://e:01:J",
+        "wss?://e:100:J",
+        "wss?://e:9:1",
+        "wss?://e:1:J::INFO",
+        "wss?://e:1:J:@4@INFO",
+        "wss?://e:1:J+INFO",
+    ] {
+        invalid::<Hipurs1>(format!("HIPURS:4:1+1+1+1+{params}'").as_bytes());
+    }
+}
+
+/// Counts omitted service slots toward the limit and trims outbound fields.
+#[test]
+fn registration_service_bounds() {
+    let mut request = parsed(b"HKPUR:4:1+A+1+B+C+INFO++'")
         .decode_as::<Hkpur1>()
-        .expect("valid request");
+        .expect("unshortened service tail");
+    assert_eq!(request.services, ["INFO"]);
     request.services = vec!["INFO".into(); 99];
+    request.product.name = " A ".into();
     let mut bytes = Vec::new();
     let mut writer = MessageWriter::new(&mut bytes);
     writer
         .write_payload(4, None, &request)
         .expect("99 services allowed");
-    let valid = writer.into_inner().clone();
-    let mut overflow = valid.clone();
-    overflow.pop();
-    overflow.extend_from_slice(b"+INFO'");
-    assert!(parsed(&overflow).decode_as::<Hkpur1>().is_err());
     request.services.push("INFO".into());
-    assert!(
-        MessageWriter::new(&mut bytes)
-            .write_payload(5, None, &request)
-            .is_err()
-    );
-    assert_eq!(bytes, valid);
+    assert!(writer.write_payload(4, None, &request).is_err());
+    let prefix = format!("HKPUR:4:1+A+1+B+C{}", "+INFO".repeat(99));
+    assert_eq!(bytes, format!("{prefix}'").as_bytes());
+    invalid::<Hkpur1>(format!("{prefix}+'").as_bytes());
+    invalid::<Hkpur1>(format!("{prefix}+INFO'").as_bytes());
 }

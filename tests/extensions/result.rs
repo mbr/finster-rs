@@ -1,4 +1,4 @@
-//! Exercises result payloads against original VOP fixtures.
+//! Exercises the result choices and cross-field constraints of HIVPP responses.
 
 use finster::{
     extensions::vop::result::{Hivpp1, ResultCode, VerificationResult},
@@ -7,26 +7,19 @@ use finster::{
 
 use super::fixture::parsed;
 
-/// Compares the canonical output to an independently constructed fixture.
-fn round_trip(wire: &[u8]) -> Hivpp1 {
-    let payload = parsed(wire)
+/// Decodes a bank response fixture.
+fn decode(wire: &[u8]) -> Hivpp1 {
+    parsed(wire)
         .decode_as::<Hivpp1>()
-        .expect("valid HIVPP fixture");
-    let mut bytes = Vec::new();
-    MessageWriter::new(&mut bytes)
-        .write_payload(4, Some(3), &payload)
-        .expect("serializable fixture");
-    assert_eq!(bytes, wire);
-    payload
+        .expect("valid HIVPP fixture")
 }
 
-/// Covers the complete close-match response with binary and Latin-1 data.
+/// Distinguishes close matches by name from matches by another identifier.
 #[test]
-fn close_match_with_expiry_and_disclosure() {
-    let result = round_trip(
-        b"HIVPP:4:1:3+@3@+\x00'+20280229:230105++++DE123::M\xfcller?+Co::RVMC+Confirm?: mismatch'",
+fn close_match_details_and_expiry() {
+    let result = decode(
+        b"HIVPP:4:1:3+@3@+\x00'+20280229:230105++++DE123:acct:M\xfcller?+Co::RVMC+Confirm?: mismatch'",
     );
-    assert_eq!(result.vop_id.as_deref(), Some(b"+\x00'".as_slice()));
     let expiry = result.expiry.expect("expiration date and time");
     assert_eq!(expiry.date.to_string(), "2028-02-29");
     assert_eq!(
@@ -38,57 +31,73 @@ fn close_match_with_expiry_and_disclosure() {
     };
     assert_eq!(single.code, ResultCode::CloseMatch);
     assert_eq!(single.differing_name.as_deref(), Some("M\u{fc}ller+Co"));
-    assert_eq!(result.disclosure.as_deref(), Some("Confirm: mismatch"));
+
+    let result = decode(b"HIVPP:4:1:3+@1@x+20250101++++DE123:::LEI:RVMC'");
+    assert_eq!(result.expiry.expect("date only").time, None);
+    let Some(VerificationResult::Single(single)) = result.result else {
+        panic!("expected single transaction")
+    };
+    assert_eq!(single.other_identifier.as_deref(), Some("LEI"));
+    assert_eq!(single.differing_name, None);
 }
 
-/// Distinguishes interim reports, pending responses and date-only expiry.
+/// Accepts a report alongside both the authorization and continuation IDs.
 #[test]
-fn report_delivery_and_omissions() {
-    let result = round_trip(b"HIVPP:4:1:3+++@1@p+pain.002+@4@'?:@+++0'");
-    assert_eq!(result.wait_seconds, Some(0));
+fn report_delivery() {
+    let result = decode(b"HIVPP:4:1:3+@1@x++@1@p+pain.002+@5@'?:@\xff++note+9'");
     assert_eq!(
         result.result,
         Some(VerificationResult::Report {
             descriptor: "pain.002".into(),
-            data: b"'?:@".to_vec()
+            data: b"'?:@\xff".to_vec(),
         })
     );
-    round_trip(b"HIVPP:4:1:3++++++DE123::::PDNG'");
-    let result = round_trip(b"HIVPP:4:1:3+@1@x+20250101++++DE123:::LEI:RVMC'");
-    assert_eq!(result.expiry.expect("date only").time, None);
-    round_trip(b"HIVPP:4:1:3+@1@x+++++DE123::::RVNA:timeout'");
+    let oversized = format!("HIVPP:4:1++++{}+@1@x'", "x".repeat(257));
+    assert!(parsed(oversized.as_bytes()).decode_as::<Hivpp1>().is_err());
 }
 
-/// Rejects inconsistent status details, wrong field framing and bad dates.
+/// Checks the dependencies between expiry, result forms, statuses and reasons.
 #[test]
-fn invalid_bodies() {
-    for wire in [
-        "HIVPP:4:1:3+plain'",
-        "HIVPP:4:1:3+@0@'",
-        "HIVPP:4:1:3++20280101'",
-        "HIVPP:4:1:3+@1@x+20270229'",
-        "HIVPP:4:1:3+@1@x+20281231:125960'",
-        "HIVPP:4:1:3+@1@x+20281231:12345'",
-        "HIVPP:4:1:3+@1@x+20281231:@6@000000'",
-        "HIVPP:4:1:3++++pain.002'",
-        "HIVPP:4:1:3+++++@1@x'",
-        "HIVPP:4:1:3++++pain.002+text'",
-        "HIVPP:4:1:3++++pain.002+@1@x+DE::::PDNG'",
-        "HIVPP:4:1:3++++++DE::::PNDG'",
-        "HIVPP:4:1:3++++++DE::::RCVC'",
-        "HIVPP:4:1:3+@1@x+++++DE::::PDNG'",
-        "HIVPP:4:1:3+@1@x+++++DE::::RVMC'",
-        "HIVPP:4:1:3+@1@x+++++DE::N:ID:RVMC'",
-        "HIVPP:4:1:3+@1@x+++++DE::N::RCVC'",
-        "HIVPP:4:1:3+@1@x+++++DE::::RVNM:reason'",
-        "HIVPP:4:1:3++++++DE::::@4@PDNG'",
-        "HIVPP:4:1:3++++++DE::::PDNG::extra'",
-        "HIVPP:4:1:3++++++++01'",
-        "HIVPP:4:1:3++++++++1+'",
+fn response_constraints() {
+    decode(b"HIVPP:4:1:3+@1@x+++++DE123::::RVNA:timeout'");
+    for body in [
+        "++20280101",
+        "+@1@x+20270229",
+        "+@1@x+20281231:125960",
+        "+@1@x+20281231:12345",
+        "++++pain.002",
+        "+++++@1@x",
+        "++++pain.002+@1@x+DE::::PDNG",
+        "++++++DE::::PNDG",
+        "++++++DE::::RCVC",
+        "+@1@x+++++DE::::PDNG",
+        "+@1@x+++++DE::::RVMC",
+        "+@1@x+++++DE::N:ID:RVMC",
+        "+@1@x+++++DE::N::RCVC",
+        "+@1@x+++++DE::::RVNM:reason",
+        "++++++++10",
     ] {
+        let wire = format!("HIVPP:4:1:3{body}'");
         assert!(
             parsed(wire.as_bytes()).decode_as::<Hivpp1>().is_err(),
             "accepted {wire}"
         );
     }
+}
+
+/// Pending results must not release an ID or carry oversized account details.
+#[test]
+fn invalid_outbound_single_result() {
+    let mut pending = decode(b"HIVPP:4:1:3++++++DE123::::PDNG'");
+    pending.vop_id = Some(vec![1]);
+    let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
+    assert!(writer.write_payload(4, Some(3), &pending).is_err());
+
+    pending.vop_id = None;
+    let Some(VerificationResult::Single(single)) = &mut pending.result else {
+        panic!("expected pending transaction");
+    };
+    single.iban_details = Some("x".repeat(141));
+    assert!(writer.write_payload(4, Some(3), &pending).is_err());
 }

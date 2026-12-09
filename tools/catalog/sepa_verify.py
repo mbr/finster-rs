@@ -1,12 +1,13 @@
-"""Check SEPA fixture layouts directly against the bundled GV PDF using Poppler."""
+"""Check single-payment catalog declarations against the bundled GV PDF using Poppler."""
 
 import re
 import subprocess
 from pathlib import Path
 
+from coverage import payload_modules
+
 ROOT = Path(__file__).resolve().parents[2]
 PDF = ROOT / "spec/FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf"
-FIXTURES = ROOT / "tests/catalog_sepa.rs"
 ORDER = [
     "Segmentkopf 1 DEG M 1",
     "Kontoverbindung 1 DEG kti # M 1",
@@ -24,13 +25,12 @@ KIK = ["Länderkennzeichen 1 DE ctr # M 1", "Kreditinstitutscode 1 DE an ..30 C 
 
 
 def verify():
-    """Compare field order, types, lengths, and cardinalities for each fixture."""
+    """Compare field order, types, lengths, and cardinalities for each order."""
     expected = {
-        (sid, ver): ORDER
-        for sid, ver in re.findall(r'"(HK[A-Z]{3}):3:(\d+)"', FIXTURES.read_text())
+        key: ORDER for key, module in payload_modules().items() if module == "sepa"
     }
     if not expected:
-        raise ValueError("Missing single order fixtures")
+        raise ValueError("Missing single order declarations")
     expected.update({("kti", "1"): KTI, ("kik", "1"): KIK})
     pdf = subprocess.check_output(["pdftotext", "-layout", PDF, "-"]).decode()
     for (sid, ver), rows in expected.items():

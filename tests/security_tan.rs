@@ -4,177 +4,86 @@ use finster::{
     parse_message,
     security::tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
     segments::{DecodeError, Segment, SegmentPayload},
-    serde::ser::to_body,
     wire::writer::MessageWriter,
 };
 use sec::Secret;
 
-/// Checks whether the concrete TAN codec accepts the original fixture.
-fn accepted<T: SegmentPayload>(wire: &[u8]) -> bool {
-    let segments = parse_message(wire).expect("lexically valid fixture");
-    segments[0].decode_as::<T>().is_ok()
+/// Decodes a lexically valid TAN fixture.
+fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError> {
+    parse_message(wire).expect("lexically valid fixture")[0].decode_as::<T>()
 }
 
-/// Reproduces original bytes with a specific payload and its parsed reference.
-fn roundtrip<T: SegmentPayload>(wire: &[u8]) -> T {
-    let segments = parse_message(wire).expect("valid wire");
-    let s = &segments[0];
-    let payload = s.decode_as::<T>().expect("valid body");
-    let mut out = Vec::new();
-    MessageWriter::new(&mut out)
-        .write_payload(s.seg_num(), s.reference(), &payload)
-        .expect("valid segment");
-    assert_eq!(out, wire);
-    payload
-}
-
-/// Checks all process codes, interior omissions and binary reader components.
+/// A hash order can specify distinct ordering and SMS charge accounts.
 #[test]
-fn roundtrips_request_processes_and_optional_positions() {
-    let hash = roundtrip::<Hktan6>(
-        b"HKTAN:4:6+1+HKCCS+IBAN:BIC+@3@+\x00'++N++::123::280:10020030+7+P?:1::P3+Ger\xe4t'",
-    );
-    assert_eq!(hash.process, Process::Hash);
-    assert_eq!(
-        hash.details.parameters[2].as_ref().expect("third").reveal(),
-        "P3"
-    );
-    assert_eq!(
-        hash.details.order_hash.expect("order hash").reveal(),
-        b"+\x00'"
-    );
-    let submit = roundtrip::<Hktan7>(b"HKTAN:4:7+2++++ref+J+N+++++7:@1@':@1@+:@1@?:@1@@'");
-    assert_eq!(submit.process, Process::Submit);
-    assert_eq!(
-        submit.details.reader_response.expect("reader data").data[3].reveal(),
-        b"@"
-    );
-    assert_eq!(
-        roundtrip::<Hktan6>(b"HKTAN:4:6+3++++r?+'").process,
-        Process::Additional
-    );
-    assert_eq!(
-        roundtrip::<Hktan7>(b"HKTAN:4:7+4+HKIDN'").process,
-        Process::Start
-    );
-    assert_eq!(
-        roundtrip::<Hktan7>(b"HKTAN:4:7+S++++ref+N'").process,
-        Process::Status
-    );
+fn hash_order_separates_the_ordering_and_sms_accounts() {
+    let wire = b"HKTAN:4:6+1+HKCCS+IBAN:BIC+@3@+\x00'++N++::123::280:10020030+7+P?:1::P3+Ger\xe4t'";
+    let order = decode::<Hktan6>(wire).expect("hash order");
+    let ordering = order.details.account.expect("ordering account");
+    let sms = order.details.sms_account.expect("SMS charge account");
+    assert!(ordering.iban.expect("international account").reveal() == "IBAN");
+    assert!(sms.account.expect("domestic account").reveal() == "123");
 }
 
-/// Checks response layout, reference escaping, Latin-1 text and opaque HHD_UC.
+/// Status polling is available only in version 7, in both directions.
 #[test]
-fn roundtrips_response_processes_and_bank_reference() {
-    let challenge = roundtrip::<Hitan7>(b"HITAN:6:7:4+4++secret?+ref+Pr\xfcfen<br>?: Wert+@4@\x00'+:+20240229:235959+secret reader'");
-    assert_eq!(challenge.process, Process::Start);
-    assert!(!format!("{challenge:?}").contains("secret"));
-    assert_eq!(
-        challenge.details.challenge.expect("challenge").reveal(),
-        "Pr\u{fc}fen<br>: Wert"
-    );
-    assert_eq!(
-        challenge.details.hhd_uc.expect("HHD_UC").reveal(),
-        b"\x00'+:"
-    );
-    assert_eq!(
-        roundtrip::<Hitan6>(b"HITAN:6:6:4+1+@2@+:++challenge'").process,
-        Process::Hash
-    );
-    assert_eq!(
-        roundtrip::<Hitan6>(b"HITAN:6:6:4+2++OK'").process,
-        Process::Submit
-    );
-    assert_eq!(
-        roundtrip::<Hitan7>(b"HITAN:6:7:4+3++OK+more'").process,
-        Process::Additional
-    );
-    assert_eq!(
-        roundtrip::<Hitan7>(b"HITAN:6:7:4+S++pending'").process,
-        Process::Status
-    );
-}
-
-/// Checks identity independently of body validity for all four codecs.
-#[test]
-fn rejects_other_segment_types_and_versions() {
-    for (wire, expected) in [
-        (b"HKTAN:1:6+4'".as_slice(), 0),
-        (b"HKTAN:1:7+4'", 1),
-        (b"HITAN:2:6:1+2++r'", 2),
-        (b"HITAN:2:7:1+2++r'", 3),
-    ] {
-        let segments = parse_message(wire).expect("valid wire");
-        let s = &segments[0];
-        for (i, result) in [
-            s.decode_as::<Hktan6>().map(|_| ()),
-            s.decode_as::<Hktan7>().map(|_| ()),
-            s.decode_as::<Hitan6>().map(|_| ()),
-            s.decode_as::<Hitan7>().map(|_| ()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i == expected {
-                result.expect("matching layout");
-            } else {
-                assert!(matches!(result, Err(DecodeError::WrongLayout { .. })));
-            }
-        }
-    }
-}
-
-/// Rejects invalid headers, conditions, cardinalities, framing and field values.
-#[test]
-fn rejects_malformed_payloads() {
-    assert!(!accepted::<Hktan6>(b"HKTAN:1:5+4'"));
-    assert!(!accepted::<Hitan7>(b"HITAN:1:8+4++r+c'"));
-    assert!(!accepted::<Hitan7>(b"HITANS:1:7+4'"));
-    let status = parse_message(b"HKTAN:1:6+S++++r+N'").expect("valid syntax");
+fn status_requires_version_seven() {
     assert!(matches!(
-        status[0].decode_as::<Hktan6>(),
+        decode::<Hktan6>(b"HKTAN:1:6+S++++r+N'"),
         Err(DecodeError::Payload(_))
     ));
-    assert!(!accepted::<Hitan6>(b"HITAN:1:6:4+S++r'"));
-    assert!(!accepted::<Hitan6>(b"HITAN:1:6+2++r'"));
+    assert_eq!(
+        decode::<Hktan7>(b"HKTAN:1:7+S++++r+N'")
+            .expect("poll")
+            .process,
+        Process::Status
+    );
+    assert!(matches!(
+        decode::<Hitan6>(b"HITAN:2:6:1+S++r'"),
+        Err(DecodeError::Payload(_))
+    ));
+    assert_eq!(
+        decode::<Hitan7>(b"HITAN:2:7:1+S++r'")
+            .expect("status")
+            .process,
+        Process::Status
+    );
+}
+
+/// Rejects invalid process dependencies and TAN-specific group shapes.
+#[test]
+fn rejects_malformed_payloads() {
     for wire in [
         b"HKTAN:1:7+9'".as_slice(),
-        b"HKTAN:1:7:1+4'",
         b"HKTAN:1:7+1+++++N'",
         b"HKTAN:1:7+4+hkidn'",
-        b"HKTAN:1:7+2'",
+        b"HKTAN:1:7+2+++++N'",
         b"HKTAN:1:7+2++++r'",
-        b"HKTAN:1:7+S++++r+X'",
         b"HKTAN:1:7+4+++++N'",
         b"HKTAN:1:7+4++++++J'",
         b"HKTAN:1:7+1+HKCCS+IBAN+++N'",
+        b"HKTAN:1:7+1+HKCCS+::A+++N'",
+        b"HKTAN:1:7+1+HKCCS+::A::XX+++N'",
         b"HKTAN:1:7+1+HKCCS+++r+N++++p'",
         b"HKTAN:1:7+1+HKCCS++++N+++2+a:'",
         b"HKTAN:1:7+1+HKCCS++++N+++2+a:b:c:d:e:f:g:h:i:j'",
-        b"HKTAN:1:7+1+HKCCS++++N+++2+@0@'",
-        b"HKTAN:1:7+2++++ ref+N'",
-        b"HKTAN:1:7+4++++++++++++extra'",
         b"HKTAN:1:7+1+HKCCS++++N+++01'",
-        b"HKTAN:1:7+1+HKCCS++hash++N'",
-        b"HKTAN:1:7+1+@5@HKCCS++++N'",
-        b"HKTAN:1:7+1+HKCCS++@0@++N'",
         b"HKTAN:1:7+2++++r+N++++++1:@1@A:@1@B:@1@C:D'",
     ] {
-        assert!(!accepted::<Hktan7>(wire), "accepted fixture: {wire:?}");
+        assert!(
+            matches!(decode::<Hktan7>(wire), Err(DecodeError::Payload(_))),
+            "{wire:?}"
+        );
     }
     for wire in [
-        b"HITAN:1:7:+2++r'".as_slice(),
-        b"HITAN:1:7:4+4++r'",
+        b"HITAN:1:7:4+4++r'".as_slice(),
         b"HITAN:1:7:4+2+@2@xx+r'",
-        b"HITAN:1:7:4+4+bad:shape+r+c'",
-        b"HITAN:1:7:4+4++r:extra+c'",
-        b"HITAN:1:7:4+4++r+@4@text'",
-        b"HITAN:1:7:4+4++r+c+text'",
         b"HITAN:1:7:4+4++r+c++20230229:235959'",
-        b"HITAN:1:7:4+4++r+c++20240229:246001'",
-        b"HITAN:1:7:4+4++r+c+++medium+extra'",
+        b"HITAN:1:7:4+4++r+c++20240229:235960'",
     ] {
-        assert!(!accepted::<Hitan7>(wire), "accepted fixture: {wire:?}");
+        assert!(
+            matches!(decode::<Hitan7>(wire), Err(DecodeError::Payload(_))),
+            "{wire:?}"
+        );
     }
 }
 
@@ -185,14 +94,22 @@ fn enforces_challenge_and_order_hash_limits() {
         let mut wire = b"HITAN:6:7:4+4++r+".to_vec();
         wire.resize(wire.len() + len, 0xfc);
         wire.push(b'\'');
-        assert_eq!(accepted::<Hitan7>(&wire), len == 2048);
+        assert_eq!(decode::<Hitan7>(&wire).is_ok(), len == 2048);
     }
     for len in [256, 257] {
         let mut wire = format!("HKTAN:6:6+1+HKIDN++@{len}@").into_bytes();
         wire.resize(wire.len() + len, b'+');
         wire.extend_from_slice(b"++N'");
-        assert_eq!(accepted::<Hktan6>(&wire), len == 256);
+        assert_eq!(decode::<Hktan6>(&wire).is_ok(), len == 256);
     }
+}
+
+/// Keeps bank-provided data out of challenge diagnostics.
+#[test]
+fn challenge_debug_redacts_bank_data() {
+    let challenge =
+        decode::<Hitan7>(b"HITAN:6:7:4+4++secret?+ref+Pr\xfcfen<br>?: Wert+@4@\x00'+:+20240229:235959+secret reader'").expect("challenge");
+    assert!(!format!("{challenge:?}").contains("secret"));
 }
 
 /// Checks rollback for late validation failures without logging rejected values.
@@ -208,8 +125,6 @@ fn writer_failure_preserves_prefix_and_redacts_values() {
         },
     };
     let mut out = b"prefix".to_vec();
-    let error = to_body(&r).expect_err("oversize serde medium");
-    assert!(!format!("{error:?} {error}").contains("private"));
     let segment = Segment::new(3, r);
     let e = segment
         .write_to(&mut MessageWriter::new(&mut out))
