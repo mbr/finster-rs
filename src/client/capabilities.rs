@@ -78,6 +78,8 @@ impl PermissionStatus {
 /// Complete parameter data supplied in one initialization response.
 #[derive(Clone, Default)]
 pub struct Capabilities {
+    /// Unique scope for handles issued under this snapshot.
+    snapshot: u128,
     /// User-specific security functions from initialization feedback 3920.
     functions: Option<Vec<u16>>,
     /// General BPD header.
@@ -111,7 +113,10 @@ impl Capabilities {
     /// Reads parameters bound to the given processing-preparation segment.
     pub fn from_init_for(segments: &[ParsedSegment], vvb: u16) -> Result<Self, CapabilityError> {
         let snapshot = rand::random();
-        let mut data = Self::default();
+        let mut data = Self {
+            snapshot,
+            ..Self::default()
+        };
         for seg in segments {
             let name = seg.seg_type();
             let is_job = name.starts_with("HI") && name.ends_with('S') && name.len() == 6;
@@ -217,6 +222,10 @@ impl Capabilities {
         Ok(())
     }
 
+    /// Identifies this dialog's parameter and permission scope.
+    pub(crate) fn snapshot_id(&self) -> u128 {
+        self.snapshot
+    }
     /// Distinguishes a missing BPD header from a zero revision.
     pub fn has_bpd(&self) -> bool {
         self.bank.is_some()

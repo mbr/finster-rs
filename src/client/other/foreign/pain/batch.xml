@@ -1,0 +1,24 @@
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr><MsgId>Test</MsgId><CreDtTm>2025-01-02T10:00:00</CreDtTm><NbOfTxs>2</NbOfTxs><InitgPty><Nm>Example</Nm></InitgPty></GrpHdr>
+    <PmtInf>
+      <PmtInfId>Test</PmtInfId><PmtMtd>TRF</PmtMtd>
+      <PmtTpInf><SvcLvl><Cd>NURG</Cd></SvcLvl></PmtTpInf>
+      <ReqdExctnDt><Dt>1999-01-01</Dt></ReqdExctnDt>
+      <Dbtr><Nm>Example</Nm></Dbtr>
+      <DbtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></DbtrAcct>
+      <DbtrAgt><FinInstnId><BICFI>TESTDEFFXXX</BICFI></FinInstnId></DbtrAgt>
+      <ChrgBr>SHAR</ChrgBr>
+      <CdtTrfTxInf>
+        <PmtId><EndToEndId>Test1</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">10.10</InstdAmt></Amt>
+        <CdtrAgt><FinInstnId><BICFI>TESTBE22XXX</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Test Payee</Nm></Cdtr><CdtrAcct><Id><IBAN>BE68539007547034</IBAN></Id></CdtrAcct>
+      </CdtTrfTxInf>
+      <CdtTrfTxInf>
+        <PmtId><EndToEndId>Test2</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">20.25</InstdAmt></Amt>
+        <CdtrAgt><FinInstnId><BICFI>TESTBE22XXX</BICFI></FinInstnId></CdtrAgt>
+        <Cdtr><Nm>Test Payee</Nm></Cdtr><CdtrAcct><Id><IBAN>BE68539007547034</IBAN></Id></CdtrAcct>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>
