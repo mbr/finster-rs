@@ -73,24 +73,13 @@ impl<'a> WireText<'a> {
     /// Appends validated text as escaped Latin-1 bytes.
     pub(crate) fn write_escaped(self, out: &mut Vec<u8>) {
         for c in self.0.chars() {
-            write_escaped_byte(c as u8, out);
+            let b = c as u8;
+            if matches!(b, b'+' | b':' | b'\'' | b'?' | b'@') {
+                out.push(b'?');
+            }
+            out.push(b);
         }
     }
-}
-
-/// Writes non-binary data, prefixing each FinTS syntax character with `?`.
-pub(super) fn write_escaped(data: &[u8], out: &mut Vec<u8>) {
-    for &b in data {
-        write_escaped_byte(b, out);
-    }
-}
-
-/// Writes one wire-encoded byte, guarding syntax characters.
-fn write_escaped_byte(b: u8, out: &mut Vec<u8>) {
-    if matches!(b, b'+' | b':' | b'\'' | b'?' | b'@') {
-        out.push(b'?');
-    }
-    out.push(b);
 }
 
 /// Writes bytes with `@NNN@` binary prefix (no escaping).
@@ -143,11 +132,6 @@ impl<'a> MessageWriter<'a> {
         self.out.extend_from_slice(&body);
         self.out.push(b'\'');
         Ok(())
-    }
-
-    /// Returns the underlying buffer.
-    pub fn into_inner(self) -> &'a mut Vec<u8> {
-        self.out
     }
 }
 

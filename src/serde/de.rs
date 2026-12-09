@@ -23,7 +23,6 @@ pub struct WithHeader<T> {
 /// Deserializes body groups in wire order, optionally with [`WithHeader`].
 ///
 /// Binary fields require framing retained by [`crate::parse_message`].
-/// Segments constructed with [`ParsedSegment::from_raw`] lack this metadata.
 pub fn from_body<T: DeserializeOwned>(segment: &ParsedSegment) -> Result<T, Error> {
     T::deserialize(Node::Body(segment))
 }
@@ -53,7 +52,7 @@ impl<'a> Node<'a> {
     fn scalar(self, binary: bool) -> Result<&'a [u8], Error> {
         match self {
             Self::Body(s) if s.deg(1).is_none() => Self::Group(s, 0).scalar(binary),
-            Self::Group(s, g) if s.deg(g).is_some_and(|group| group.0.len() == 1) => {
+            Self::Group(s, g) if s.deg(g).is_some_and(|group| group.len() == 1) => {
                 Self::Element(s, g, 0).scalar(binary)
             }
             Self::Element(s, g, e) if s.is_binary(g, e) == binary => s
@@ -68,8 +67,8 @@ impl<'a> Node<'a> {
     fn absent(self) -> bool {
         match self {
             Self::Body(s) => s.deg(1).is_none() && Self::Group(s, 0).absent(),
-            Self::Group(s, g) => s.deg(g).is_none_or(|d| {
-                d.0.is_empty() || (d.0.len() == 1 && Self::Element(s, g, 0).absent())
+            Self::Group(s, g) => s.deg(g).is_none_or(|group| {
+                group.is_empty() || (group.len() == 1 && Self::Element(s, g, 0).absent())
             }),
             Self::Element(s, g, e) => s
                 .de(g, e)
