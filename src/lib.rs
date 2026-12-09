@@ -3,6 +3,7 @@
 #[macro_use]
 mod payload_macros;
 
+pub mod client;
 pub mod dialog;
 pub mod field;
 pub mod segments;

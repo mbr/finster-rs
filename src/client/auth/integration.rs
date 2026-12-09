@@ -1,0 +1,288 @@
+//! Binds a dialog's selected security function to its bank-advertised method.
+
+#[cfg(test)]
+mod tests;
+
+use std::{future::Future, pin::Pin};
+
+use sec::Secret;
+
+use super::{AuthError, AuthFlow, AuthOutcome, check_unchallenged};
+use crate::{
+    client::{Client, Error, capabilities::Capabilities, session::State},
+    dialog::{MessageBuilder, request::ResponseSegments},
+    field::security::{params::Method, tan::ChallengeDetails},
+    segments::{
+        SegmentPayload,
+        hi::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5, Hitans6, Hitans7},
+    },
+    transport::Transport,
+    wire::ParsedSegment,
+};
+
+/// Returns the user's decision without exposing the TAN through logging.
+pub type ChallengeAnswer<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Secret<String>>, AuthError>> + Send + 'a>>;
+
+/// Requests approval for an order without owning the client or its credentials.
+pub trait ChallengeHandler: Send + Sync {
+    /// Presents the bank's challenge text and any binary challenge media so the
+    /// user can verify and approve the linked order. Treat bank markup as inert
+    /// content. Reject unsupported media or a challenge that cannot be shown
+    /// faithfully. Do not log bank data or guess a TAN.
+    ///
+    /// Return the user's TAN for interactive methods or `Ok(None)` to authorize
+    /// a decoupled status query. Return [`AuthError::Cancelled`] to stop without
+    /// sending another message.
+    fn challenge<'a>(
+        &'a mut self,
+        details: &'a ChallengeDetails,
+        decoupled: bool,
+    ) -> ChallengeAnswer<'a>;
+}
+
+/// Selects one security function for the entire dialog, including login.
+#[derive(Default)]
+pub struct Authorization {
+    /// Absent for the default PIN-only subset of the one-step procedure.
+    two_step: Option<TwoStep>,
+}
+
+/// Stores an explicitly chosen function, never an automatic fallback.
+struct TwoStep {
+    /// Security function selected before opening the dialog.
+    function: u16,
+    /// Method parameters verified against the initialization reply.
+    selected: Option<(u16, Method)>,
+    /// Application-owned display and approval interface.
+    handler: Box<dyn ChallengeHandler>,
+}
+
+impl Authorization {
+    /// Chooses a known two-step function; the current BPD and user permissions
+    /// must confirm it before any business request can be sent.
+    pub fn two_step(function: u16, handler: Box<dyn ChallengeHandler>) -> Result<Self, AuthError> {
+        if !(900..=997).contains(&function) {
+            return Err(AuthError::NoMethod);
+        }
+        Ok(Self {
+            two_step: Some(TwoStep {
+                function,
+                selected: None,
+                handler,
+            }),
+        })
+    }
+
+    /// Returns the requested two-step security function, if configured.
+    pub(super) fn requested_function(&self) -> Option<u16> {
+        self.two_step.as_ref().map(|s| s.function)
+    }
+
+    /// Obtains the application's authorization interface for a challenge.
+    pub(super) fn handler(&mut self) -> Result<&mut (dyn ChallengeHandler + '_), AuthError> {
+        let step = self
+            .two_step
+            .as_mut()
+            .ok_or(AuthError::HandlerUnavailable)?;
+        Ok(step.handler.as_mut())
+    }
+
+    /// Returns the security function for the signature header.
+    pub(crate) fn function(&self) -> String {
+        self.requested_function().unwrap_or(999).to_string()
+    }
+
+    /// Starts a two-step flow using the current dialog's negotiated method.
+    pub(super) fn init_flow(&self) -> Result<AuthFlow, AuthError> {
+        let (version, method) = self
+            .two_step
+            .as_ref()
+            .and_then(|s| s.selected.as_ref())
+            .ok_or(AuthError::NoMethod)?;
+        if method.initialization != 0 {
+            return Err(AuthError::Unsupported(
+                "requires a different PIN initialization procedure",
+            ));
+        }
+        AuthFlow::new(*version, method)
+    }
+
+    /// Verifies the pinned function against the authenticated initialization.
+    pub(crate) fn ingest(&mut self, caps: &Capabilities) -> Result<(), AuthError> {
+        self.prepare(caps, caps)
+    }
+
+    /// Combines the bank's method parameters with permissions discovered for
+    /// this user. Neither source grants a two-step method by itself.
+    pub(super) fn prepare(
+        &mut self,
+        caps: &Capabilities,
+        user: &Capabilities,
+    ) -> Result<(), AuthError> {
+        let allowed = user.allowed_functions();
+        if let Some(step) = &mut self.two_step {
+            if allowed.map_or(step.selected.is_none(), |fs| !fs.contains(&step.function)) {
+                return Err(AuthError::NoMethod);
+            }
+            if step.selected.is_none()
+                || caps.has_bpd()
+                || caps.parameters("HITANS").next().is_some()
+            {
+                let binding = select(caps, step.function)?;
+                if step.selected.as_ref().is_some_and(|old| old != &binding) {
+                    return Err(AuthError::Unexpected(
+                        "changed TAN method during initialization",
+                    ));
+                }
+                step.selected = Some(binding);
+            }
+        } else {
+            if allowed.is_some_and(|fs| !fs.contains(&999)) {
+                return Err(AuthError::NoMethod);
+            }
+            for seg in caps.parameters("HITANS") {
+                if !allows_one_step(seg)? {
+                    return Err(AuthError::NoMethod);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Reads the bank-wide permission even from a legacy method advertisement.
+fn allows_one_step(s: &ParsedSegment) -> Result<bool, AuthError> {
+    match s.version() {
+        1 => s.decode_as::<Hitans1>().map(|p| p.options.one_step),
+        2 => s.decode_as::<Hitans2>().map(|p| p.options.one_step),
+        3 => s.decode_as::<Hitans3>().map(|p| p.options.one_step),
+        4 => s.decode_as::<Hitans4>().map(|p| p.options.one_step),
+        5 => s.decode_as::<Hitans5>().map(|p| p.options.one_step),
+        6 => s.decode_as::<Hitans6>().map(|p| p.one_step),
+        7 => s.decode_as::<Hitans7>().map(|p| p.one_step),
+        _ => return Err(AuthError::NoMethod),
+    }
+    .map_err(AuthError::Decode)
+}
+
+/// Finds the highest supported layout for the pinned function, rejecting
+/// duplicate definitions at that version rather than using wire order.
+pub(super) fn select(caps: &Capabilities, function: u16) -> Result<(u16, Method), AuthError> {
+    for version in [7, 6] {
+        let mut selected = None;
+        for seg in caps.parameters("HITANS").filter(|s| s.version() == version) {
+            let (header, methods) = match version {
+                7 => seg.decode_as::<Hitans7>().map(|p| (p.header, p.methods)),
+                _ => seg.decode_as::<Hitans6>().map(|p| (p.header, p.methods)),
+            }
+            .map_err(AuthError::Decode)?;
+            for m in methods.into_iter().filter(|m| m.function == function) {
+                if header.min_signatures() > 1 || selected.is_some() {
+                    return Err(AuthError::NoMethod);
+                }
+                AuthFlow::new(version, &m)?;
+                selected = Some(m);
+            }
+        }
+        if let Some(method) = selected {
+            return Ok((version, method));
+        }
+    }
+    Err(AuthError::NoMethod)
+}
+
+impl<T: Transport> Client<T> {
+    /// Sets authorization before the dialog's first signature is sent.
+    pub fn set_authorization(&mut self, auth: Authorization) -> Result<(), Error> {
+        if self.state != State::New {
+            return Err(Error::State);
+        }
+        self.auth = auth;
+        Ok(())
+    }
+
+    /// Checks that a required follow-up can be authorized before starting its
+    /// predecessor. Does not reserve credentials or mutate dialog state.
+    pub(crate) fn preflight_authorization(&self, job: &str) -> Result<(), Error> {
+        self.authorization_flow(job).map(|_| ())
+    }
+
+    /// Applies the explicit HIPINS rule and prepares the pinned mechanism.
+    fn authorization_flow(&self, job: &str) -> Result<Option<AuthFlow>, Error> {
+        self.ensure_active()?;
+        let required = self
+            .capabilities()
+            .tan_required(job)?
+            .ok_or(Error::Unsupported("order not advertised in HIPINS"))?;
+        if !required {
+            return Ok(None);
+        }
+        Ok(Some(self.auth.init_flow()?))
+    }
+
+    /// Exchanges one business order, never replaying it on a challenge.
+    pub(crate) async fn authorized_exchange<P: SegmentPayload>(
+        &mut self,
+        request: P,
+    ) -> Result<ResponseSegments, Error> {
+        let flow = self.authorization_flow(P::TYPE)?;
+        let mut builder = MessageBuilder::new();
+        let order = builder.push(request)?;
+        let function = self.auth.function();
+        let Some(mut flow) = flow else {
+            let reply = self.send(builder, &function, None, &[order]).await?;
+            check_unchallenged(reply.raw())?;
+            let result = reply.into_job_segments(order, P::TYPE)?;
+            self.activate();
+            return Ok(result);
+        };
+        let mut hktan = flow.start(&mut builder, P::TYPE)?;
+        let mut reply = self.send(builder, &function, None, &[order, hktan]).await?;
+        loop {
+            match flow.receive(reply.raw(), order, hktan)? {
+                AuthOutcome::Complete => {
+                    let mut result = reply.into_job_segments(order, P::TYPE)?;
+                    // A standalone continuation and the original order can have
+                    // the same segment number in their respective messages.
+                    result.data.retain(|segment| segment.seg_type() != "HITAN");
+                    self.activate();
+                    return Ok(result);
+                }
+                AuthOutcome::Challenge(pending) => {
+                    if reply.raw().iter().any(|segment| {
+                        !matches!(
+                            segment.seg_type(),
+                            "HIRMG" | "HIRMS" | "HITAN" | "HNSHK" | "HNSHA"
+                        )
+                    }) {
+                        return Err(AuthError::Unexpected(
+                            "additional order data requires review before authorization",
+                        )
+                        .into());
+                    }
+                    let handler = self.auth.handler()?;
+                    let tan = handler
+                        .challenge(pending.details(), pending.decoupled())
+                        .await?;
+                    let delay = pending.delay();
+                    let mut next = MessageBuilder::new();
+                    let (resumed, n, credential) = pending.resume(&mut next, tan)?;
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    reply = self
+                        .send(
+                            next,
+                            &function,
+                            credential.as_ref().map(|s| s.reveal().as_str()),
+                            &[order, n],
+                        )
+                        .await?;
+                    flow = resumed;
+                    hktan = n;
+                }
+            }
+        }
+    }
+}

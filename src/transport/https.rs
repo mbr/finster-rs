@@ -112,8 +112,10 @@ async fn read_reply(mut reply: reqwest::Response, limit: usize) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use reqwest::{Client, StatusCode, Url};
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-    use tokio::net::TcpListener;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
 
     use super::{HttpsError, HttpsTransport, Transport, client_builder, read_reply};
 

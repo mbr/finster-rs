@@ -1,0 +1,152 @@
+//! Multi-message authorization fixtures with independent wire headers and feedback groups.
+
+use std::time::Duration;
+
+use sec::Secret;
+
+use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
+use crate::{dialog::MessageBuilder, parse_message, segments::hi::Hitans7, wire::ParsedSegment};
+
+/// One process-2 numeric input method.
+const TAN: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
+/// One process-2 method allowing two automatic status queries.
+const APP: &str = "HITANS:3:7:2+1+1+0+N:N:0:901:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:15:3::J'";
+/// A valid challenge deliberately precedes its controlling feedback.
+const START: &str = "HITAN:6:7:4+4++r?+1+Check amount'HIRMS:7:2:3+0030::Authorization required'";
+
+/// Parses a synthetic bank message body.
+fn body(wire: &str) -> Vec<ParsedSegment> {
+    parse_message(wire.as_bytes()).expect("valid fixture")
+}
+
+/// Starts with a decoded BPD method, not hand-constructed state.
+fn flow(method: &str) -> AuthFlow {
+    AuthFlow::new(
+        7,
+        &body(method)[0]
+            .decode_as::<Hitans7>()
+            .expect("method parameters")
+            .methods[0],
+    )
+    .expect("supported method")
+}
+
+/// Extracts the pending branch of a bank reply.
+fn pending(flow: AuthFlow, wire: &str, hktan: u16) -> Pending {
+    match flow
+        .receive(&body(wire), 3, hktan)
+        .expect("valid pending response")
+    {
+        AuthOutcome::Challenge(p) => p,
+        _ => panic!("premature completion"),
+    }
+}
+
+/// Continuations echo the opaque reference; unrelated feedback cannot authorize the order.
+#[test]
+fn interactive_requires_matching_code_reference_and_terminal_ack() {
+    let next = || {
+        pending(flow(TAN), START, 4)
+            .resume(
+                &mut MessageBuilder::new(),
+                Some(Secret::new("012345".into())),
+            )
+            .expect("TAN continuation")
+            .0
+    };
+    assert!(matches!(
+        next().receive(
+            &body("HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++r?+1'"),
+            3,
+            3
+        ),
+        Ok(AuthOutcome::Complete)
+    ));
+    for wrong in [
+        "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++other'",
+        "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++r?+1++@3@img'",
+        "HITAN:6:7:3+2++r?+1'HIRMS:7:2:3+0030::Authorization required'",
+        "HITAN:6:7:3+2++r?+1'HIRMS:7:2:8+0020::Elsewhere'",
+    ] {
+        assert!(next().receive(&body(wrong), 3, 3).is_err());
+    }
+    for wire in [
+        START.replace("HIRMS:7:2:3", "HIRMS:7:2:8"),
+        START.replace("HITAN:6:7:4", "HITAN:6:7:3"),
+        format!("{START}HITAN:8:7:4+4++another+Check again'"),
+        format!("{START}HIRMG:8:2+9800::Abort'"),
+        format!("{START}HIRMS:8:2:3+3030::Bank changed order'"),
+        START.replace("0030", "0010"),
+        format!("{START}HIRMG:8:2+3076::Exempt'"),
+    ] {
+        assert!(flow(TAN).receive(&body(&wire), 3, 4).is_err());
+    }
+    assert!(matches!(
+        pending(flow(TAN), START, 4)
+            .resume(&mut MessageBuilder::new(), Some(Secret::new("12x".into()))),
+        Err(AuthError::InvalidTan)
+    ));
+}
+
+/// An SCA exception is an explicit bank decision, not an empty or missing challenge.
+#[test]
+fn exemption_needs_code_and_fillers() {
+    let wire = "HIRMG:5:2+3076::Exempt'HITAN:6:7:4+4++noref+nochallenge'";
+    assert!(matches!(
+        flow(TAN).receive(&body(wire), 3, 4),
+        Ok(AuthOutcome::Complete)
+    ));
+    assert!(
+        flow(TAN)
+            .receive(&body(&wire.replace("noref", "actual")), 3, 4)
+            .is_err()
+    );
+    assert!(
+        flow(TAN)
+            .receive(&body(&wire.replace("3076", "0010")), 3, 4)
+            .is_err()
+    );
+    assert!(check_unchallenged(&body("HIRMS:7:2:3+0010::OK+0030::Authorize'")).is_err());
+    assert!(check_unchallenged(&body("HIRMG:5:2+3956::Pending'")).is_err());
+    assert!(check_unchallenged(&body("HIRMG:5:2+3957::Push'")).is_err());
+}
+
+/// Pending status cannot override query limits, change the reference or trigger a TAN prompt.
+#[test]
+fn decoupled_status_is_bounded_and_never_resubmits() {
+    let start = "HIRMG:5:2+3955::Approve in app'HITAN:6:7:4+4++r1+Check app'";
+    let wait = "HITAN:8:7:3+S++r1+nochallenge'HIRMG:9:2+3956::Pending'";
+    let first = || pending(flow(APP), start, 4);
+    let step = |p: Pending| {
+        let (flow, n, tan) = p
+            .resume(&mut MessageBuilder::new(), None)
+            .expect("status continuation");
+        assert_eq!(n, 3);
+        assert!(tan.is_none());
+        flow
+    };
+    assert!(first().decoupled());
+    assert_eq!(first().delay(), Duration::from_secs(15));
+    let second = pending(step(first()), wait, 3);
+    assert_eq!(second.delay(), Duration::from_secs(3));
+    assert!(second.details().challenge.is_none());
+    assert!(matches!(
+        step(second).receive(&body(wait), 3, 3),
+        Err(AuthError::PollLimit)
+    ));
+    assert!(matches!(
+        step(first()).receive(&body("HITAN:8:7:3+S++r1'HIRMS:9:2:3+0020::Done'"), 3, 3),
+        Ok(AuthOutcome::Complete)
+    ));
+    for wire in [
+        format!("{start}HIRMG:7:2+3957::Wait for push'"),
+        start.replace("3955", "0030"),
+    ] {
+        assert!(flow(APP).receive(&body(&wire), 3, 4).is_err());
+    }
+    assert!(
+        step(first())
+            .receive(&body(&wait.replace("r1", "r2")), 3, 3)
+            .is_err()
+    );
+}

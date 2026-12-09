@@ -1,0 +1,115 @@
+//! Stateful async PIN/TAN client for one FinTS dialog.
+
+pub mod auth;
+pub mod balance;
+pub mod capabilities;
+mod confirmation;
+mod pages;
+mod session;
+#[cfg(test)]
+mod session_tests;
+pub mod statements;
+
+use auth::{AuthError, integration::Authorization};
+use capabilities::{Capabilities, CapabilityError};
+
+use crate::{
+    dialog::{Dialog, DialogError},
+    segments::DecodeError,
+    transport::Transport,
+    wire::writer::WriteError,
+};
+
+/// Describes a local preflight failure, transport uncertainty or bank response.
+///
+/// An error after submission does not establish that the bank did nothing.
+/// Reconcile the outcome before issuing another order; no variant requests a
+/// retry.
+#[derive(thiserror::Error)]
+pub enum Error {
+    /// A method is unavailable in this stage of the dialog.
+    #[error("operation unavailable in the current dialog state")]
+    State,
+    /// Local values could not be represented on the wire.
+    #[error("cannot encode FinTS request: {0}")]
+    Write(#[from] WriteError),
+    /// Delivery or execution is unknown; the request must not be replayed.
+    #[error("transport failed; request outcome unknown")]
+    Transport(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The bank rejected the request or returned an invalid envelope.
+    #[error("{0}")]
+    Dialog(#[from] DialogError),
+    /// A response segment violates its advertised schema.
+    #[error("invalid response segment: {0}")]
+    Decode(#[from] DecodeError),
+    /// A reply did not satisfy an operation's contract.
+    #[error("invalid FinTS exchange: {0}")]
+    Protocol(&'static str),
+    /// No supported workflow exists for these parameters.
+    #[error("unsupported operation: {0}")]
+    Unsupported(&'static str),
+    /// User permissions prohibit the operation or the bank denied authority.
+    #[error("operation not allowed (bank codes: {codes:?})")]
+    NotAllowed {
+        /// Feedback codes only; empty for a local UPD decision.
+        codes: Vec<String>,
+    },
+    /// No mutually supported version or bank-advertised layout is available.
+    #[error("operation not supported (bank codes: {codes:?})")]
+    NotSupported {
+        /// Feedback codes only; empty for local capability decisions.
+        codes: Vec<String>,
+    },
+    /// The bank rejected the request for a reason not classified locally.
+    #[error("bank rejected request: {codes:?}")]
+    BankRejected {
+        /// Received return codes without credential-bearing text or parameters.
+        codes: Vec<String>,
+    },
+    /// The outcome is partial or ambiguous and must be reconciled, not retried.
+    #[error("unconfirmed order outcome; do not resubmit (bank codes: {codes:?})")]
+    Unconfirmed {
+        /// Received feedback codes.
+        codes: Vec<String>,
+    },
+    /// Bank parameters are ambiguous or require capabilities not implemented.
+    #[error("{0}")]
+    Capability(#[source] CapabilityError),
+    /// Authorization failed or could not be completed safely.
+    #[error("{0}")]
+    Authorization(#[from] AuthError),
+}
+
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A caller-supplied transport error may contain request credentials.
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl From<CapabilityError> for Error {
+    fn from(error: CapabilityError) -> Self {
+        match error {
+            CapabilityError::Forbidden => Self::NotAllowed { codes: Vec::new() },
+            CapabilityError::Unsupported => Self::NotSupported { codes: Vec::new() },
+            other => Self::Capability(other),
+        }
+    }
+}
+
+/// Owns the transport, credentials, counters, parameters and authorization state.
+///
+/// A client is single-use. After closing or losing a reply, create a new
+/// client rather than retrying an order with an uncertain outcome.
+pub struct Client<T: Transport> {
+    /// Transport bound to the bank endpoint.
+    transport: T,
+    /// Wire envelope, credentials and sequence numbers.
+    dialog: Dialog,
+    /// Indicates which transitions remain safe.
+    state: session::State,
+    /// Bank and customer parameter snapshot from this initialization.
+    capabilities: Capabilities,
+    /// PIN/TAN selection and challenge handler.
+    auth: Authorization,
+}

@@ -1,0 +1,148 @@
+//! Exercises synchronization-only dialogs and uncertain delivery without I/O.
+
+use std::{
+    convert::Infallible,
+    future::{Future, pending},
+    sync::atomic::{AtomicUsize, Ordering},
+    task::{Context, Waker},
+};
+
+use sec::Secret;
+
+use super::{Client, Error};
+use crate::{
+    dialog::DialogConfig,
+    parse_message,
+    segments::hn::{Hnhbk3, Hnvsd1},
+    transport::Transport,
+};
+
+/// Encodes an independent synthetic PIN/TAN response with a request reference.
+fn frame(id: &str, number: u16, reference: u16, inner: &str) -> Vec<u8> {
+    let key = "HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:12345678:tester:V:0:0+0'";
+    let tail = format!(
+        "+300+{id}+{number}+{id}:{reference}'{key}HNVSD:999:1+@{}@{inner}'HNHBS:{}:1+{number}'",
+        inner.len(),
+        2 + inner.matches('\'').count()
+    );
+    format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes()
+}
+
+/// Checks that no business operation can continue a synchronization dialog.
+#[derive(Default)]
+struct Peer {
+    /// Number of requests observed, including a request without a reply.
+    count: AtomicUsize,
+    /// Misbinds the request reference on the final close.
+    stale: bool,
+    /// Replaces the first reply's inner message with bank feedback.
+    rejection: Option<&'static str>,
+    /// Suspends the first request after observing its bytes.
+    hang: bool,
+}
+
+impl Transport for Peer {
+    type Error = Infallible;
+    async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Infallible> {
+        let n = self.count.fetch_add(1, Ordering::Relaxed);
+        if self.hang {
+            return pending().await;
+        }
+        let (id, number, reply_id, jobs): (_, _, _, &[&str]) = match n {
+            0 => ("0", 1, "sync", &["HKIDN", "HKVVB", "HKSYN"]),
+            1 => ("sync", 2, "sync", &["HKEND"]),
+            2 => ("0", 1, "business", &["HKIDN", "HKVVB"]),
+            3 => ("business", 2, "business", &["HKEND"]),
+            _ => panic!("unexpected request after close"),
+        };
+        let outer = parse_message(bytes).expect("signed frame");
+        let h = outer[0].decode_as::<Hnhbk3>().expect("header");
+        assert_eq!((h.dialog_id.as_str(), h.message_number), (id, number));
+        let payload = outer[2].decode_as::<Hnvsd1>().expect("container");
+        let inner = parse_message(payload.data.reveal()).expect("inner message");
+        assert!(
+            inner[1..inner.len() - 1]
+                .iter()
+                .map(|s| s.seg_type())
+                .eq(jobs.iter().copied())
+        );
+        if n == 2 {
+            assert_eq!(inner[1].de(2, 0), Some(b"customer-system".as_slice()));
+        }
+        Ok(frame(
+            reply_id,
+            number,
+            if self.stale && n == 3 { 1 } else { number },
+            match n {
+                0 => self
+                    .rejection
+                    .unwrap_or("HIRMG:2:2+0010::OK'HISYN:3:4:5+customer-system'"),
+                2 => "HIRMG:2:2+0010::OK'",
+                _ => "HIRMG:2:2+0100::Closed'",
+            },
+        ))
+    }
+}
+
+/// Creates a new unsynchronized test client.
+fn client(peer: Peer) -> Client<Peer> {
+    Client::new(
+        peer,
+        DialogConfig {
+            bank_code: "12345678".into(),
+            user_id: "tester".into(),
+            pin: Secret::new("test".into()),
+            system_id: None,
+        },
+    )
+}
+
+#[tokio::test]
+async fn sync_then_reinitialize_and_refuse_stale_close() {
+    for stale in [false, true] {
+        let mut c = client(Peer {
+            stale,
+            ..Peer::default()
+        });
+        c.login().await.expect("synchronization and initialization");
+        assert_eq!(c.system_id(), Some("customer-system"));
+        assert_eq!(c.close().await.is_err(), stale);
+        assert!(matches!(c.close().await, Err(Error::State)));
+        assert!(matches!(c.login().await, Err(Error::State)));
+        assert_eq!(c.transport.count.load(Ordering::Relaxed), 4);
+    }
+}
+
+#[tokio::test]
+async fn bank_denial_preserves_codes_without_leaking_feedback() {
+    let mut c = client(Peer {
+        rejection: Some(
+            "HIRMG:2:2+9050::Rejected'HIRMS:3:2:3+9380::Private reason+3090::private-token'",
+        ),
+        ..Peer::default()
+    });
+    let err = c.login().await.expect_err("denied");
+    assert!(matches!(&err, Error::NotAllowed{codes} if codes == &["3090","9050","9380"]));
+    assert!(!format!("{err:?}").contains("private"));
+    assert!(matches!(c.login().await, Err(Error::State)));
+}
+
+#[tokio::test]
+async fn dropping_a_sent_request_does_not_enable_a_retry() {
+    let mut c = client(Peer {
+        hang: true,
+        ..Peer::default()
+    });
+    {
+        let mut login = std::pin::pin!(c.login());
+        assert!(
+            login
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    assert!(matches!(c.login().await, Err(Error::State)));
+    assert!(matches!(c.close().await, Err(Error::State)));
+    assert_eq!(c.transport.count.load(Ordering::Relaxed), 1);
+}

@@ -53,6 +53,8 @@ use crate::{
 
 /// Parsed responses from the bank.
 pub struct Responses {
+    /// Inner segments retained in wire order for parameter and TAN processing.
+    raw: Vec<ParsedSegment>,
     /// Global response codes from HIRMG.
     pub global_codes: Vec<ResponseCode>,
     /// Segments grouped by their reference field.
@@ -86,6 +88,60 @@ impl Responses {
         }
 
         R::Response::parse(&combined)
+    }
+
+    /// Returns decrypted segments in transmission order.
+    pub(crate) fn raw(&self) -> &[ParsedSegment] {
+        &self.raw
+    }
+
+    /// Removes the data and status associated with a single customer segment.
+    pub(crate) fn into_segments(mut self, reference: u16) -> ResponseSegments {
+        self.by_reference
+            .remove(&reference)
+            .unwrap_or_else(ResponseSegments::new)
+    }
+
+    /// Includes an unbound reply only when the job explicitly defines one.
+    pub(crate) fn into_job_segments(
+        mut self,
+        reference: u16,
+        job: &str,
+    ) -> Result<ResponseSegments, DialogError> {
+        if self.raw.iter().any(|s| {
+            !matches!(
+                s.seg_type(),
+                "HIRMG" | "HIRMS" | "HNSHK" | "HNSHA" | "HITAN"
+            ) && s.reference() != Some(reference)
+                && !(job == "HKSZT" && s.seg_type() == "HISZT" && s.reference().is_none())
+        }) {
+            return Err(DialogError::InconsistentFrame);
+        }
+        let unbound = std::mem::take(&mut self.unref_segments);
+        let mut segments = self.into_segments(reference);
+        if job == "HKSZT" {
+            segments
+                .data
+                .extend(unbound.into_iter().filter(|s| s.seg_type() == "HISZT"));
+        }
+        Ok(segments)
+    }
+
+    /// Rejects references outside the transmitted message.
+    pub(crate) fn validate_references(&self, references: &[u16]) -> Result<(), DialogError> {
+        if self.by_reference.keys().any(|r| !references.contains(r)) {
+            return Err(DialogError::InconsistentFrame);
+        }
+        Ok(())
+    }
+
+    /// Returns feedback with its originating reference, if any.
+    pub(crate) fn feedback(&self) -> impl Iterator<Item = (Option<u16>, &ResponseCode)> {
+        self.global_codes.iter().map(|c| (None, c)).chain(
+            self.by_reference
+                .iter()
+                .flat_map(|(r, s)| s.codes.iter().map(|c| (Some(*r), c))),
+        )
     }
 
     /// Returns all unreferenced segments (global data like BPD).
@@ -239,8 +295,8 @@ pub enum DialogError {
     #[error("invalid bank response: {0}")]
     InvalidEnvelope(#[source] DecodeError),
 
-    /// The declared message size or trailer number disagrees with the frame.
-    #[error("inconsistent message length or trailer number")]
+    /// Framing, security profile or request correlation is inconsistent.
+    #[error("inconsistent FinTS frame or response reference")]
     InconsistentFrame,
 
     /// The binary security container violates its declared schema.
@@ -307,6 +363,28 @@ impl Dialog {
         }
     }
 
+    /// Clears dialog-local state after discovery or synchronization.
+    pub(crate) fn restart(&mut self) {
+        self.dialog_id = "0".into();
+        self.sequencer = Sequencer::new();
+        self.sync_reference = None;
+    }
+
+    /// Returns the configured bank code for validating bank parameters.
+    pub(crate) fn bank_code(&self) -> &str {
+        &self.bank_code
+    }
+
+    /// Returns the configured user ID for validating user parameters.
+    pub(crate) fn user_id(&self) -> &str {
+        &self.user_id
+    }
+
+    /// Returns the identifier assigned to this dialog.
+    pub(crate) fn id(&self) -> &str {
+        &self.dialog_id
+    }
+
     /// Returns the current system ID, if known.
     pub fn system_id(&self) -> Option<&str> {
         self.system_id.as_deref()
@@ -332,30 +410,65 @@ impl Dialog {
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> Result<(Handle<InitRequest>, Secret<Message>), WriteError> {
-        let need_sync = self.system_id.is_none();
+        let mut msg = self.identification_builder(req)?;
+        let sync = self.append_sync(&mut msg)?;
+        let message = self.wrap(msg, rng, now)?;
+        self.sync_reference = sync;
+        let mut segment_nums = vec![3, 4];
+        segment_nums.extend(sync);
+        Ok((Handle::new(segment_nums), message))
+    }
 
+    /// Starts identification without appending any security or sync job.
+    pub(crate) fn identification_builder(
+        &self,
+        req: &InitRequest,
+    ) -> Result<MessageBuilder, WriteError> {
         let mut msg = MessageBuilder::new();
-        let seg_idn = msg.push(Hkidn2::new(
+        msg.push(Hkidn2::new(
             &self.bank_code,
             &self.user_id,
             self.system_id_str(),
         ))?;
-        let seg_vvb = msg.push(Hkvvb3::new(req.product_id(), req.product_version()))?;
-        let seg_syn = if need_sync {
-            Some(msg.push(Hksyn3::new_system_id())?)
-        } else {
-            None
-        };
+        msg.push(Hkvvb3::new(req.product_id(), req.product_version()))?;
+        Ok(msg)
+    }
 
-        let message = self.wrap(msg, rng, now)?;
-        self.sync_reference = seg_syn;
+    /// Appends system ID synchronization when no ID is available.
+    pub(crate) fn append_sync(&self, msg: &mut MessageBuilder) -> Result<Option<u16>, WriteError> {
+        self.system_id
+            .is_none()
+            .then(|| msg.push(Hksyn3::new_system_id()))
+            .transpose()
+    }
 
-        let mut segment_nums = vec![seg_idn, seg_vvb];
-        if let Some(n) = seg_syn {
-            segment_nums.push(n);
+    /// Adopts exactly one system ID bound to an authorized sync request.
+    pub(crate) fn accept_sync(
+        &mut self,
+        response: &Responses,
+        reference: u16,
+    ) -> Result<(), DialogError> {
+        let mut syncs = response
+            .raw()
+            .iter()
+            .filter(|s| s.seg_type() == Hisyn4::TYPE);
+        let s = syncs
+            .next()
+            .filter(|s| s.reference() == Some(reference))
+            .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
+        if syncs.next().is_some() {
+            return Err(DialogError::InconsistentFrame);
         }
-
-        Ok((Handle::new(segment_nums), message))
+        let sync = s
+            .decode_as::<Hisyn4>()
+            .map_err(DialogError::InvalidEnvelope)?;
+        match sync.data {
+            SyncData::SystemId(id) if id != "0" => {
+                self.system_id = Some(id);
+                Ok(())
+            }
+            _ => Err(DialogError::InconsistentFrame),
+        }
     }
 
     /// Wraps business segments in a complete FinTS message with security envelope.
@@ -369,6 +482,18 @@ impl Dialog {
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> Result<Secret<Message>, WriteError> {
+        self.wrap_with_auth(msg, rng, now, "999", None)
+    }
+
+    /// Signs an order using the negotiated PIN/TAN method.
+    pub(crate) fn wrap_with_auth<R: Rng>(
+        &self,
+        msg: MessageBuilder,
+        rng: &mut R,
+        now: &jiff::Zoned,
+        function: &str,
+        tan: Option<&str>,
+    ) -> Result<Secret<Message>, WriteError> {
         let datetime = now.datetime();
         let msg_num = u16::try_from(self.sequencer.message_number())
             .map_err(|_| WriteError::InvalidField("Nachrichtennummer"))?;
@@ -377,7 +502,7 @@ impl Dialog {
 
         // Inner: HNSHK(2) + business segments + HNSHA
         let mut inner = Vec::new();
-        let hnshk = Hnshk4::one_step(
+        let mut hnshk = Hnshk4::one_step(
             2,
             &security_reference,
             self.sequencer.security_ref_number,
@@ -386,17 +511,29 @@ impl Dialog {
             system_id,
             datetime,
         );
+        if function != "999" {
+            hnshk.inner.profile.version = 2;
+            hnshk.inner.function = function.into();
+        }
         hnshk.write_to(&mut MessageWriter::new(&mut inner))?;
         inner.extend(msg.payload);
 
         let hnsha_seg_num = msg.next_seg_num;
-        let hnsha = Hnsha2::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
+        let hnsha = match tan {
+            Some(tan) => {
+                Hnsha2::with_tan(hnsha_seg_num, &security_reference, self.pin.reveal(), tan)
+            }
+            None => Hnsha2::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal()),
+        };
         hnsha.write_to(&mut MessageWriter::new(&mut inner))?;
         let hnhbs_seg_num = hnsha_seg_num + 1;
 
         // Outer: HNVSK(998) + HNVSD(999, inner) + HNHBS
         let mut body = Vec::new();
-        let hnvsk = Hnvsk3::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
+        let mut hnvsk = Hnvsk3::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
+        if function != "999" {
+            hnvsk.inner.profile.version = 2;
+        }
         hnvsk.write_to(&mut MessageWriter::new(&mut body))?;
 
         let hnvsd = Hnvsd1::new(999, inner);
@@ -419,6 +556,15 @@ impl Dialog {
     /// Commits the IDs and advances the counters only after an accepted reply.
     /// Bank rejections remain available for inspection in [`Responses`].
     pub fn handle(&mut self, data: &[u8]) -> Result<Responses, DialogError> {
+        self.handle_profile(data, 1)
+    }
+
+    /// Checks the received PIN/TAN profile against the initiating signature.
+    pub(crate) fn handle_profile(
+        &mut self,
+        data: &[u8],
+        profile: u16,
+    ) -> Result<Responses, DialogError> {
         let outer_segments = parse_message(data)?;
 
         let header = outer_segments
@@ -435,6 +581,11 @@ impl Dialog {
             .map_err(DialogError::InvalidEnvelope)?;
         if header.message_size != data.len() as u64
             || header.message_number != trailer.message_number
+            || u32::from(header.message_number) != self.sequencer.message_number()
+            || (self.dialog_id != "0" && header.dialog_id != self.dialog_id)
+            || header.reference.as_ref().is_none_or(|r| {
+                r.dialog_id != header.dialog_id || r.message_number != header.message_number
+            })
         {
             return Err(DialogError::InconsistentFrame);
         }
@@ -443,6 +594,20 @@ impl Dialog {
             let container = payload
                 .decode_as::<Hnvsd1>()
                 .map_err(DialogError::InvalidContainer)?;
+            let [_, key, _, _] = outer_segments.as_slice() else {
+                return Err(DialogError::InconsistentFrame);
+            };
+            let key = key
+                .decode_as::<Hnvsk3>()
+                .map_err(DialogError::InvalidContainer)?;
+            if key.profile.method != "PIN"
+                || key.profile.version != u32::from(profile)
+                || key.function != "998"
+                || key.compression != "0"
+                || outer_segments[2].seg_type() != Hnvsd1::TYPE
+            {
+                return Err(DialogError::InconsistentFrame);
+            }
             parse_message(container.data.reveal())?
         } else if let [_, status, trailer] = outer_segments.as_slice()
             && status.seg_type() == Hirmg2::TYPE
@@ -454,23 +619,34 @@ impl Dialog {
             return Err(DialogError::MissingSegment("HNVSD"));
         };
 
+        if segments.len() > 995
+            || segments
+                .iter()
+                .enumerate()
+                .any(|(i, s)| usize::from(s.seg_num()) != i + 2)
+            || usize::from(outer_segments.last().expect("validated trailer").seg_num())
+                != segments.len() + 2
+        {
+            return Err(DialogError::InconsistentFrame);
+        }
         let mut global_codes = Vec::new();
         let mut by_reference: HashMap<u16, ResponseSegments> = HashMap::new();
         let mut unref_segments = Vec::new();
 
         // Process each segment
-        for seg in segments {
+        for seg in segments.iter().cloned() {
             match seg.seg_type() {
+                "HNVSK" | "HNVSD" | "HNHBK" | "HNHBS" => {
+                    return Err(DialogError::InconsistentFrame);
+                }
                 Hirmg2::TYPE => {
+                    if !global_codes.is_empty() {
+                        return Err(DialogError::InconsistentFrame);
+                    }
                     let feedback = seg
                         .decode_as::<Hirmg2>()
                         .map_err(DialogError::InvalidFeedback)?;
-                    global_codes.extend(
-                        feedback
-                            .entries
-                            .into_iter()
-                            .map(|entry| ResponseCode::from(entry.message)),
-                    );
+                    global_codes.extend(feedback.entries.into_iter().map(ResponseCode::from));
                 }
                 Hirms2::TYPE => {
                     let feedback = seg
@@ -479,12 +655,12 @@ impl Dialog {
                     let response = by_reference
                         .entry(feedback.reference)
                         .or_insert_with(ResponseSegments::new);
-                    response.codes.extend(
-                        feedback
-                            .entries
-                            .into_iter()
-                            .map(|entry| ResponseCode::from(entry.message)),
-                    );
+                    if !response.codes.is_empty() {
+                        return Err(DialogError::InconsistentFrame);
+                    }
+                    response
+                        .codes
+                        .extend(feedback.entries.into_iter().map(ResponseCode::from));
                 }
                 _ => {
                     // Data segment - store by reference
@@ -508,29 +684,25 @@ impl Dialog {
         if payload.is_none() && !global_error {
             return Err(DialogError::MissingSegment("HNVSD"));
         }
-        if !global_error && !by_reference.values().any(ResponseSegments::has_error) {
+        let accepted = !global_error && !by_reference.values().any(ResponseSegments::has_error);
+        let response = Responses {
+            raw: segments,
+            global_codes,
+            by_reference,
+            unref_segments,
+        };
+        if accepted {
+            if header.dialog_id == "0" {
+                return Err(DialogError::InconsistentFrame);
+            }
             if let Some(reference) = self.sync_reference {
-                let system_id = by_reference
-                    .get(&reference)
-                    .and_then(|segments| segments.find_segment(Hisyn4::TYPE))
-                    .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
-                let sync = system_id
-                    .decode_as::<Hisyn4>()
-                    .map_err(DialogError::InvalidEnvelope)?;
-                let SyncData::SystemId(id) = sync.data else {
-                    return Err(DialogError::MissingSegment("HISYN system ID"));
-                };
-                self.system_id = Some(id);
+                self.accept_sync(&response, reference)?;
                 self.sync_reference = None;
             }
             self.dialog_id = header.dialog_id;
             self.sequencer.advance();
         }
 
-        Ok(Responses {
-            global_codes,
-            by_reference,
-            unref_segments,
-        })
+        Ok(response)
     }
 }

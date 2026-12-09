@@ -1,0 +1,352 @@
+//! Single-authorization, same-dialog PIN/TAN process variant 2 (Security PIN/TAN B.4.2).
+//!
+//! [`integration::Authorization`] pins the security function for a dialog.
+//! Interactive methods require a single numeric or ASCII alphanumeric TAN;
+//! decoupled methods require explicitly advertised automatic polling. The
+//! client honors the bank's delays and caps status queries at the lesser of
+//! the bank's limit (if finite) and 20. The order itself is never retried.
+//!
+//! Hash-first, multi-signature, cross-dialog, manual-only and push flows are
+//! not implemented. Required medium selection, SMS billing account selection,
+//! and bidirectional reader answers are also unsupported. A bank correction
+//! or other unhandled warning cannot be accepted by supplying a TAN.
+
+pub(super) mod init;
+pub mod integration;
+mod reply;
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use reply::Reply;
+use sec::Secret;
+use thiserror::Error;
+
+use crate::{
+    dialog::MessageBuilder,
+    field::security::{
+        params::Method,
+        tan::{ChallengeDetails, OrderDetails, Process},
+    },
+    segments::{
+        DecodeError,
+        hk::{Hktan6, Hktan7},
+    },
+    wire::{ParsedSegment, writer::WriteError},
+};
+
+/// Rejects challenge feedback on a message sent without HKTAN.
+pub(crate) fn check_unchallenged(segments: &[ParsedSegment]) -> Result<(), AuthError> {
+    reply::check_unchallenged(segments)
+}
+
+/// Explains why authorization could not safely proceed. Never includes challenge data.
+#[derive(Debug, Error)]
+pub enum AuthError {
+    /// No permitted method meets the job requirements.
+    #[error("no permitted PIN/TAN method available")]
+    NoMethod,
+    /// A callback is needed to continue authorization.
+    #[error("no authorization handler available")]
+    HandlerUnavailable,
+    /// The caller declined or cancelled authorization.
+    #[error("authorization cancelled")]
+    Cancelled,
+    /// Bank parameters require an unimplemented mechanism.
+    #[error("unsupported PIN/TAN method: {0}")]
+    Unsupported(&'static str),
+    /// A required challenge or acknowledgment is absent, inconsistent or ambiguous.
+    #[error("inconsistent PIN/TAN response: {0}")]
+    Unexpected(&'static str),
+    /// A bank feedback code precludes the next step.
+    #[error("authorization stopped by bank feedback {0:04}")]
+    Feedback(u16),
+    /// The caller did not provide the advertised TAN format.
+    #[error("missing, unexpected or invalid TAN")]
+    InvalidTan,
+    /// The local or advertised query limit is exhausted.
+    #[error("decoupled status query limit reached")]
+    PollLimit,
+    /// A bank payload could not be decoded.
+    #[error("invalid authorization payload")]
+    Decode(#[source] DecodeError),
+    /// An authorization request could not be serialized.
+    #[error("cannot encode authorization request")]
+    Encode(#[source] WriteError),
+}
+
+/// Supported credential or status-query requirements.
+#[derive(Debug)]
+enum Mode {
+    /// TAN format and maximum length advertised by the bank.
+    Interactive { numeric: bool, length: usize },
+    /// Automatic polling with a finite bank and client budget.
+    Decoupled { limit: u16, first: u16, retry: u16 },
+}
+
+/// Tracks one original order and at most one bank order reference.
+#[derive(Debug)]
+pub(super) struct AuthFlow {
+    /// Negotiated HKTAN/HITAN version.
+    version: u16,
+    /// Advertised credential requirements.
+    mode: Mode,
+    /// Bound reference after the initial response.
+    reference: Option<Secret<String>>,
+    /// Number of already submitted status queries.
+    polls: u16,
+}
+
+/// Result of validating a whole bank response, including all feedback codes.
+#[derive(Debug)]
+pub(super) enum AuthOutcome {
+    /// No more authorization steps; business feedback must still be checked.
+    Complete,
+    /// The next message must contain only an authorization continuation.
+    Challenge(Pending),
+}
+
+/// Holds the display data and state needed to construct exactly one continuation.
+#[derive(Debug)]
+pub(super) struct Pending {
+    /// Validated process state.
+    flow: AuthFlow,
+    /// Bank-supplied challenge.
+    details: ChallengeDetails,
+}
+
+impl AuthFlow {
+    /// Selects the supported subset of one advertised method.
+    pub(super) fn new(version: u16, method: &Method) -> Result<Self, AuthError> {
+        if !matches!(version, 6 | 7) || method.process != 2 {
+            return Err(AuthError::Unsupported(
+                "requires variant 2 and HKTAN 6 or 7",
+            ));
+        }
+        if method.sms_account == 2
+            || (method.medium_name == 2 && !method.active_media.is_some_and(|n| n <= 1))
+            || method.hhd_answer
+        {
+            return Err(AuthError::Unsupported(
+                "requires SMS billing account, named medium or reader answer",
+            ));
+        }
+        let mode = match (method.scheme.as_deref(), &method.input, &method.polling) {
+            (Some("Decoupled"), None, Some(p)) if version == 7 && p.automated == Some(true) => {
+                Mode::Decoupled {
+                    limit: if p.limit == 0 { 20 } else { p.limit.min(20) },
+                    first: p.initial_delay,
+                    retry: p.retry_delay,
+                }
+            }
+            (Some("Decoupled" | "DecoupledPush"), _, _) => {
+                return Err(AuthError::Unsupported(
+                    "requires explicitly permitted automatic status queries",
+                ));
+            }
+            (_, Some(t), None) if matches!(t.format, 1 | 2) && t.length > 0 => Mode::Interactive {
+                numeric: t.format == 1,
+                length: usize::from(t.length),
+            },
+            _ => return Err(AuthError::Unsupported("unknown TAN input requirements")),
+        };
+        Ok(Self {
+            version,
+            mode,
+            reference: None,
+            polls: 0,
+        })
+    }
+
+    /// Appends process 4 after the segment being authorized, without a TAN.
+    pub(super) fn start(
+        &self,
+        builder: &mut MessageBuilder,
+        order_type: &str,
+    ) -> Result<u16, AuthError> {
+        self.push(
+            builder,
+            Process::Start,
+            OrderDetails {
+                order_type: Some(order_type.into()),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Appends one HKTAN using the pinned method version.
+    fn push(
+        &self,
+        builder: &mut MessageBuilder,
+        process: Process,
+        details: OrderDetails,
+    ) -> Result<u16, AuthError> {
+        match self.version {
+            6 => builder.push(Hktan6 { process, details }),
+            _ => builder.push(Hktan7 { process, details }),
+        }
+        .map_err(AuthError::Encode)
+    }
+
+    /// Checks the entire message before deciding whether to display anything or finish.
+    pub(super) fn receive(
+        mut self,
+        segments: &[ParsedSegment],
+        order_num: u16,
+        hktan_num: u16,
+    ) -> Result<AuthOutcome, AuthError> {
+        let Reply {
+            process,
+            mut details,
+            codes,
+        } = Reply::inspect(segments, self.version, order_num, hktan_num)?;
+        // Continuing can signify acceptance of a bank correction (B.4.2).
+        // Never ask for a TAN on warnings the handler cannot review.
+        if codes.paginated && ((self.reference.is_none() && !codes.exempt) || codes.pending) {
+            return Err(AuthError::Feedback(3040));
+        }
+        if codes.consumed && (self.reference.is_none() || codes.pending) {
+            return Err(AuthError::Unexpected(
+                "credential acknowledgment before authorization",
+            ));
+        }
+        let reference = details
+            .order_reference
+            .as_ref()
+            .ok_or(AuthError::Unexpected("missing order reference"))?;
+        let text = details.challenge.as_ref().map(|s| s.reveal().as_str());
+        if let Some(expected) = &self.reference {
+            if expected != reference {
+                return Err(AuthError::Unexpected("changed order reference"));
+            }
+            let status = matches!(self.mode, Mode::Decoupled { .. });
+            if codes.required
+                || codes.decoupled
+                || codes.exempt
+                || process
+                    != if status {
+                        Process::Status
+                    } else {
+                        Process::Submit
+                    }
+            {
+                return Err(AuthError::Unexpected("wrong continuation acknowledgment"));
+            }
+            if codes.pending && status {
+                if matches!(self.mode, Mode::Decoupled { limit, .. } if self.polls >= limit) {
+                    return Err(AuthError::PollLimit);
+                }
+                if text == Some("nochallenge") {
+                    details.challenge = None;
+                }
+                return Ok(AuthOutcome::Challenge(Pending {
+                    flow: self,
+                    details,
+                }));
+            }
+            if codes.pending
+                || !codes.positive
+                || details.hhd_uc.is_some()
+                || !matches!(text, None | Some("nochallenge"))
+            {
+                return Err(AuthError::Unexpected("not a terminal acknowledgment"));
+            }
+            return Ok(AuthOutcome::Complete);
+        }
+        if process != Process::Start || codes.pending {
+            return Err(AuthError::Unexpected("wrong initial process"));
+        }
+        if codes.exempt {
+            if codes.required
+                || codes.decoupled
+                || reference.reveal() != "noref"
+                || text != Some("nochallenge")
+                || details.hhd_uc.is_some()
+            {
+                return Err(AuthError::Unexpected("invalid exemption"));
+            }
+            return Ok(AuthOutcome::Complete);
+        }
+        if reference.reveal() == "noref"
+            || text.is_none_or(|s| s == "nochallenge" || s.trim().is_empty())
+            || codes.decoupled != matches!(self.mode, Mode::Decoupled { .. })
+            || !(codes.decoupled || codes.required)
+        {
+            return Err(AuthError::Unexpected("challenge and feedback disagree"));
+        }
+        self.reference = Some(reference.clone());
+        Ok(AuthOutcome::Challenge(Pending {
+            flow: self,
+            details,
+        }))
+    }
+}
+
+/// Next flow, HKTAN segment number, and TAN for the signature trailer only.
+type Continuation = (AuthFlow, u16, Option<Secret<String>>);
+
+impl Pending {
+    /// Returns protected display data without rendering bank-provided markup.
+    pub(super) fn details(&self) -> &ChallengeDetails {
+        &self.details
+    }
+    /// Returns whether approval happens on a separate channel.
+    pub(super) fn decoupled(&self) -> bool {
+        matches!(self.flow.mode, Mode::Decoupled { .. })
+    }
+    /// Returns the minimum time the caller must wait before sending this query.
+    pub(super) fn delay(&self) -> Duration {
+        Duration::from_secs(match self.flow.mode {
+            Mode::Decoupled { first, retry, .. } => {
+                u64::from(if self.flow.polls == 0 { first } else { retry })
+            }
+            _ => 0,
+        })
+    }
+    /// Builds a standalone process 2 or S and never replays the original order.
+    pub(super) fn resume(
+        mut self,
+        builder: &mut MessageBuilder,
+        tan: Option<Secret<String>>,
+    ) -> Result<Continuation, AuthError> {
+        let process = match self.flow.mode {
+            Mode::Interactive { numeric, length } => {
+                let value = tan.as_ref().ok_or(AuthError::InvalidTan)?.reveal();
+                if value.is_empty()
+                    || value.len() > length
+                    || !value.bytes().all(|b| {
+                        if numeric {
+                            b.is_ascii_digit()
+                        } else {
+                            b.is_ascii_alphanumeric()
+                        }
+                    })
+                {
+                    return Err(AuthError::InvalidTan);
+                }
+                Process::Submit
+            }
+            Mode::Decoupled { limit, .. } => {
+                if tan.is_some() {
+                    return Err(AuthError::InvalidTan);
+                }
+                if self.flow.polls >= limit {
+                    return Err(AuthError::PollLimit);
+                }
+                self.flow.polls += 1;
+                Process::Status
+            }
+        };
+        let n = self.flow.push(
+            builder,
+            process,
+            OrderDetails {
+                order_reference: self.flow.reference.clone(),
+                further_tan: Some(false),
+                ..Default::default()
+            },
+        )?;
+        Ok((self.flow, n, tan))
+    }
+}

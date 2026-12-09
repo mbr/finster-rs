@@ -3,7 +3,10 @@
 use std::marker::PhantomData;
 
 use super::DialogError;
-use crate::{field::administration::feedback::FeedbackMessage, wire::ParsedSegment};
+use crate::{
+    field::administration::feedback::{FeedbackEntry, FeedbackMessage},
+    wire::ParsedSegment,
+};
 
 /// Severity level of a response code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,12 +35,23 @@ impl Severity {
 }
 
 /// A response code from HIRMG or HIRMS.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ResponseCode {
     /// Bank code and its display-safe text or protected credential.
     pub message: FeedbackMessage,
+    /// Positional feedback parameters, including continuation tokens.
+    pub parameters: Vec<String>,
     /// Severity level derived from the code.
     pub severity: Severity,
+}
+
+impl std::fmt::Debug for ResponseCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResponseCode")
+            .field("message", &self.message)
+            .field("severity", &self.severity)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ResponseCode {
@@ -46,16 +60,28 @@ impl ResponseCode {
         FeedbackMessage::new(code, text).into()
     }
 
-    /// Returns true if this is an error code (9xxx).
+    /// Includes both error-class feedback and an explicit failed-order warning.
     pub fn is_error(&self) -> bool {
-        self.severity == Severity::Error
+        self.severity == Severity::Error || self.message.code() == "3001"
     }
 }
 
 impl From<FeedbackMessage> for ResponseCode {
     fn from(message: FeedbackMessage) -> Self {
         let severity = Severity::from_code(message.code()).unwrap_or(Severity::Error);
-        Self { message, severity }
+        Self {
+            message,
+            severity,
+            parameters: Vec::new(),
+        }
+    }
+}
+
+impl From<FeedbackEntry> for ResponseCode {
+    fn from(entry: FeedbackEntry) -> Self {
+        let mut code = Self::from(entry.message);
+        code.parameters = entry.parameters;
+        code
     }
 }
 
