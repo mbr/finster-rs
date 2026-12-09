@@ -12,9 +12,9 @@
 //!
 //! Raw elements contain payload bytes, not their original text/binary notation.
 //! Use the original input for signature verification (C.2), not reserialized bytes.
-//! Use [`writer::WireText`] for outbound FinTS text and [`writer::DegWriter::de_binary`]
-//! for transparent data (B.3.4). The read-side binary size cap is a local resource
-//! limit, not the bank's negotiated maximum message size.
+//! Use [`writer::MessageWriter::write_payload`] to append a typed segment.
+//! The read-side binary size cap is a local resource limit, not the bank's
+//! negotiated maximum message size.
 
 use thiserror::Error;
 

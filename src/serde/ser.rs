@@ -6,7 +6,7 @@ use ::serde::ser::{
 };
 
 use super::Error;
-use crate::wire::writer::{WireText, WriteDe, write_binary};
+use crate::wire::writer::{WireText, write_binary};
 
 /// Encodes one body, including group separators but no header or terminator.
 ///
@@ -157,7 +157,7 @@ impl Serializer for Encoder<'_> {
         }
         WireText::an(value)
             .map_err(|_| Error::Invalid("invalid FinTS text"))?
-            .write_de(self.element());
+            .write_escaped(self.element());
         Ok(())
     }
 
@@ -329,7 +329,7 @@ impl Serializer for Physical<'_> {
         }
         WireText::txt_untrimmed(s)
             .map_err(|_| Error::Invalid("invalid FinTS text"))?
-            .write_de(self.out);
+            .write_escaped(self.out);
         Ok(())
     }
     fn serialize_unit(self) -> Result<(), Error> {

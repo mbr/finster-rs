@@ -1,9 +1,6 @@
 //! Tests for wire format parsing and serialization.
 
-use super::{
-    ParseError, ParsedSegment, RawDe, RawSegment, parse_segments, serialize_segments,
-    writer::MessageWriter,
-};
+use super::{ParseError, ParsedSegment, RawDe, RawSegment, parse_segments, serialize_segments};
 
 #[test]
 fn parses_simple_segment() {
@@ -160,19 +157,6 @@ fn serialize_escapes_metacharacters() {
     let encoded = serialize_segments(&segments);
     assert_eq!(encoded, b"a?+b?:c?'d??e?@1?@x'");
     assert_eq!(parse_segments(&encoded).expect("valid wire data"), segments);
-}
-
-/// Distinguishes literal binary markers in text from markers in binary payloads.
-#[test]
-fn typed_writer_escapes_text_only() {
-    let mut out = Vec::new();
-    MessageWriter::new(&mut out)
-        .segment("HKIDN", 1, 1)
-        .expect("valid header")
-        .deg()
-        .de(b"@1@x".as_slice())
-        .de_binary(b"@1@x");
-    assert_eq!(out, b"HKIDN:1:1+?@1?@x:@4@@1@x'");
 }
 
 #[test]

@@ -1,9 +1,6 @@
-//! Type-safe writers for constructing FinTS wire format messages.
-//!
-//! Pass [`WireText::an`] or [`WireText::txt`] values to [`DegWriter::de`] for
-//! Unicode input. Byte slices passed to `de` are already wire encoded: they
-//! are escaped but not transcoded or trimmed. Use [`DegWriter::de_binary`] for
-//! binary data, including nested messages.
+//! Writes complete FinTS segments from typed payloads.
+
+use crate::segments::{SegmentPayload, accepts_header};
 
 /// Errors constructing a wire message. Never includes the input (it may be a PIN).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -72,53 +69,12 @@ impl<'a> WireText<'a> {
             Err(WriteError::InvalidCharacter)
         }
     }
-}
 
-/// Trait for types that can be written as a data element.
-pub trait WriteDe {
-    /// Writes this value as a data element to the output buffer.
-    ///
-    /// The implementation should write escaped content (no `@NNN@` prefix).
-    fn write_de(&self, out: &mut Vec<u8>);
-}
-
-/// Trait for types that can be written as a data element group.
-pub trait WriteDeg {
-    /// Writes this value as a DEG using the provided writer.
-    fn write_deg(&self, deg: &mut DegWriter) -> Result<(), WriteError>;
-}
-
-impl WriteDe for u16 {
-    fn write_de(&self, out: &mut Vec<u8>) {
-        let mut buf = itoa::Buffer::new();
-        out.extend_from_slice(buf.format(*self).as_bytes());
-    }
-}
-
-impl WriteDe for u32 {
-    fn write_de(&self, out: &mut Vec<u8>) {
-        let mut buf = itoa::Buffer::new();
-        out.extend_from_slice(buf.format(*self).as_bytes());
-    }
-}
-
-impl WriteDe for WireText<'_> {
-    fn write_de(&self, out: &mut Vec<u8>) {
+    /// Appends validated text as escaped Latin-1 bytes.
+    pub(crate) fn write_escaped(self, out: &mut Vec<u8>) {
         for c in self.0.chars() {
             write_escaped_byte(c as u8, out);
         }
-    }
-}
-
-impl WriteDe for [u8] {
-    fn write_de(&self, out: &mut Vec<u8>) {
-        write_escaped(self, out);
-    }
-}
-
-impl<T: WriteDe + ?Sized> WriteDe for &T {
-    fn write_de(&self, out: &mut Vec<u8>) {
-        (*self).write_de(out);
     }
 }
 
@@ -146,10 +102,7 @@ pub(crate) fn write_binary(data: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(data);
 }
 
-/// Writer for constructing FinTS messages.
-///
-/// Use [`Self::write_payload`] to append a typed segment. For low-level
-/// encoding, obtain a [`SegmentWriter`] via [`Self::segment`].
+/// Appends complete typed segments to a message buffer.
 pub struct MessageWriter<'a> {
     out: &'a mut Vec<u8>,
 }
@@ -160,80 +113,36 @@ impl<'a> MessageWriter<'a> {
         Self { out }
     }
 
-    /// Starts a new segment with the given header.
-    ///
-    /// The segment is terminated automatically when the returned [`SegmentWriter`] is dropped.
-    pub fn segment(
-        &mut self,
-        seg_type: &str,
-        seg_num: u16,
-        version: u16,
-    ) -> Result<SegmentWriter<'_>, WriteError> {
-        self.start_segment(seg_type, seg_num, version, None)
-    }
-
-    /// Starts a bank response segment referencing a customer segment (B.5.1).
-    pub fn segment_with_reference(
-        &mut self,
-        seg_type: &str,
-        seg_num: u16,
-        version: u16,
-        reference: u16,
-    ) -> Result<SegmentWriter<'_>, WriteError> {
-        self.start_segment(seg_type, seg_num, version, Some(reference))
-    }
-
-    /// Writes a validated header before opening the segment body.
-    fn start_segment(
-        &mut self,
-        seg_type: &str,
-        seg_num: u16,
-        version: u16,
-        reference: Option<u16>,
-    ) -> Result<SegmentWriter<'_>, WriteError> {
-        super::validate_segment_header(seg_type, seg_num, version, reference)
-            .map_err(|_| WriteError::InvalidHeader)?;
-        WireText::an(seg_type)?.write_de(self.out);
-        self.out.push(b':');
-        let mut buf = itoa::Buffer::new();
-        self.out.extend_from_slice(buf.format(seg_num).as_bytes());
-        self.out.push(b':');
-        self.out.extend_from_slice(buf.format(version).as_bytes());
-        if let Some(reference) = reference {
-            self.out.push(b':');
-            self.out.extend_from_slice(buf.format(reference).as_bytes());
-        }
-        Ok(SegmentWriter { out: self.out })
-    }
-
     /// Appends a typed Serde payload under its layout's validated header.
     ///
     /// A reference, when required, is supplied by the caller. An encoding
     /// error leaves previously written segments untouched.
-    pub fn write_payload<T: crate::segments::SegmentPayload>(
+    pub fn write_payload<T: SegmentPayload>(
         &mut self,
         number: u16,
         reference: Option<u16>,
         payload: &T,
     ) -> Result<(), WriteError> {
-        if !crate::segments::accepts_header::<T>(number, reference)
-            || !payload.matches_header(number, reference)
-        {
+        if !accepts_header::<T>(number, reference) || !payload.matches_header(number, reference) {
             return Err(WriteError::InvalidHeader);
         }
-        let start = self.out.len();
-        let segment = self.start_segment(T::TYPE, number, T::VERSION, reference)?;
-        match crate::serde::ser::to_body(payload) {
-            Ok(body) => {
-                segment.out.extend_from_slice(&body);
-                Ok(())
-            }
-            Err(error) => {
-                drop(segment);
-                self.out.truncate(start);
-                Err(WriteError::Payload(error))
-            }
+        super::validate_segment_header(T::TYPE, number, T::VERSION, reference)
+            .map_err(|_| WriteError::InvalidHeader)?;
+        let id = WireText::an(T::TYPE)?;
+        let body = crate::serde::ser::to_body(payload).map_err(WriteError::Payload)?;
+
+        id.write_escaped(self.out);
+        let mut buf = itoa::Buffer::new();
+        for field in [Some(number), Some(T::VERSION), reference]
+            .into_iter()
+            .flatten()
+        {
+            self.out.push(b':');
+            self.out.extend_from_slice(buf.format(field).as_bytes());
         }
+        self.out.extend_from_slice(&body);
+        self.out.push(b'\'');
+        Ok(())
     }
 
     /// Returns the underlying buffer.
@@ -242,72 +151,11 @@ impl<'a> MessageWriter<'a> {
     }
 }
 
-/// Writer for a single segment.
-///
-/// Obtained from [`MessageWriter::segment()`]. Automatically writes the segment terminator
-/// (`'`) when dropped.
-pub struct SegmentWriter<'a> {
-    out: &'a mut Vec<u8>,
-}
-
-impl<'a> SegmentWriter<'a> {
-    /// Starts a new data element group.
-    ///
-    /// Write data elements via the returned [`DegWriter`].
-    pub fn deg(&mut self) -> DegWriter<'_> {
-        self.out.push(b'+');
-        DegWriter {
-            out: self.out,
-            de_count: 0,
-        }
-    }
-
-    /// Writes a complete DEG using a [`WriteDeg`] implementor.
-    pub fn write_deg<T: WriteDeg>(&mut self, value: &T) -> Result<(), WriteError> {
-        value.write_deg(&mut self.deg())
-    }
-}
-
-impl Drop for SegmentWriter<'_> {
-    fn drop(&mut self) {
-        self.out.push(b'\'');
-    }
-}
-
-/// Writer for a data element group.
-///
-/// Obtained from [`SegmentWriter::deg()`]. Handles `:` separators between data elements
-/// automatically.
-pub struct DegWriter<'a> {
-    out: &'a mut Vec<u8>,
-    de_count: usize,
-}
-
-impl<'a> DegWriter<'a> {
-    /// Writes a data element using the [`WriteDe`] trait.
-    pub fn de<T: WriteDe>(&mut self, value: T) -> &mut Self {
-        if self.de_count > 0 {
-            self.out.push(b':');
-        }
-        value.write_de(self.out);
-        self.de_count += 1;
-        self
-    }
-
-    /// Writes a data element in binary format (`@NNN@...`).
-    pub fn de_binary(&mut self, data: &[u8]) -> &mut Self {
-        if self.de_count > 0 {
-            self.out.push(b':');
-        }
-        write_binary(data, self.out);
-        self.de_count += 1;
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{MessageWriter, WireText, WriteDe, WriteError};
+    use serde::{Deserialize, Serialize};
+
+    use super::{MessageWriter, SegmentPayload, WireText, WriteError};
 
     /// Checks every Latin-1 character against the common I.3 repertoire.
     #[test]
@@ -321,7 +169,7 @@ mod tests {
             assert_eq!(encoded.is_ok(), valid || multiline);
             if let Ok(value) = encoded {
                 let mut out = Vec::new();
-                value.write_de(&mut out);
+                value.write_escaped(&mut out);
                 if b"+:'?@".contains(&b) {
                     assert_eq!(out, [b'a', b'?', b, b'z']);
                 } else {
@@ -337,69 +185,28 @@ mod tests {
         }
     }
 
-    /// Only Unicode text is trimmed and transcoded; binary is length-delimited.
-    #[test]
-    fn referenced_header_and_mixed_wire_fields() {
-        let mut bytes = Vec::new();
-        let mut msg = MessageWriter::new(&mut bytes);
-        msg.segment_with_reference("HIRMS", 2, 2, 999)
-            .expect("valid reference")
-            .deg()
-            .de(WireText::an("  M\u{fc}nchen  ").expect("valid an"))
-            .de(WireText::txt("\r\n").expect("valid txt"))
-            .de(b" \xff+ ".as_slice())
-            .de_binary(b" \0\xff?+' ");
-        assert_eq!(
-            bytes,
-            b"HIRMS:2:2:999+M\xfcnchen:\r\n: \xff?+ :@7@ \0\xff?+' '"
-        );
+    /// A referenced payload with a Latin-1 identifier containing a delimiter.
+    #[derive(Deserialize, Serialize)]
+    struct Reply;
+
+    impl SegmentPayload for Reply {
+        const TYPE: &'static str = "HI\u{dc}:AB";
+        const VERSION: u16 = 1;
     }
 
-    /// HIKIM has a trimmed subject but must retain outer spaces in its body.
     #[test]
-    fn bank_free_text_preserves_spaces() {
+    fn writes_escaped_header_and_rejects_invalid_numbers_atomically() {
         let mut bytes = Vec::new();
-        let mut msg = MessageWriter::new(&mut bytes);
-        let mut seg = msg.segment("HIKIM", 2, 2).expect("valid header");
-        seg.deg()
-            .de(WireText::an("  Info ").expect("valid subject"));
-        seg.deg()
-            .de(WireText::txt_untrimmed("  Gr\u{fc}\u{df}e+\r\n ").expect("valid free text"));
-        drop(seg);
-        assert_eq!(bytes, b"HIKIM:2:2+Info+  Gr\xfc\xdfe?+\r\n '");
-        assert!(matches!(
-            WireText::txt_untrimmed(" \u{20ac} "),
-            Err(WriteError::InvalidCharacter)
-        ));
-    }
-
-    /// Header identifiers use the same encoding and escaping as other `an` fields.
-    #[test]
-    fn writes_latin1_and_syntax_in_header_identifier() {
-        let mut bytes = Vec::new();
-        MessageWriter::new(&mut bytes)
-            .segment("HI\u{dc}:AB", 2, 1)
-            .expect("six wire characters");
-        assert_eq!(bytes, b"HI\xdc?:AB:2:1'");
-    }
-
-    /// Invalid headers must leave the preceding message untouched.
-    #[test]
-    fn header_validation_precedes_output() {
-        let mut bytes = b"prefix".to_vec();
-        let mut msg = MessageWriter::new(&mut bytes);
-        for (kind, number, version, reference) in [
-            ("HILONG7", 2, 1, 1),
-            ("HIRMS", 0, 1, 1),
-            ("HIRMS", 2, 1000, 1),
-            ("HIRMS", 2, 2, 0),
-            ("HIRMS", 2, 2, 1000),
-        ] {
-            assert!(matches!(
-                msg.segment_with_reference(kind, number, version, reference),
+        let mut writer = MessageWriter::new(&mut bytes);
+        writer
+            .write_payload(2, Some(999), &Reply)
+            .expect("valid header");
+        for (number, reference) in [(0, 1), (1000, 1), (2, 0), (2, 1000)] {
+            assert_eq!(
+                writer.write_payload(number, Some(reference), &Reply),
                 Err(WriteError::InvalidHeader)
-            ));
+            );
         }
-        assert_eq!(bytes, b"prefix");
+        assert_eq!(bytes, b"HI\xdc?:AB:2:1:999'");
     }
 }
