@@ -1,14 +1,10 @@
 //! Single-segment fixtures for Formals B.5.2, B.5.3 and C.8.2.2.
 
 use finster::{
-    administration::envelope::{
-        EnvelopeError, MessageHeader, MessageReference, MessageTrailer, SyncData, SyncResponse,
-    },
+    administration::envelope::{EnvelopeError, Hisyn4, Hnhbk3, Hnhbs1, MessageReference, SyncData},
     parse_message,
-    wire::{
-        ParsedSegment,
-        writer::{MessageWriter, WriteError},
-    },
+    segments::{DecodePayload, Segment},
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 
 /// Parses a fixture without constructing it through the typed codec.
@@ -19,38 +15,38 @@ fn segment(wire: &[u8]) -> ParsedSegment {
         .expect("fixture segment")
 }
 
-/// Compares both codec directions against independent wire and typed values.
-fn fixture<T>(
-    wire: &[u8],
-    value: T,
-    write: fn(&T, &mut MessageWriter<'_>) -> Result<(), WriteError>,
-) where
-    T: for<'a> TryFrom<&'a ParsedSegment, Error = EnvelopeError> + std::fmt::Debug + PartialEq,
+/// Checks a complete message boundary in both directions.
+fn boundary<T>(wire: &[u8], number: u16, value: T)
+where
+    T: DecodePayload<Error = EnvelopeError> + std::fmt::Debug + PartialEq,
 {
     assert_eq!(
-        T::try_from(&segment(wire)).expect("valid typed segment"),
+        segment(wire).decode_as::<T>().expect("valid typed segment"),
         value
     );
     let mut bytes = Vec::new();
-    write(&value, &mut MessageWriter::new(&mut bytes)).expect("valid typed value");
+    Segment::new(number, value)
+        .write_to(&mut MessageWriter::new(&mut bytes))
+        .expect("valid message boundary");
     assert_eq!(bytes, wire);
 }
 
 #[test]
 fn header_and_trailer_fixtures() {
-    fixture(
+    boundary(
         b"HNHBK:1:3+000000000323+300+0+1'",
-        MessageHeader {
+        1,
+        Hnhbk3 {
             message_size: 323,
             dialog_id: "0".into(),
             message_number: 1,
             reference: None,
         },
-        MessageHeader::write_to,
     );
-    fixture(
+    boundary(
         b"HNHBK:1:3+000000000319+300+4711+3+4711:3'",
-        MessageHeader {
+        1,
+        Hnhbk3 {
             message_size: 319,
             dialog_id: "4711".into(),
             message_number: 3,
@@ -59,16 +55,8 @@ fn header_and_trailer_fixtures() {
                 message_number: 3,
             }),
         },
-        MessageHeader::write_to,
     );
-    fixture(
-        b"HNHBS:5:1+3'",
-        MessageTrailer {
-            segment_number: 5,
-            message_number: 3,
-        },
-        MessageTrailer::write_to,
-    );
+    boundary(b"HNHBS:5:1+3'", 5, Hnhbs1 { message_number: 3 });
 }
 
 #[test]
@@ -94,15 +82,22 @@ fn distinct_sync_modes_preserve_field_positions() {
             },
         ),
     ] {
-        fixture(
-            wire,
-            SyncResponse {
-                segment_number: 10,
-                reference: 8,
-                data,
-            },
-            SyncResponse::write_to,
+        let reply = Hisyn4 {
+            segment_number: 10,
+            reference: 8,
+            data,
+        };
+        assert_eq!(
+            segment(wire)
+                .decode_as::<Hisyn4>()
+                .expect("valid synchronization reply"),
+            reply
         );
+        let mut bytes = Vec::new();
+        reply
+            .write_to(&mut MessageWriter::new(&mut bytes))
+            .expect("write synchronization reply");
+        assert_eq!(bytes, wire);
     }
 }
 
@@ -120,7 +115,7 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HNHBK:1:3+000000000100+300+0+1+4711:1:2'",
         b"HNHBK:1:3+000000000100+300+0+1+4711:1+extra'",
     ] {
-        assert!(MessageHeader::try_from(&segment(wire)).is_err(), "{wire:?}");
+        assert!(segment(wire).decode_as::<Hnhbk3>().is_err(), "{wire:?}");
     }
     for wire in [
         &b"HNHBS:2:2+1'"[..],
@@ -130,10 +125,7 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HNHBS:2:1+1:2'",
         b"HNHBS:2:1+1+'",
     ] {
-        assert!(
-            MessageTrailer::try_from(&segment(wire)).is_err(),
-            "{wire:?}"
-        );
+        assert!(segment(wire).decode_as::<Hnhbs1>().is_err(), "{wire:?}");
     }
     for wire in [
         &b"HISYN:3:3:8+id'"[..],
@@ -148,7 +140,7 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
         b"HISYN:3:4:8+++1+-1'",
         b"HISYN:3:4:8+++1+2+'",
     ] {
-        assert!(SyncResponse::try_from(&segment(wire)).is_err(), "{wire:?}");
+        assert!(segment(wire).decode_as::<Hisyn4>().is_err(), "{wire:?}");
     }
 }
 
@@ -156,26 +148,26 @@ fn rejects_wrong_version_reference_shape_and_lexical_formats() {
 fn unrepresentable_values_do_not_append_partial_segments() {
     let mut out = b"prefix".to_vec();
     let mut msg = MessageWriter::new(&mut out);
-    let mut header = MessageHeader {
-        message_size: 1_000_000_000_000,
-        dialog_id: "ok".into(),
-        message_number: 1,
-        reference: None,
-    };
+    let mut header = Segment::new(
+        1,
+        Hnhbk3 {
+            message_size: 1_000_000_000_000,
+            dialog_id: "ok".into(),
+            message_number: 1,
+            reference: None,
+        },
+    );
     assert!(header.write_to(&mut msg).is_err());
-    header.message_size = 100;
-    header.reference = Some(MessageReference {
+    header.inner.message_size = 100;
+    header.inner.reference = Some(MessageReference {
         dialog_id: "bad\nID".into(),
         message_number: 1,
     });
     assert!(header.write_to(&mut msg).is_err());
     assert!(
-        MessageTrailer {
-            segment_number: 2,
-            message_number: 0
-        }
-        .write_to(&mut msg)
-        .is_err()
+        Segment::new(2, Hnhbs1 { message_number: 0 })
+            .write_to(&mut msg)
+            .is_err()
     );
     for data in [
         SyncData::SystemId("x".repeat(31)),
@@ -186,7 +178,7 @@ fn unrepresentable_values_do_not_append_partial_segments() {
         },
     ] {
         assert!(
-            SyncResponse {
+            Hisyn4 {
                 segment_number: 3,
                 reference: 2,
                 data

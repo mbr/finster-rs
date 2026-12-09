@@ -4,10 +4,13 @@ use finster::{
     field::job::{JobParameters, SecurityClass},
     parse_message,
     security::{
-        Body, SecurityError,
-        pintan::{Payload, PinOperation, decode, generator, sync, usage},
-        try_decode,
+        SecurityError,
+        pintan::{
+            Hipaes1, Hipsas1, Hipsps1, Hitaus1, Hitaus2, Hitaus3, Hitaz1, Hitaz2, Hitazs1, Hitazs2,
+            Hitsys1, Hkpae1, Hkpsa1, Hkpsp1, Hktau1, Hktau2, Hktau3, Hktaz1, Hktaz2, Hktsy1,
+        },
     },
+    segments::{DecodeError, DecodePayload, Segment},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
@@ -25,155 +28,136 @@ fn segment(bytes: &[u8]) -> ParsedSegment {
 fn pin_orders() {
     let mut bytes = vec![];
     let mut msg = MessageWriter::new(&mut bytes);
-    Payload::ChangePin(Some(Secret::new("x+y:z?ä".into())))
-        .write_to(3, None, &mut msg)
-        .expect("PIN change");
-    Payload::ChangePin(None)
-        .write_to(4, None, &mut msg)
+    Segment::new(
+        3,
+        Hkpae1 {
+            pin: Some(Secret::new("x+y:z?ä".into())),
+        },
+    )
+    .write_to(&mut msg)
+    .expect("PIN change");
+    Segment::new(4, Hkpae1 { pin: None })
+        .write_to(&mut msg)
         .expect("omitted PIN");
-    Payload::LockPin.write_to(5, None, &mut msg).expect("lock");
-    Payload::UnlockPin
-        .write_to(6, None, &mut msg)
-        .expect("unlock");
+    Segment::new(5, Hkpsp1).write_to(&mut msg).expect("lock");
+    Segment::new(6, Hkpsa1).write_to(&mut msg).expect("unlock");
     let fixture = b"HKPAE:3:1+x?+y?:z??\xe4'HKPAE:4:1'HKPSP:5:1'HKPSA:6:1'";
     assert_eq!(bytes, fixture);
     let segments = parse_message(fixture).expect("orders");
+    let change = segments[0].decode_as::<Hkpae1>().expect("PIN change");
+    assert_eq!(change.pin.expect("replacement PIN").reveal(), "x+y:z?ä");
     assert!(
-        matches!(decode(&segments[0]), Ok(Payload::ChangePin(Some(pin))) if pin.reveal() == "x+y:z?ä")
+        segments[1]
+            .decode_as::<Hkpae1>()
+            .expect("omitted PIN")
+            .pin
+            .is_none()
     );
-    assert!(matches!(decode(&segments[1]), Ok(Payload::ChangePin(None))));
-    assert!(matches!(decode(&segments[2]), Ok(Payload::LockPin)));
-    assert!(matches!(decode(&segments[3]), Ok(Payload::UnlockPin)));
+    assert!(
+        segment(b"HKPAE:1:1+'")
+            .decode_as::<Hkpae1>()
+            .expect("empty group")
+            .pin
+            .is_none()
+    );
+}
+
+/// Checks reference requirements, exact identity and serialization for a payload.
+fn check<T: DecodePayload<Error = SecurityError>>(body: &str, reference: Option<u16>) {
+    let kind = T::TYPE;
+    let version = T::VERSION;
+    let with_reference = format!("{kind}:3:{version}:2{body}'");
+    let without_reference = format!("{kind}:3:{version}{body}'");
+    let (fixture, invalid) = if reference.is_some() {
+        (with_reference, without_reference)
+    } else {
+        (without_reference, with_reference)
+    };
+    let parsed = segment(fixture.as_bytes());
+    let value = parsed.decode_as::<T>().expect("valid body");
+    let invalid = segment(invalid.as_bytes());
     assert!(matches!(
-        decode(&segment(b"HKPAE:1:1+'")),
-        Ok(Payload::ChangePin(None))
+        invalid.decode_as::<T>(),
+        Err(DecodeError::Payload(SecurityError::Field(
+            "segment reference"
+        )))
     ));
-}
-
-/// Verifies each parameter identifier, its numeric limits, and its reference.
-#[test]
-fn pin_parameters() {
-    let header =
-        JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation).expect("valid limits");
-    for (op, fixture) in [
-        (PinOperation::Change, b"HIPAES:4:1:2+999+3+4'"),
-        (PinOperation::Lock, b"HIPSPS:4:1:2+999+3+4'"),
-        (PinOperation::Unlock, b"HIPSAS:4:1:2+999+3+4'"),
-    ] {
-        let mut bytes = vec![];
-        Payload::PinParameters(op, header)
-            .write_to(4, Some(2), &mut MessageWriter::new(&mut bytes))
-            .expect("write parameters");
-        assert_eq!(&bytes, fixture);
-        assert!(
-            matches!(decode(&segment(fixture)), Ok(Payload::PinParameters(operation, fields)) if operation == op && fields == header)
-        );
+    for wrong in [format!("{kind}:3:99'"), format!("HKXYZ:3:{version}'")] {
+        assert!(matches!(
+            segment(wrong.as_bytes()).decode_as::<T>(),
+            Err(DecodeError::WrongLayout { .. })
+        ));
     }
-}
-
-/// Checks the format table's reference requirement in both codec directions.
-#[test]
-fn security_dispatch_matches_the_wire_catalog() {
-    for (kind, versions, reference, body) in [
-        ("HKPAE", 1..=1, None, "+new"),
-        ("HKPSP", 1..=1, None, ""),
-        ("HKPSA", 1..=1, None, ""),
-        ("HIPAES", 1..=1, Some(2), "+1+1+1"),
-        ("HIPSPS", 1..=1, Some(2), "+1+1+2"),
-        ("HIPSAS", 1..=1, Some(2), "+1+1+3"),
-        ("HKTAU", 1..=3, None, "+G+card"),
-        ("HITAUS", 1..=1, Some(2), "+1+1+1+N:N:N"),
-        ("HITAUS", 2..=2, Some(2), "+1+1+1+N:N:N:N"),
-        ("HITAUS", 3..=3, Some(2), "+1+1+1+N:N:N:N:N"),
-        ("HKTSY", 1..=1, None, "+0+tan"),
-        ("HITSYS", 1..=1, Some(2), "+1+1+1+N:N"),
-        ("HKTAZ", 1..=2, None, ""),
-        ("HITAZ", 1..=2, Some(2), "+A+list"),
-        ("HITAZS", 1..=2, Some(2), "+1+1+1"),
-    ] {
-        for version in versions {
-            let with_reference = format!("{kind}:3:{version}:2{body}'");
-            let without_reference = format!("{kind}:3:{version}{body}'");
-            let (fixture, invalid, wrong_ref) = match reference {
-                Some(_) => (with_reference, without_reference, None),
-                None => (without_reference, with_reference, Some(2)),
-            };
-            let Some(Body::PinTan(payload)) =
-                try_decode(&segment(fixture.as_bytes())).expect("valid body")
-            else {
-                panic!("missing {kind} v{version} codec");
-            };
-            let mut out = vec![];
-            payload
-                .write_to(3, reference, &mut MessageWriter::new(&mut out))
-                .expect("write dispatched body");
-            assert_eq!(out, fixture.as_bytes());
-
-            let invalid = segment(invalid.as_bytes());
-            let expected = Err(SecurityError::Field("segment reference"));
-            assert_eq!(
-                try_decode(&invalid).map(|_| ()),
-                expected,
-                "{kind} v{version}"
-            );
-            let direct = match &*payload {
-                Payload::Registration(_) => generator::decode(&invalid).map(|_| ()),
-                Payload::Synchronization(_) => sync::decode(&invalid).map(|_| ()),
-                Payload::Usage(_) => usage::decode(&invalid).map(|_| ()),
-                _ => decode(&invalid).map(|_| ()),
-            };
-            assert_eq!(direct, expected, "{kind} v{version}");
-            let msg = &mut MessageWriter::new(&mut out);
-            let result = match &*payload {
-                Payload::Registration(p) => p.write_to(3, wrong_ref, msg),
-                Payload::Synchronization(p) => p.write_to(3, wrong_ref, msg),
-                Payload::Usage(p) => p.write_to(3, wrong_ref, msg),
-                p => p.write_to(3, wrong_ref, msg),
-            };
-            assert_eq!(result, expected, "{kind} v{version}");
-            assert_eq!(out, fixture.as_bytes(), "failed write changed buffer");
+    let mut out = vec![];
+    let mut writer = MessageWriter::new(&mut out);
+    {
+        let mut seg = match reference {
+            Some(r) => writer.segment_with_reference(kind, 3, version, r),
+            None => writer.segment(kind, 3, version),
         }
+        .expect("header");
+        value.write(&mut seg).expect("body");
     }
+    assert_eq!(out, fixture.as_bytes());
 }
 
-/// Rejects malformed, binary-tagged and out-of-scope bodies.
+/// Exercises each PIN/TAN payload with a minimal valid wire body.
+#[test]
+fn pin_payloads_round_trip() {
+    check::<Hkpae1>("+new", None);
+    check::<Hkpsp1>("", None);
+    check::<Hkpsa1>("", None);
+    check::<Hipaes1>("+999+3+4", Some(2));
+    check::<Hipsps1>("+1+1+2", Some(2));
+    check::<Hipsas1>("+1+1+3", Some(2));
+    check::<Hktau1>("+G+card", None);
+    check::<Hktau2>("+G+card", None);
+    check::<Hktau3>("+G+card", None);
+    check::<Hitaus1>("+1+1+1+N:N:N", Some(2));
+    check::<Hitaus2>("+1+1+1+N:N:N:N", Some(2));
+    check::<Hitaus3>("+1+1+1+N:N:N:N:N", Some(2));
+    check::<Hktsy1>("+0+tan", None);
+    check::<Hitsys1>("+1+1+1+N:N", Some(2));
+    check::<Hktaz1>("", None);
+    check::<Hktaz2>("", None);
+    check::<Hitaz1>("+A+list", Some(2));
+    check::<Hitaz2>("+A+list", Some(2));
+    check::<Hitazs1>("+1+1+1", Some(2));
+    check::<Hitazs2>("+1+1+1", Some(2));
+    let fields = segment(b"HIPAES:4:1:2+999+3+4'")
+        .decode_as::<Hipaes1>()
+        .expect("parameters");
+    assert_eq!(
+        fields.header,
+        JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation).expect("valid limits")
+    );
+}
+
+/// Rejects malformed and binary-tagged bodies.
 #[test]
 fn invalid_pin_bodies() {
-    for fixture in [
-        b"HKPAE:3:1+@4@1234'".as_slice(),
-        b"HKPAE:3:1+@0@'",
-        b"HKPAE:3:1+x:y'",
-        b"HKPAE:3:1+x+y'",
-        b"HKPAE:3:1+\x00'",
-        b"HKPSA:3:1+x'",
-        b"HKPSP:3:1+x'",
-        b"HIPAES:3:1:2+1+4+1'",
-        b"HIPSAS:3:1:2+1000+0+0'",
-        b"HIPSPS:3:1:2+1+0+5'",
-        b"HIPSPS:3:1:2+1+0'",
-        b"HIPAES:3:1:2+1+0+4+x'",
-        b"HIPSPS:3:1:2+01+0+1'",
-        b"HIPSAS:3:1:2+2:1+0+1'",
-    ] {
+    fn rejects<T: DecodePayload<Error = SecurityError>>(wire: &[u8]) {
         assert!(matches!(
-            decode(&segment(fixture)),
-            Err(SecurityError::Field(_))
+            segment(wire).decode_as::<T>(),
+            Err(DecodeError::Payload(SecurityError::Field(_)))
         ));
     }
+    rejects::<Hkpae1>(b"HKPAE:3:1+@4@1234'");
+    rejects::<Hkpae1>(b"HKPAE:3:1+@0@'");
+    rejects::<Hkpae1>(b"HKPAE:3:1+x:y'");
+    rejects::<Hkpae1>(b"HKPAE:3:1+x+y'");
+    rejects::<Hkpae1>(b"HKPAE:3:1+\x00'");
+    rejects::<Hkpsa1>(b"HKPSA:3:1+x'");
+    rejects::<Hkpsp1>(b"HKPSP:3:1+x'");
+    rejects::<Hipaes1>(b"HIPAES:3:1:2+1+4+1'");
+    rejects::<Hipsas1>(b"HIPSAS:3:1:2+1000+0+0'");
+    rejects::<Hipsps1>(b"HIPSPS:3:1:2+1+0+5'");
+    rejects::<Hipsps1>(b"HIPSPS:3:1:2+1+0'");
+    rejects::<Hipaes1>(b"HIPAES:3:1:2+1+0+4+x'");
+    rejects::<Hipsps1>(b"HIPSPS:3:1:2+01+0+1'");
+    rejects::<Hipsas1>(b"HIPSAS:3:1:2+2:1+0+1'");
     let too_long = format!("HKPAE:1:1+{}'", "x".repeat(100));
-    assert!(decode(&segment(too_long.as_bytes())).is_err());
-    for fixture in [
-        b"HKPAE:1:2'".as_slice(),
-        b"HKTAN:1:7'",
-        b"HITAN:1:7'",
-        b"HITANS:1:7'",
-        b"HIPINS:1:1'",
-    ] {
-        assert!(matches!(
-            decode(&segment(fixture)),
-            Err(SecurityError::Unsupported)
-        ));
-    }
+    assert!(segment(too_long.as_bytes()).decode_as::<Hkpae1>().is_err());
 }
 
 /// Rejects unrepresentable new PINs without exposing or appending them.
@@ -186,9 +170,15 @@ fn failed_change_is_atomic() {
         " leading-space".into(),
         "my\nsecret".into(),
     ] {
-        let order = Payload::ChangePin(Some(Secret::new(pin)));
-        let result = order.write_to(2, None, &mut MessageWriter::new(&mut bytes));
-        let err = result.expect_err("invalid PIN");
+        let order = Segment::new(
+            2,
+            Hkpae1 {
+                pin: Some(Secret::new(pin)),
+            },
+        );
+        let err = order
+            .write_to(&mut MessageWriter::new(&mut bytes))
+            .expect_err("invalid PIN");
         assert!(!format!("{err:?}").contains("secret"));
         assert_eq!(&bytes, b"HKPSP:1:1'");
     }

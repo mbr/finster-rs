@@ -5,9 +5,13 @@ use finster::{
     parse_message,
     security::{
         SecurityError,
-        legacy_params::{LegacyParams, Methods, decode},
+        legacy_params::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
     },
-    wire::writer::MessageWriter,
+    segments::{DecodeError, DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, WriteError},
+    },
 };
 
 /// First archived layout with the bank signature code and an empty list count.
@@ -23,104 +27,123 @@ const V4: &str =
 const V5: &str =
     "HITANS:7:5:3+1+1+0+N:N:2:997:2:CHIP:HHD:1.4:Chip:8:2:Code:2048::J:3:2:J:1:2:N:J:00:2'";
 
-/// Parses through the wire layer to retain text/binary provenance.
-fn read(wire: &str) -> Result<LegacyParams, SecurityError> {
-    decode(&parse_message(wire.as_bytes()).expect("valid wire syntax")[0])
+/// Parses a single fixture while retaining wire framing and provenance.
+fn parse(wire: &str) -> ParsedSegment {
+    parse_message(wire.as_bytes())
+        .expect("valid wire syntax")
+        .remove(0)
+}
+
+/// Writes a parameter body under a referenced response header.
+fn encode<T: SegmentPayload>(body: &T) -> Result<Vec<u8>, WriteError> {
+    let mut bytes = Vec::new();
+    body.write(
+        &mut MessageWriter::new(&mut bytes)
+            .segment_with_reference(T::TYPE, 7, T::VERSION, 3)
+            .expect("valid header"),
+    )?;
+    Ok(bytes)
+}
+
+/// Checks that a layout accepts only its own referenced header and wire image.
+fn fixture<T: DecodePayload<Error = SecurityError>>(wire: &str) -> T {
+    for wrong in [
+        wire.replace("HITANS", "HITAN"),
+        wire.replacen(&format!(":7:{}:", T::VERSION), ":7:6:", 1),
+    ] {
+        assert!(matches!(
+            parse(&wrong).decode_as::<T>(),
+            Err(DecodeError::WrongLayout { .. })
+        ));
+    }
+    for replacement in ["+", ":+"] {
+        assert!(matches!(
+            parse(&wire.replacen(":3+", replacement, 1)).decode_as::<T>(),
+            Err(DecodeError::Payload(SecurityError::Field(
+                "segment reference"
+            )))
+        ));
+    }
+    let body = parse(wire).decode_as::<T>().expect("valid schema");
+    assert_eq!(encode(&body).expect("valid body"), wire.as_bytes());
+    body
 }
 
 #[test]
 fn archived_layouts_match_independent_wire_images() {
-    for fixture in [V1, V2, V3, V4, V5] {
-        let body = read(fixture).expect("valid schema");
-        let LegacyParams::Hitans { methods, .. } = &body;
-        match methods {
-            Methods::V1 { signature, methods } => {
-                assert_eq!(*signature, 2);
-                assert!(methods[0].deferred);
-                assert_eq!(methods[0].lists.active, None);
-            }
-            Methods::V2(m) => {
-                assert_eq!(m[0].policy.dialog, 4);
-                assert!(m[0].challenge.class);
-                assert!(!m[0].challenge.amount);
-            }
-            Methods::V3(m) => {
-                assert_eq!(m.len(), 2);
-                assert_eq!(m[0].active_media, None);
-                assert_eq!(m[1].base.id.function, 903);
-                assert_eq!(m[1].initialization, 2);
-            }
-            Methods::V4(m) => {
-                assert_eq!(m[0].zka.name, None);
-                assert_eq!(m[0].display.return_label, "Enter: TAN");
-                assert!(m[0].sms_account);
-                assert_eq!(m[0].active_media, Some(9));
-            }
-            Methods::V5(m) => {
-                assert_eq!(m[0].return_length, 2048);
-                assert_eq!(m[0].sms_account, 1);
-                assert_eq!(m[0].order_account, 2);
-                assert!(!m[0].challenge_class);
-            }
-        }
-        let mut bytes = Vec::new();
-        body.write(&mut MessageWriter::new(&mut bytes), 7, Some(3))
-            .expect("write");
-        assert_eq!(bytes, fixture.as_bytes());
-    }
+    let first = fixture::<Hitans1>(V1);
+    assert_eq!(first.signature, 2);
+    assert!(first.methods[0].deferred);
+    assert_eq!(first.methods[0].lists.active, None);
+
+    let m = fixture::<Hitans2>(V2).methods;
+    assert_eq!(m[0].policy.dialog, 4);
+    assert!(m[0].challenge.class);
+    assert!(!m[0].challenge.amount);
+
+    let m = fixture::<Hitans3>(V3).methods;
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[0].active_media, None);
+    assert_eq!(m[1].base.id.function, 903);
+    assert_eq!(m[1].initialization, 2);
+
+    let m = fixture::<Hitans4>(V4).methods;
+    assert_eq!(m[0].zka.name, None);
+    assert_eq!(m[0].display.return_label, "Enter: TAN");
+    assert!(m[0].sms_account);
+    assert_eq!(m[0].active_media, Some(9));
+
+    let m = fixture::<Hitans5>(V5).methods;
+    assert_eq!(m[0].return_length, 2048);
+    assert_eq!(m[0].sms_account, 1);
+    assert_eq!(m[0].order_account, 2);
+    assert!(!m[0].challenge_class);
 }
 
-#[test]
-fn requires_segment_reference_in_both_directions() {
-    for fixture in [V1, V2, V3, V4, V5] {
-        for replacement in ["+", ":+"] {
-            let missing = fixture.replacen(":3+", replacement, 1);
-            assert!(matches!(
-                read(&missing),
-                Err(SecurityError::Field("segment reference"))
-            ));
-        }
-        let body = read(fixture).expect("valid referenced segment");
-        let mut bytes = b"prefix".to_vec();
-        assert_eq!(
-            body.write(&mut MessageWriter::new(&mut bytes), 7, None),
-            Err(SecurityError::Field("segment reference"))
+/// Checks schema rejection after successful wire framing.
+fn rejects<T: DecodePayload<Error = SecurityError>>(wires: &[String]) {
+    for wire in wires {
+        assert!(
+            matches!(
+                parse(wire).decode_as::<T>(),
+                Err(DecodeError::Payload(SecurityError::Field(_)))
+            ),
+            "{wire}"
         );
-        assert_eq!(bytes, b"prefix");
     }
 }
 
 #[test]
 fn rejects_layout_confusion_framing_and_invalid_domains() {
-    for wire in [
+    rejects::<Hitans1>(&[
         V1.replace(":0:2:900", ":0:900"),
         V1.replace("::J:J'", "::N:J'"),
         V1.replace(":900:2:", ":900:1:"),
+        V1.replace(":256::", ":256:@0@:"),
+        V1.replace("+1+1+0", "+01+1+0"),
+    ]);
+    rejects::<Hitans2>(&[
         V2.replace("+N:N:1:", "+N:N:0:"),
-        V3.replace(":J:4:2:", ":J:3:2:"),
         V2.replace(":2:N:J:N'", ":1:N:J:N'"),
+        V2.replace("+N:N:1:", "+N:N:1+"),
+        "HITANS:7:2:3+1+1+0+J:N:0'".into(),
+    ]);
+    rejects::<Hitans3>(&[
+        V3.replace(":J:4:2:", ":J:3:2:"),
         V3.replace(":02:0'", ":2:0'"),
         V3.replace(":01:2::903", ":01:2:903"),
+    ]);
+    rejects::<Hitans4>(&[
         V4.replace(":256::", ":257::"),
         V4.replace(":N:J:N:J:J:", ":N:1:N:J:J:"),
+    ]);
+    rejects::<Hitans5>(&[
         V5.replace(":2048::", ":2049::"),
         V5.replace(":997:", ":998:"),
         V5.replace(":1:2:N:J:", ":1:1:N:J:"),
         V5.replace(":CHIP:", ":@4@CHIP:"),
-        V1.replace(":256::", ":256:@0@:"),
-        V1.replace("+1+1+0", "+01+1+0"),
-        V2.replace("+N:N:1:", "+N:N:1+"),
         V5.replace(":00:2'", ":00:2:1:X'"),
-        "HITANS:7:2:3+1+1+0+J:N:0'".into(),
-    ] {
-        assert!(
-            matches!(read(&wire), Err(SecurityError::Field(_))),
-            "{wire}"
-        );
-    }
-    for wire in [V1.replace("HITANS", "HITAN"), V5.replace(":5:3+", ":6:3+")] {
-        assert!(matches!(read(&wire), Err(SecurityError::Unsupported)));
-    }
+    ]);
 }
 
 #[test]
@@ -135,48 +158,34 @@ fn canonicalizes_trailing_empty_without_losing_latin1() {
         .expect("label placeholder");
     wire[label] = 0xe4;
     let segment = parse_message(&wire).expect("wire");
-    let body = decode(&segment[0]).expect("optional empty");
-    let LegacyParams::Hitans {
-        methods: Methods::V5(m),
-        ..
-    } = &body
-    else {
-        panic!("wrong version")
-    };
-    assert_eq!(m[0].display.name, "\u{e4}");
-    let mut bytes = Vec::new();
-    body.write(&mut MessageWriter::new(&mut bytes), 7, Some(3))
-        .expect("write");
+    let body = segment[0].decode_as::<Hitans5>().expect("optional empty");
+    assert_eq!(body.methods[0].display.name, "\u{e4}");
     wire.remove(wire.len() - 2);
-    assert_eq!(bytes, wire);
+    assert_eq!(encode(&body).expect("valid body"), wire);
 }
 
 #[test]
-fn enforces_record_count_and_writer_rollback() {
+fn enforces_record_count_and_rejects_invalid_writes() {
     let records = (900..=997)
         .map(|id| format!(":{id}:2:IDX:Index:6:1:TAN:6::N:N"))
         .collect::<String>();
     let prefix = "HITANS:7:1:3+1+1+0+J:N:0:0";
-    assert!(read(&format!("{prefix}{records}'")).is_ok());
     assert!(
-        read(&format!(
+        parse(&format!("{prefix}{records}'"))
+            .decode_as::<Hitans1>()
+            .is_ok()
+    );
+    assert!(
+        parse(&format!(
             "{prefix}{records}:900:2:IDX:Index:6:1:TAN:6::N:N'"
         ))
+        .decode_as::<Hitans1>()
         .is_err()
     );
-    let mut body = read(V5).expect("valid fixture");
-    let LegacyParams::Hitans {
-        methods: Methods::V5(m),
-        ..
-    } = &mut body
-    else {
-        panic!("wrong version")
-    };
-    m[0].active_media = Some(10);
-    let mut bytes = b"prefix".to_vec();
-    assert!(
-        body.write(&mut MessageWriter::new(&mut bytes), 7, Some(3))
-            .is_err()
-    );
-    assert_eq!(bytes, b"prefix");
+    let mut body = parse(V5).decode_as::<Hitans5>().expect("valid fixture");
+    body.methods[0].active_media = Some(10);
+    assert!(matches!(
+        encode(&body),
+        Err(WriteError::InvalidField("parameter number"))
+    ));
 }

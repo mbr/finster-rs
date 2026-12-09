@@ -4,9 +4,12 @@ use std::fmt;
 
 use sec::Secret;
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+use crate::{
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+    },
 };
 
 /// Identifies what the bank is responding to.
@@ -97,11 +100,18 @@ pub struct FeedbackEntry {
     pub parameters: Vec<String>,
 }
 
-/// An entire `HIRMG:2` or `HIRMS:2` response body and its binding.
+/// A message-wide feedback response.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Feedback {
-    /// Source of the feedback in the customer message.
-    pub scope: Scope,
+pub struct Hirmg2 {
+    /// Ordered feedback groups (one through 99).
+    pub entries: Vec<FeedbackEntry>,
+}
+
+/// Feedback bound to one segment of the customer message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hirms2 {
+    /// Segment number in the customer message.
+    pub reference: u16,
     /// Ordered feedback groups (one through 99).
     pub entries: Vec<FeedbackEntry>,
 }
@@ -109,9 +119,6 @@ pub struct Feedback {
 /// Failure to interpret a segment as feedback. Never contains wire values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FeedbackError {
-    /// The segment identifier or version is not supported.
-    #[error("not a supported feedback segment")]
-    Unsupported,
     /// The response header does not bind to the appropriate request scope.
     #[error("invalid feedback segment reference")]
     Reference,
@@ -228,38 +235,94 @@ impl FeedbackEntry {
     }
 }
 
-impl Feedback {
-    /// Decodes all feedback groups without discarding parameters or references.
-    pub fn decode(segment: &ParsedSegment) -> Result<Self, FeedbackError> {
-        let scope = match (segment.seg_type(), segment.version(), segment.reference()) {
-            ("HIRMG", 2, None) => Scope::Message,
-            ("HIRMS", 2, Some(n)) => Scope::Segment(n),
-            ("HIRMG" | "HIRMS", 2, _) => return Err(FeedbackError::Reference),
-            _ => return Err(FeedbackError::Unsupported),
-        };
-        if segment.deg(0).is_none() || segment.deg(99).is_some() {
-            return Err(FeedbackError::Field("return group count"));
-        }
-        let mut entries = Vec::new();
-        while segment.deg(entries.len()).is_some() {
-            entries.push(FeedbackEntry::read_group(segment, entries.len(), scope)?);
-        }
-        Ok(Self { scope, entries })
+/// Writes the ordered feedback groups for a single response.
+fn write_entries(
+    entries: &[FeedbackEntry],
+    scope: Scope,
+    seg: &mut SegmentWriter,
+) -> Result<(), WriteError> {
+    if !(1..=99).contains(&entries.len()) {
+        return Err(WriteError::InvalidField("return group count"));
     }
+    entries
+        .iter()
+        .try_for_each(|entry| entry.write_group(seg, scope))
+}
 
-    /// Writes a complete response segment; validation errors leave output intact.
-    pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
-        if !(1..=99).contains(&self.entries.len()) {
-            return Err(WriteError::InvalidField("return group count"));
+impl SegmentPayload for Hirmg2 {
+    const TYPE: &'static str = "HIRMG";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        write_entries(&self.entries, Scope::Message, seg)
+    }
+}
+
+impl SegmentPayload for Hirms2 {
+    const TYPE: &'static str = "HIRMS";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        write_entries(&self.entries, Scope::Segment(self.reference), seg)
+    }
+}
+
+/// Reads all groups in transmission order and checks their scope.
+fn read_entries(
+    segment: &ParsedSegment,
+    scope: Scope,
+) -> Result<Vec<FeedbackEntry>, FeedbackError> {
+    if segment.deg(0).is_none() || segment.deg(99).is_some() {
+        return Err(FeedbackError::Field("return group count"));
+    }
+    let mut entries = Vec::new();
+    while segment.deg(entries.len()).is_some() {
+        entries.push(FeedbackEntry::read_group(segment, entries.len(), scope)?);
+    }
+    Ok(entries)
+}
+
+impl DecodePayload for Hirmg2 {
+    type Error = FeedbackError;
+
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+        if segment.reference().is_some() {
+            return Err(FeedbackError::Reference);
         }
-        let (kind, reference) = match self.scope {
-            Scope::Message => ("HIRMG", None),
-            Scope::Segment(reference) => ("HIRMS", Some(reference)),
-        };
-        writer.append_with_reference(kind, number, 2, reference, |seg| {
-            self.entries
-                .iter()
-                .try_for_each(|entry| entry.write_group(seg, self.scope))
+        Ok(Self {
+            entries: read_entries(segment, Scope::Message)?,
         })
+    }
+}
+
+impl DecodePayload for Hirms2 {
+    type Error = FeedbackError;
+
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+        let reference = segment.reference().ok_or(FeedbackError::Reference)?;
+        Ok(Self {
+            reference,
+            entries: read_entries(segment, Scope::Segment(reference))?,
+        })
+    }
+}
+
+impl Hirmg2 {
+    /// Writes a complete message-wide response.
+    pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
+        writer.append_segment(Self::TYPE, number, Self::VERSION, |s| self.write(s))
+    }
+}
+
+impl Hirms2 {
+    /// Writes a complete response bound to the indicated customer segment.
+    pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
+        writer.append_with_reference(
+            Self::TYPE,
+            number,
+            Self::VERSION,
+            Some(self.reference),
+            |s| self.write(s),
+        )
     }
 }

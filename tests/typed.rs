@@ -1,27 +1,56 @@
-//! Exercises typed dispatch across independent families and unknown layouts.
+//! Exercises explicit concrete decoding in a message containing unknown layouts.
 
 use finster::{
-    administration,
-    schema::layouts::HkdvkV2,
-    typed::{Body, Error, parse_message},
+    administration::feedback::Hirms2,
+    business::sal::Hksal6,
+    catalog::parameters::Hiadrs1,
+    extensions::vop::parameters::Hivpas1,
+    parse_message,
+    schema::layouts::Hkdvk2,
+    security::{
+        legacy_mobile::{Hkmtb1, Hkmtb2, Hkmts1, Hkmts2},
+        mobile::{Hkmtb3, Hkmts3},
+        pintan::Hkpae1,
+    },
+    segments::{DecodeError, DecodePayload},
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 
+/// Checks that decoding and writing a concrete payload preserves its wire form.
+fn round_trip<T: DecodePayload>(raw: &ParsedSegment, expected: &[u8]) -> T
+where
+    T::Error: std::fmt::Debug,
+{
+    let body = raw.decode_as::<T>().expect("valid payload");
+    let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
+    let mut segment = match raw.reference() {
+        Some(reference) => {
+            writer.segment_with_reference(T::TYPE, raw.seg_num(), T::VERSION, reference)
+        }
+        None => writer.segment(T::TYPE, raw.seg_num(), T::VERSION),
+    }
+    .expect("valid header");
+    body.write(&mut segment).expect("valid payload");
+    drop(segment);
+    assert_eq!(bytes, expected);
+    body
+}
+
+/// Checks explicit selection across families without losing unselected segments.
 #[test]
 fn decodes_mixed_families_and_keeps_unrecognized_layouts_in_place() {
-    let segments = parse_message(
-        concat!(
-            "HIRMS:1:2:5+0010::private-text'",
-            "HIRMS:2:99:5++@4@a'+b'",
-            "HKSAL:3:6+1234567::280:10020030+N'",
-            "HKPAE:4:1+123456'",
-            "HIVPAS:5:1:3+999+3+4'",
-            "HIADRS:6:1:2+1+0+0'",
-            "XLOCAL:7:1+private-text'",
-            "HKDVK:8:2+CHF+EUR'",
-        )
-        .as_bytes(),
-    )
-    .expect("valid mixed message");
+    let wires: &[&[u8]] = &[
+        b"HIRMS:1:2:5+0010::private-text'",
+        b"HIRMS:2:99:5++@4@a'+b'",
+        b"HKSAL:3:6+1234567::280:10020030+N'",
+        b"HKPAE:4:1+123456'",
+        b"HIVPAS:5:1:3+999+3+4'",
+        b"HIADRS:6:1:2+1+0+0'",
+        b"XLOCAL:7:1+private-text'",
+        b"HKDVK:8:2+CHF+EUR'",
+    ];
+    let segments = parse_message(&wires.concat()).expect("valid mixed message");
     let [
         admin,
         newer,
@@ -35,55 +64,60 @@ fn decodes_mixed_families_and_keeps_unrecognized_layouts_in_place() {
     else {
         panic!("expected one result per input segment");
     };
-    let Body::Administration(administration::Body::Feedback(feedback)) = &admin.body else {
-        panic!("expected a typed feedback body");
-    };
+    let feedback = round_trip::<Hirms2>(admin, wires[0]);
     assert_eq!(feedback.entries[0].message.text(), Some("private-text"));
-    assert_eq!(admin.header.reference, Some(5));
-    assert_eq!(newer.header.number, 2);
-    let Body::Unknown(raw) = &newer.body else {
-        panic!("unsupported version was not retained");
-    };
-    assert_eq!((raw.seg_type(), raw.version()), ("HIRMS", 99));
-    assert!(raw.deg(0).expect("omitted group position").0.is_empty());
-    assert_eq!(raw.de(1, 0), Some(b"a'+b".as_slice()));
-    assert!(raw.is_binary(1, 0));
-    assert!(matches!(business.body, Body::Business(_)));
-    assert!(matches!(security.body, Body::Security(_)));
-    assert!(matches!(extension.body, Body::Extension(_)));
-    assert!(matches!(catalog.body, Body::Catalog(_)));
-    assert!(matches!(private.body, Body::Unknown(_)));
-    let Body::Schema(layout) = &schema.body else {
-        panic!("expected a table-defined body");
-    };
-    assert_eq!(
-        layout
-            .get::<HkdvkV2>()
-            .expect("exchange rates")
-            .abrechnungswaehrung
-            .as_str(),
-        "EUR"
+    assert!(matches!(
+        newer.decode_as::<Hirms2>(),
+        Err(DecodeError::WrongLayout {
+            actual_version: 99,
+            ..
+        })
+    ));
+    assert_eq!(newer.seg_num(), 2);
+    assert_eq!(newer.reference(), Some(5));
+    assert!(newer.deg(0).expect("omitted group position").0.is_empty());
+    assert_eq!(newer.de(1, 0), Some(b"a'+b".as_slice()));
+    assert!(newer.is_binary(1, 0));
+    round_trip::<Hksal6>(business, wires[2]);
+    round_trip::<Hkpae1>(security, wires[3]);
+    round_trip::<Hivpas1>(extension, wires[4]);
+    round_trip::<Hiadrs1>(catalog, wires[5]);
+    assert!(
+        matches!(private.decode_as::<Hkpae1>(), Err(DecodeError::WrongLayout { actual_id, .. }) if actual_id == "XLOCAL")
     );
+    assert_eq!(private.de(0, 0), Some(b"private-text".as_slice()));
+    let rates = round_trip::<Hkdvk2>(schema, wires[7]);
+    assert_eq!(rates.abrechnungswaehrung.as_str(), "EUR");
     let debug = format!("{segments:#?}");
     assert!(!debug.contains("123456"));
     assert!(!debug.contains("private-text"));
-    assert_eq!(format!("{:?}", private.body), "Unknown(..)");
 }
 
+/// Alternative charge arrangements must not re-encode under the base ID.
+#[test]
+fn aliases_decode_to_their_own_payloads() {
+    macro_rules! check {
+        ($name:ident, $wire:literal) => {{
+            let segments = parse_message($wire).expect("valid alternative arrangement");
+            round_trip::<$name>(&segments[0], $wire);
+        }};
+    }
+    check!(Hkmts1, b"HKMTS:5:1+00123+name+::000123::280:12345678'");
+    check!(Hkmts2, b"HKMTS:5:2+00123+name'");
+    check!(Hkmts3, b"HKMTS:1:3+B++wallet++N'");
+    check!(Hkmtb1, b"HKMTB:5:1+123+old+new'");
+    check!(Hkmtb2, b"HKMTB:5:2+123+old+new'");
+    check!(Hkmtb3, b"HKMTB:1:3+B++old+new'");
+}
+
+/// Separates wire errors from opt-in payload validation failures.
 #[test]
 fn distinguishes_wire_errors_from_rejected_supported_payloads() {
-    let malformed = b"XLOCAL:1:1'HIRMS:2:2:1+0010::@6@secret'";
-    let error = parse_message(malformed).expect_err("feedback text cannot be binary");
+    let segments = parse_message(b"XLOCAL:1:1'HIRMS:2:2:1+0010::@6@secret'").expect("valid wire");
+    let error = segments[1]
+        .decode_as::<Hirms2>()
+        .expect_err("feedback text cannot be binary");
+    assert!(matches!(error, DecodeError::Payload(_)));
     assert!(!format!("{error:?}").contains("secret"));
-    let Error::Payload { header, .. } = error else {
-        panic!("valid wire encoding should reach the family decoder");
-    };
-    assert_eq!(
-        (header.id.as_str(), header.number, header.version),
-        ("HIRMS", 2, 2)
-    );
-    assert!(matches!(
-        parse_message(b"HIRMS:2:99+unterminated"),
-        Err(Error::Wire(_))
-    ));
+    assert!(parse_message(b"HIRMS:2:99+unterminated").is_err());
 }

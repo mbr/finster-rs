@@ -12,7 +12,7 @@ use crate::{
     field::job::JobParameters,
     wire::{
         ParsedSegment, RawDe,
-        writer::{DegWriter, MessageWriter},
+        writer::{DegWriter, SegmentWriter},
     },
 };
 
@@ -268,7 +268,6 @@ impl<G> Parameters<G> {
     where
         G: Fields,
     {
-        super::required_reference(s.reference())?;
         let common = JobParameters::read(s).map_err(|_| CatalogError)?;
         let group = s.deg(3).ok_or(CatalogError)?;
         if s.deg(4).is_some() || (0..group.0.len()).any(|i| s.is_binary(3, i)) {
@@ -281,72 +280,30 @@ impl<G> Parameters<G> {
         }
         Ok(Self { common, group })
     }
-    /// Frames the checked prefix and business-specific fields.
-    fn write(
-        &self,
-        id: &str,
-        version: u16,
-        number: u16,
-        reference: Option<u16>,
-    ) -> Result<Vec<u8>, CatalogError>
+    /// Writes the checked prefix and business-specific fields.
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), CatalogError>
     where
         G: Fields,
     {
-        let reference = super::required_reference(reference)?;
-        let mut out = Vec::new();
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = writer
-            .segment_with_reference(id, number, version, reference)
-            .map_err(|_| CatalogError)?;
-        self.common.write(&mut seg);
-        self.group.write(&mut seg.deg())?;
-        drop(seg);
-        Ok(out)
+        self.common.write(seg);
+        self.group.write(&mut seg.deg())
     }
 }
 
-/// Shares the exact layout table between both dispatch directions.
-macro_rules! layouts {
-    ($($name:ident $id:literal $v:literal $group:ty;)+) => {
-        /// Supported identifier and version pairs.
-        pub const LAYOUTS: &[(&str, u16)] = &[$(($id, $v)),+];
-        /// Version-specific BPD carrying time windows or scheduling limits.
-        #[derive(Clone, Debug, Eq, PartialEq)]
-        pub enum Retention {
-            $(#[doc = concat!("Parameters for `", $id, "` version ", stringify!($v), ".")]
-            $name(Parameters<$group>),)+
-        }
-        impl Retention {
-            /// Decodes a recognized body; unrelated versions return `Ok(None)`.
-            pub fn decode(s: &ParsedSegment) -> Result<Option<Self>, CatalogError> {
-                match (s.seg_type(), s.version()) {
-                    $(($id, $v) => Ok(Some(Self::$name(Parameters::read(s)?))),)+
-                    _ => Ok(None),
-                }
-            }
-            /// Checks and serializes the parameters with the supplied header.
-            pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, CatalogError> {
-                match self {
-                    $(Self::$name(p) => p.write($id, $v, number, reference),)+
-                }
-            }
-        }
-    };
-}
-
-layouts! {
-    Hicdls1 "HICDLS" 1 SepaDeletion;
-    Hicsas1 "HICSAS" 1 LeadTime;
-    Hicses1 "HICSES" 1 LeadTime;
-    Hidsbs1 "HIDSBS" 1 DisputableDebits;
-    Hifdls3 "HIFDLS" 3 DocumentList;
-    Hioans2 "HIOANS" 2 Inquiry;
-    Hioans3 "HIOANS" 3 Inquiry;
-    Hioans4 "HIOANS" 4 Inquiry;
-    Hippls1 "HIPPLS" 1 PrepaidDeletion;
-    Hiwdus5 "HIWDUS" 5 RetentionDays;
-    Hiwohs3 "HIWOHS" 3 OrderHistory;
-    Hiwsos3 "HIWSOS" 3 Inquiry;
-    Hiwsos4 "HIWSOS" 4 StatusInquiry;
-    Hiwsos5 "HIWSOS" 5 StatusInquiry;
+super::layouts! {
+    reference = true;
+    Hicdls1, "HICDLS", 1, Parameters<SepaDeletion>;
+    Hicsas1, "HICSAS", 1, Parameters<LeadTime>;
+    Hicses1, "HICSES", 1, Parameters<LeadTime>;
+    Hidsbs1, "HIDSBS", 1, Parameters<DisputableDebits>;
+    Hifdls3, "HIFDLS", 3, Parameters<DocumentList>;
+    Hioans2, "HIOANS", 2, Parameters<Inquiry>;
+    Hioans3, "HIOANS", 3, Parameters<Inquiry>;
+    Hioans4, "HIOANS", 4, Parameters<Inquiry>;
+    Hippls1, "HIPPLS", 1, Parameters<PrepaidDeletion>;
+    Hiwdus5, "HIWDUS", 5, Parameters<RetentionDays>;
+    Hiwohs3, "HIWOHS", 3, Parameters<OrderHistory>;
+    Hiwsos3, "HIWSOS", 3, Parameters<Inquiry>;
+    Hiwsos4, "HIWSOS", 4, Parameters<StatusInquiry>;
+    Hiwsos5, "HIWSOS", 5, Parameters<StatusInquiry>;
 }

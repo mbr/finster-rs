@@ -1,12 +1,9 @@
-//! Checks security-family dispatch on received segments, before profile negotiation.
+//! Checks concrete security decoding before profile negotiation.
 
 use finster::{
     parse_message,
-    security::{
-        Body,
-        secoder::{self, Secoder},
-        try_decode,
-    },
+    security::{envelope::Hnsha2, media::Hihsis1, pins::Hipins1, secoder},
+    segments::{DecodeError, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
@@ -15,10 +12,21 @@ fn distinguishes_future_versions_from_corrupt_credentials() {
     let input =
         b"HNSHA:7:2+R++@3@pin'HNSHA:7:3+R++@3@pin'HIPINS:2:1:1+3+1+0+::6'HIPINS:2:2:1+3+1+0+::6'";
     let segments = parse_message(input).expect("valid FinTS framing");
-    assert!(try_decode(&segments[0]).is_err());
-    assert!(matches!(try_decode(&segments[1]), Ok(None)));
-    assert!(matches!(try_decode(&segments[2]), Ok(Some(Body::Pins(_)))));
-    assert!(matches!(try_decode(&segments[3]), Ok(None)));
+    assert!(matches!(
+        segments[0].decode_as::<Hnsha2>(),
+        Err(DecodeError::Payload(_))
+    ));
+    assert!(matches!(
+        segments[1].decode_as::<Hnsha2>(),
+        Err(DecodeError::WrongLayout { .. })
+    ));
+    segments[2]
+        .decode_as::<Hipins1>()
+        .expect("valid PIN parameters");
+    assert!(matches!(
+        segments[3].decode_as::<Hipins1>(),
+        Err(DecodeError::WrongLayout { .. })
+    ));
 }
 
 #[test]
@@ -28,15 +36,17 @@ fn leaves_profile_dependent_reader_policy_to_the_caller() {
         (b"HIHSIS:4:1:2+1+1+0+N:N'", true),
     ] {
         let segments = parse_message(input).expect("valid FinTS framing");
-        assert!(matches!(try_decode(&segments[0]), Ok(Some(Body::Media(_)))));
-        let body = secoder::decode(&segments[0]).expect("shared reader layout");
-        let Secoder::Reader(reader) = &body else {
-            panic!("expected reader parameters")
-        };
-        assert_eq!(secoder::validate_reader(reader).is_ok(), allowed);
+        let reader = segments[0]
+            .decode_as::<Hihsis1>()
+            .expect("shared reader layout");
+        assert_eq!(secoder::validate_reader(&reader).is_ok(), allowed);
         let mut bytes = Vec::new();
-        body.write(&mut MessageWriter::new(&mut bytes), 4, Some(2))
-            .expect("wire layout");
+        let mut message = MessageWriter::new(&mut bytes);
+        let mut segment = message
+            .segment_with_reference(Hihsis1::TYPE, 4, Hihsis1::VERSION, 2)
+            .expect("reply header");
+        reader.write(&mut segment).expect("wire layout");
+        drop(segment);
         assert_eq!(bytes, input);
     }
 }

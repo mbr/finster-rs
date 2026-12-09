@@ -3,8 +3,12 @@
 use jiff::civil::Date;
 
 use crate::{
-    business::{Error, check_header, reject_binary, sal::Account},
-    wire::{ParsedSegment, RawDe, RawDeg, RawSegment, writer::WireText},
+    business::{Error, reject_binary, sal::Account},
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment, RawDe, RawDeg,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
 
 /// The bank's acknowledgement of an order.
@@ -233,46 +237,37 @@ impl PeriodInquiry {
 /// Binds each verified identifier/version pair to exactly one body type.
 macro_rules! layouts {
     ($($variant:ident($body:ident) = ($code:literal, $version:literal);)+) => {
-        /// Complete transaction layouts accepted by this module.
-        pub const LAYOUTS: &[(&str, u16)] = &[$(($code, $version)),+];
+        $(
+            #[doc = concat!("`", $code, "` segment, version ", $version, ".")]
+            #[derive(Clone, Debug, Eq, PartialEq)]
+            pub struct $variant(#[doc = "Transaction fields."] pub $body);
 
-        /// Transaction bodies distinguished by segment identifier and version.
-        #[derive(Clone, Debug, Eq, PartialEq)]
-        pub enum Transactions {
-            $(#[doc = concat!("`", $code, "` segment, version ", $version, ".")]
-            $variant($body)),+
-        }
+            impl DecodePayload for $variant {
+                type Error = Error;
 
-        impl Transactions {
-            /// Reads a transaction under its exact versioned schema.
-            pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-                match (seg.seg_type(), seg.version()) {
-                    $(($code, $version) => {
-                        check_header($code, seg.seg_num(), seg.reference())?;
-                        reject_binary(seg)?;
-                        Ok(Self::$variant($body::decode(seg)?))
-                    },)+
-                    _ => Err(Error::Unsupported),
+                fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                    super::check_reference::<Self>(seg)?;
+                    reject_binary(seg)?;
+                    $body::decode(seg).map(Self)
                 }
             }
 
-            /// Encodes the body with the supplied segment number and reference.
-            pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<RawSegment, Error> {
-                let (code, version, mut groups) = match self {
-                    $(Self::$variant(body) => {
-                        check_header($code, number, reference)?;
-                        ($code, $version, body.groups()?)
-                    },)+
-                };
-                while groups.last().is_some_and(|g| matches!(g.0.as_slice(), [RawDe(b)] if b.is_empty())) {
-                    groups.pop();
+            impl SegmentPayload for $variant {
+                const TYPE: &'static str = $code;
+                const VERSION: u16 = $version;
+
+                fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                    let mut groups = self.0.groups().map_err(|e| match e {
+                        Error::Invalid(name) => WriteError::InvalidField(name),
+                        _ => WriteError::InvalidField("transaction field"),
+                    })?;
+                    while groups.last().is_some_and(|g| matches!(g.0.as_slice(), [RawDe(b)] if b.is_empty())) {
+                        groups.pop();
+                    }
+                    seg.write_raw_body(&groups)
                 }
-                let mut header = vec![RawDe(code.as_bytes().to_vec()), RawDe(number.to_string().into_bytes()), RawDe(version.to_string().into_bytes())];
-                if let Some(r) = reference { header.push(RawDe(r.to_string().into_bytes())); }
-                groups.insert(0, RawDeg(header));
-                Ok(RawSegment(groups))
             }
-        }
+        )+
     };
 }
 

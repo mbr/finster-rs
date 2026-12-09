@@ -5,28 +5,11 @@ use jiff::civil::{Date, Time};
 use super::VirtualDate;
 use crate::{
     field::Decimal,
-    wire::writer::{DegWriter, MessageWriter, SegmentWriter, WireText, WriteError},
+    wire::writer::{DegWriter, SegmentWriter, WireText, WriteError},
 };
 
 /// Result of writing one syntactic unit.
 type Written = Result<(), WriteError>;
-
-/// Validates the protocol header before appending a complete table.
-pub(super) fn segment(
-    out: &mut MessageWriter<'_>,
-    code: &str,
-    version: u16,
-    number: u16,
-    reference: Option<u16>,
-    write: impl FnOnce(&mut Segment<'_, '_>) -> Written,
-) -> Written {
-    if super::layouts::requires_reference(code, version) != reference.is_some() {
-        return Err(WriteError::InvalidHeader);
-    }
-    out.append_with_reference(code, number, version, reference, |out| {
-        write(&mut Segment { out, pending: 0 })
-    })
-}
 
 /// Tracks omitted top-level positions that precede the next present DEG.
 pub(super) struct Segment<'a, 'b> {
@@ -36,7 +19,12 @@ pub(super) struct Segment<'a, 'b> {
     pending: usize,
 }
 
-impl Segment<'_, '_> {
+impl<'a, 'b> Segment<'a, 'b> {
+    /// Starts a schema body at the first top-level position.
+    pub(super) fn new(out: &'a mut SegmentWriter<'b>) -> Self {
+        Self { out, pending: 0 }
+    }
+
     /// Defers omitted DEGs.
     pub(super) fn skip(&mut self, width: usize) {
         self.pending += width;

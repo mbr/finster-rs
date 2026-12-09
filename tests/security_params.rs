@@ -4,8 +4,9 @@ use finster::{
     parse_message,
     security::{
         SecurityError,
-        params::{Params, decode},
+        params::{Hitans6, Hitans7},
     },
+    segments::{DecodeError, DecodePayload, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
@@ -17,17 +18,29 @@ const V7: &str = "HITANS:3:7:2+999+0+4+J:N:0:901:2:APP_1:Decoupled::Approve:::Ch
 const SINGLE: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
 
 /// Passes each independent fixture through the real wire parser.
-fn unpack(wire: &str) -> Result<Params, SecurityError> {
+fn unpack<T: DecodePayload>(wire: &str) -> Result<T, DecodeError<T::Error>> {
     let segments = parse_message(wire.as_bytes()).expect("well-framed fixture");
-    decode(&segments[0])
+    segments[0].decode_as::<T>()
 }
 
 /// Checks that encoding recreates the fixture, including reference and padding.
-fn fixture(wire: &str) -> Params {
-    let value = unpack(wire).expect("valid HITANS");
+fn fixture<T: DecodePayload<Error = SecurityError>>(wire: &str) -> T {
+    let parsed = parse_message(wire.as_bytes()).expect("well-framed fixture");
+    let segment = &parsed[0];
+    let value = segment.decode_as::<T>().expect("valid HITANS");
     let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
     value
-        .write(&mut MessageWriter::new(&mut bytes), 3, Some(2))
+        .write(
+            &mut writer
+                .segment_with_reference(
+                    T::TYPE,
+                    segment.seg_num(),
+                    T::VERSION,
+                    segment.reference().expect("bank reference"),
+                )
+                .expect("header"),
+        )
         .expect("write");
     assert_eq!(bytes, wire.as_bytes());
     value
@@ -36,9 +49,7 @@ fn fixture(wire: &str) -> Params {
 /// Exercises the version 6 layout, including process 1 and escaped delimiters.
 #[test]
 fn v6_methods_and_restrictions() {
-    let Params::V6(ad) = fixture(V6) else {
-        panic!("version 6")
-    };
+    let ad = fixture::<Hitans6>(V6);
     assert_eq!(ad.methods.len(), 2);
     assert_eq!(ad.methods[0].scheme_version.as_deref(), Some("1.3.1"));
     assert_eq!(ad.methods[0].initialization, 1);
@@ -58,16 +69,17 @@ fn v6_methods_and_restrictions() {
         ("Code:2048", "@4@Code:2048"),
         ("SMS:mobileTAN::Mobile", "SMS:mobileTAN:@0@:Mobile"),
     ] {
-        assert!(unpack(&V6.replace(from, to)).is_err(), "{from} -> {to}");
+        assert!(
+            unpack::<Hitans6>(&V6.replace(from, to)).is_err(),
+            "{from} -> {to}"
+        );
     }
 }
 
 /// Exercises conditional fields of all three version 7 method families.
 #[test]
 fn v7_conditional_records() {
-    let Params::V7(ad) = fixture(V7) else {
-        panic!("version 7")
-    };
+    let ad = fixture::<Hitans7>(V7);
     let polling = ad.methods[0].polling.as_ref().expect("polling");
     assert_eq!(
         (polling.limit, polling.initial_delay, polling.retry_delay),
@@ -76,12 +88,12 @@ fn v7_conditional_records() {
     assert_eq!((polling.manual, polling.automated), (None, Some(true)));
     assert!(ad.methods[1].polling.is_none());
     assert!(ad.methods.iter().all(|m| m.input.is_none()));
-    fixture(SINGLE);
+    fixture::<Hitans7>(SINGLE);
     let last_poll = "HITANS:3:7:2+1+1+0+N:N:0:903:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:999:0:0";
     for suffix in ["'", ":N'", ":J:N'"] {
-        fixture(&format!("{last_poll}{suffix}"));
+        fixture::<Hitans7>(&format!("{last_poll}{suffix}"));
     }
-    assert!(unpack(&V7.replace("N:0:901:2:", "N:1:901:1:")).is_err());
+    assert!(unpack::<Hitans7>(&V7.replace("N:0:901:2:", "N:1:901:1:")).is_err());
     for (from, to) in [
         ("Decoupled:", "DecoupledPush:"),
         ("DecoupledPush:", "Decoupled:"),
@@ -91,7 +103,10 @@ fn v7_conditional_records() {
         ("3::J:", "3::Y:"),
         ("Push:::", "Push:@0@::"),
     ] {
-        assert!(unpack(&V7.replace(from, to)).is_err(), "{from} -> {to}");
+        assert!(
+            unpack::<Hitans7>(&V7.replace(from, to)).is_err(),
+            "{from} -> {to}"
+        );
     }
     for (from, to) in [
         ("6:1:Label", "::Label"),
@@ -110,7 +125,10 @@ fn v7_conditional_records() {
         ("HITANS", "HKTAN"),
         (":7:2+", ":5:2+"),
     ] {
-        assert!(unpack(&SINGLE.replace(from, to)).is_err(), "{from} -> {to}");
+        assert!(
+            unpack::<Hitans7>(&SINGLE.replace(from, to)).is_err(),
+            "{from} -> {to}"
+        );
     }
 }
 
@@ -121,49 +139,49 @@ fn repetition_limits() {
         .map(|id| format!("{id}:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N"))
         .collect::<Vec<_>>();
     let prefix = "HITANS:3:7:2+1+1+0+N:N:0:";
-    fixture(&format!("{prefix}{}'", records.join(":::::::")));
+    fixture::<Hitans7>(&format!("{prefix}{}'", records.join(":::::::")));
     assert!(
-        unpack(&format!(
+        unpack::<Hitans7>(&format!(
             "{prefix}{}:::::::{}'",
             records.join(":::::::"),
             records[0]
         ))
         .is_err()
     );
-    assert!(unpack("HITANS:3:7:2+1+1+0+N:N:0'").is_err());
+    assert!(unpack::<Hitans7>("HITANS:3:7:2+1+1+0+N:N:0'").is_err());
 }
 
-/// Requires a reference to the `HKVVB` request in both codec directions.
+/// Requires the advertised layout and a reference to the `HKVVB` request.
 #[test]
-fn hkvvb_reference_is_required() {
-    for wire in [V6, V7] {
-        let without_reference = wire.replacen(":2+", "+", 1);
-        assert!(matches!(
-            unpack(&without_reference),
-            Err(SecurityError::Field("segment reference"))
-        ));
-        let params = unpack(wire).expect("valid referenced segment");
-        let mut bytes = b"prefix".to_vec();
-        assert_eq!(
-            params.write(&mut MessageWriter::new(&mut bytes), 3, None),
-            Err(SecurityError::Field("segment reference"))
-        );
-        assert_eq!(bytes, b"prefix");
-    }
+fn header_must_match() {
+    assert!(matches!(
+        unpack::<Hitans7>(V6),
+        Err(DecodeError::WrongLayout { .. })
+    ));
+    assert!(matches!(
+        unpack::<Hitans6>(V7),
+        Err(DecodeError::WrongLayout { .. })
+    ));
+    assert!(matches!(
+        unpack::<Hitans7>(&V7.replacen(":2+", "+", 1)),
+        Err(DecodeError::Payload(SecurityError::Field(
+            "segment reference"
+        )))
+    ));
 }
 
-/// Rejects invalid constructed parameters without touching earlier segments.
+/// Rejects invalid constructed parameters before writing any body fields.
 #[test]
-fn write_is_atomic() {
-    let Params::V7(mut ad) = unpack(V7).expect("valid fixture") else {
-        panic!("version 7")
-    };
+fn write_validates_before_emitting_fields() {
+    let mut ad = unpack::<Hitans7>(V7).expect("valid fixture");
     ad.methods[1].name = "invalid\nname".into();
-    let mut bytes = b"prefix".to_vec();
-    assert!(
-        Params::V7(ad)
-            .write(&mut MessageWriter::new(&mut bytes), 3, Some(2))
-            .is_err()
-    );
-    assert_eq!(bytes, b"prefix");
+    let mut bytes = Vec::new();
+    {
+        let mut writer = MessageWriter::new(&mut bytes);
+        let mut body = writer
+            .segment_with_reference(Hitans7::TYPE, 3, Hitans7::VERSION, 2)
+            .expect("valid bank header");
+        assert!(ad.write(&mut body).is_err());
+    }
+    assert_eq!(bytes, b"HITANS:3:7:2'");
 }

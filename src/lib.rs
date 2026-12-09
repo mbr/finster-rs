@@ -9,7 +9,6 @@ pub mod field;
 pub mod schema;
 pub mod security;
 pub mod segments;
-pub mod typed;
 pub mod wire;
 
 /// Registered FinTS product ID from libfintx.
@@ -21,7 +20,9 @@ pub const PRODUCT_ID: &str = "9FA6681DEC0CF3046BFC2F8A6";
 /// Parses a FinTS message into a sequence of parsed segments.
 ///
 /// Checks that transmitted header fields are text before decoding them as
-/// [`wire::ParsedSegment`] headers. Binary elements remain valid in segment bodies.
+/// [`wire::ParsedSegment`] headers. Use [`wire::ParsedSegment::decode_as`] to
+/// interpret a body when you know which payload to expect. Unknown layouts can
+/// still be inspected as fields.
 ///
 /// # Errors
 ///

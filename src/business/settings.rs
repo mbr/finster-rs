@@ -1,13 +1,14 @@
 //! Account turnover retrieval parameters (FinTS 3.0 Messages, C.2.1.1).
 
 use crate::{
-    business::{Error, check_header, reject_binary},
+    business::{Error, reject_binary},
     field::job::JobParameters,
-    wire::{ParsedSegment, RawDe, RawDeg, RawSegment},
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{SegmentWriter, WriteError},
+    },
 };
-
-/// Verified segment identifiers and versions.
-pub const LAYOUTS: &[(&str, u16)] = &[("HIKAZS", 6), ("HIKAZS", 7), ("HIKANS", 6), ("HIKANS", 7)];
 
 /// Describes the bank's limits and supported request options for account turnover.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,36 +23,11 @@ pub struct TurnoverParameters {
     pub permits_all_accounts: bool,
 }
 
-impl TurnoverParameters {
-    /// Enforces the ranges in C.2.1.1 and the parameter DEGs in section D.
-    fn validate(&self) -> Result<(), Error> {
-        if !(1..=9999).contains(&self.retention_days) {
-            return Err(Error::Invalid("turnover retention days"));
-        }
-        Ok(())
-    }
-}
-
-/// Selects the turnover retrieval operation advertised by the bank.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Settings {
-    /// Advertises date-range requests for domestic account identifiers.
-    DateRange6(TurnoverParameters),
-    /// Advertises date-range requests for SEPA account identifiers.
-    DateRange7(TurnoverParameters),
-    /// Advertises new-turnover requests for domestic account identifiers.
-    NewEntries6(TurnoverParameters),
-    /// Advertises new-turnover requests for SEPA account identifiers.
-    NewEntries7(TurnoverParameters),
-}
-
-/// Reads an unsigned `num` without a sign or redundant leading zeroes.
-fn num(bytes: &[u8], width: usize) -> Result<u16, Error> {
-    if !(1..=width).contains(&bytes.len())
-        || (bytes.len() > 1 && bytes[0] == b'0')
-        || !bytes.iter().all(u8::is_ascii_digit)
+/// Reads the required positive retention period without redundant leading zeroes.
+fn days(bytes: &[u8]) -> Result<u16, Error> {
+    if !(1..=4).contains(&bytes.len()) || bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit)
     {
-        return Err(Error::Invalid("turnover numeric field"));
+        return Err(Error::Invalid("turnover retention days"));
     }
     Ok(bytes
         .iter()
@@ -67,67 +43,67 @@ fn yes_no(bytes: &[u8]) -> Result<bool, Error> {
     }
 }
 
-/// Builds a decimal data element.
-fn decimal(n: u16) -> RawDe {
-    RawDe(n.to_string().into_bytes())
-}
-
-impl Settings {
-    /// Reads an exact versioned layout, rejecting binary framing in text fields.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        let constructor = match (seg.seg_type(), seg.version()) {
-            ("HIKAZS", 6) => Self::DateRange6,
-            ("HIKAZS", 7) => Self::DateRange7,
-            ("HIKANS", 6) => Self::NewEntries6,
-            ("HIKANS", 7) => Self::NewEntries7,
-            _ => return Err(Error::Unsupported),
-        };
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
+impl TurnoverParameters {
+    /// Reads the common parameter fields.
+    fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
         reject_binary(seg)?;
-        let Some([days, limit, all]) = seg.deg(3).map(|deg| deg.0.as_slice()) else {
+        let Some([retention, limit, all]) = seg.deg(3).map(|deg| deg.0.as_slice()) else {
             return Err(Error::Invalid("turnover parameter group"));
         };
         if seg.deg(4).is_some() {
             return Err(Error::Invalid("unexpected turnover field"));
         }
-        let params = TurnoverParameters {
+        Ok(Self {
             job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
-            retention_days: num(&days.0, 4)?,
+            retention_days: days(&retention.0)?,
             permits_entry_limit: yes_no(&limit.0)?,
             permits_all_accounts: yes_no(&all.0)?,
-        };
-        params.validate()?;
-        Ok(constructor(params))
+        })
     }
 
-    /// Builds the advertised layout with a caller-provided number and reference.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<RawSegment, Error> {
-        let (id, version, p) = match self {
-            Self::DateRange6(p) => ("HIKAZS", 6, p),
-            Self::DateRange7(p) => ("HIKAZS", 7, p),
-            Self::NewEntries6(p) => ("HIKANS", 6, p),
-            Self::NewEntries7(p) => ("HIKANS", 7, p),
-        };
-        check_header(id, number, reference)?;
-        p.validate()?;
-        let flag = |value| RawDe(vec![if value { b'J' } else { b'N' }]);
-        let mut header = vec![
-            RawDe(id.as_bytes().to_vec()),
-            decimal(number),
-            decimal(version),
-        ];
-        header.extend(reference.map(decimal));
-        let [max, signatures, class] = p.job.raw_groups();
-        Ok(RawSegment(vec![
-            RawDeg(header),
-            max,
-            signatures,
-            class,
-            RawDeg(vec![
-                decimal(p.retention_days),
-                flag(p.permits_entry_limit),
-                flag(p.permits_all_accounts),
-            ]),
-        ]))
+    /// Writes the common parameter fields.
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        if !(1..=9999).contains(&self.retention_days) {
+            return Err(WriteError::InvalidField("turnover retention days"));
+        }
+        let flag = |value| if value { b"J".as_slice() } else { b"N" };
+        self.job.write(seg);
+        seg.deg()
+            .de(self.retention_days)
+            .de(flag(self.permits_entry_limit))
+            .de(flag(self.permits_all_accounts));
+        Ok(())
     }
 }
+
+/// Defines a versioned turnover parameter segment.
+macro_rules! layout {
+    ($name:ident, $code:literal, $version:literal) => {
+        #[doc = concat!("`", $code, "` segment, version ", $version, ".")]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct $name(#[doc = "Advertised turnover parameters."] pub TurnoverParameters);
+
+        impl DecodePayload for $name {
+            type Error = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                super::check_reference::<Self>(seg)?;
+                TurnoverParameters::decode(seg).map(Self)
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $code;
+            const VERSION: u16 = $version;
+
+            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                self.0.write(seg)
+            }
+        }
+    };
+}
+
+layout!(Hikazs6, "HIKAZS", 6);
+layout!(Hikazs7, "HIKAZS", 7);
+layout!(Hikans6, "HIKANS", 6);
+layout!(Hikans7, "HIKANS", 7);

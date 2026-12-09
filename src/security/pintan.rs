@@ -1,90 +1,208 @@
 //! PIN management, TAN generator registration, synchronization and usage.
 //!
-//! These codecs check individual segments, not dialog state, signatures, or
-//! bank-specific restrictions on PINs and TANs. Requests omit the segment
-//! reference; parameters reference `HKVVB` and `HITAZ` references `HKTAZ`.
-//! Matching the reference to the actual request requires dialog context.
+//! Requests omit the segment reference; parameters reference `HKVVB` and
+//! `HITAZ` references `HKTAZ`. Matching the reference to the actual request
+//! requires dialog context.
 
+use jiff::civil::Date;
 use sec::Secret;
 
 use super::{SecurityError, groups, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
 pub mod account;
 pub mod generator;
-pub mod sync;
+mod sync;
 pub mod usage;
 
-/// Identifies the operation described by a PIN management parameter segment.
+generator::payloads!(Hktau1, Hitaus1, V1);
+generator::payloads!(Hktau2, Hitaus2, V2);
+generator::payloads!(Hktau3, Hitaus3, V3);
+
+/// Synchronizes the bank's counter with the card's current counter.
+#[derive(Clone, Debug)]
+pub struct Hktsy1 {
+    /// Application transaction counter displayed by the generator.
+    pub atc: u32,
+    /// TAN generated for the synchronization.
+    pub tan: Secret<String>,
+    /// Card identifier, present if requested by the bank parameters.
+    pub card_number: Option<Secret<String>>,
+    /// Card sequence identifier, independently requested by the bank.
+    pub card_sequence: Option<Secret<String>>,
+}
+
+/// Specifies the data required by this bank for synchronization.
+#[derive(Clone, Debug)]
+pub struct Hitsys1 {
+    /// Limits and signature requirements for the order.
+    pub header: JobParameters,
+    /// Whether the order must include a card identifier.
+    pub require_card_number: bool,
+    /// Whether the order must include the card sequence identifier.
+    pub require_card_sequence: bool,
+}
+
+/// Requests all usage information with the original header-only order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PinOperation {
-    /// Replace the PIN.
-    Change,
-    /// Block online access.
-    Lock,
-    /// Clear a PIN block.
-    Unlock,
+pub struct Hktaz1;
+
+/// Requests usage information within optional date bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hktaz2 {
+    /// First date to report.
+    pub from: Option<Date>,
+    /// Last date to report.
+    pub until: Option<Date>,
 }
 
-/// Contains the body of a PIN or TAN administration segment.
-pub enum Payload {
-    /// Carries the replacement PIN, if supplied (`HKPAE`).
-    ChangePin(Option<Secret<String>>),
-    /// Requests a PIN block (`HKPSP`).
-    LockPin,
-    /// Requests removal of a PIN block (`HKPSA`).
-    UnlockPin,
-    /// Advertises limits for a PIN management order.
-    PinParameters(PinOperation, JobParameters),
-    /// Registers or changes a TAN medium.
-    Registration(generator::Payload),
-    /// Synchronizes the generator counter.
-    Synchronization(sync::Payload),
-    /// Requests or reports TAN list usage.
-    Usage(usage::Payload),
+/// Reports consumption for one TAN list in the original layout.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hitaz1 {
+    /// List metadata and individual TANs.
+    pub report: usage::Report,
 }
 
-/// Decodes the segment body according to its identifier and version.
-pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
-    match (s.seg_type(), s.version()) {
-        ("HKPAE", 1) => {
-            check_reference(s.seg_type(), s.reference())?;
-            groups(s, 0, 1)?;
-            if s.deg(0).is_some() {
-                shape(s, 0, 0, 1)?;
-            }
-            Ok(Payload::ChangePin(optional(s, 0, 0, 99)?.map(Secret::new)))
+/// Reports consumption for one TAN list with optional account details.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hitaz2 {
+    /// List metadata and individual TANs.
+    pub report: usage::Report,
+}
+
+/// Advertises limits for TAN usage orders in the original layout.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hitazs1 {
+    /// Common parameter fields.
+    pub header: JobParameters,
+}
+
+/// Advertises limits for TAN usage orders with optional date bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hitazs2 {
+    /// Common parameter fields.
+    pub header: JobParameters,
+}
+
+/// Carries a replacement PIN for a PIN change order.
+pub struct Hkpae1 {
+    /// New PIN, if supplied in the order.
+    pub pin: Option<Secret<String>>,
+}
+
+impl DecodePayload for Hkpae1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference::<Self>(s)?;
+        groups(s, 0, 1)?;
+        if s.deg(0).is_some() {
+            shape(s, 0, 0, 1)?;
         }
-        ("HKPSP" | "HKPSA", 1) => {
-            check_reference(s.seg_type(), s.reference())?;
-            groups(s, 0, 0)?;
-            Ok(if s.seg_type() == "HKPSP" {
-                Payload::LockPin
-            } else {
-                Payload::UnlockPin
-            })
-        }
-        ("HIPAES" | "HIPSPS" | "HIPSAS", 1) => {
-            check_reference(s.seg_type(), s.reference())?;
-            groups(s, 3, 3)?;
-            let op = match s.seg_type() {
-                "HIPAES" => PinOperation::Change,
-                "HIPSPS" => PinOperation::Lock,
-                _ => PinOperation::Unlock,
-            };
-            Ok(Payload::PinParameters(op, read_job(s)?))
-        }
-        ("HKTAU" | "HITAUS", _) => generator::decode(s).map(Payload::Registration),
-        ("HKTSY" | "HITSYS", _) => sync::decode(s).map(Payload::Synchronization),
-        ("HKTAZ" | "HITAZ" | "HITAZS", _) => usage::decode(s).map(Payload::Usage),
-        _ => Err(SecurityError::Unsupported),
+        Ok(Self {
+            pin: optional(s, 0, 0, 99)?.map(Secret::new),
+        })
     }
+}
+
+impl SegmentPayload for Hkpae1 {
+    const TYPE: &'static str = "HKPAE";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        if let Some(pin) = &self.pin {
+            seg.deg().de(wire_secret(pin, 99, "PIN")?);
+        }
+        Ok(())
+    }
+}
+
+/// Defines a PIN administration order without body fields.
+macro_rules! pin_order {
+    ($name:ident, $kind:literal, $description:literal) => {
+        #[doc = $description]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct $name;
+
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                check_reference::<Self>(s)?;
+                groups(s, 0, 0)?;
+                Ok(Self)
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = 1;
+
+            fn write(&self, _: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+                Ok(())
+            }
+        }
+    };
+}
+
+pin_order!(Hkpsp1, "HKPSP", "Requests a PIN block.");
+pin_order!(Hkpsa1, "HKPSA", "Requests removal of a PIN block.");
+
+/// Defines a bank parameter segment for a PIN management order.
+macro_rules! pin_parameters {
+    ($name:ident, $kind:literal, $description:literal) => {
+        #[doc = $description]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct $name {
+            /// Common business parameter fields.
+            pub header: JobParameters,
+        }
+
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                check_reference::<Self>(s)?;
+                groups(s, 3, 3)?;
+                Ok(Self {
+                    header: read_job(s)?,
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = 1;
+
+            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+                self.header.write(seg);
+                Ok(())
+            }
+        }
+    };
+}
+
+pin_parameters!(Hipaes1, "HIPAES", "Advertises limits for changing the PIN.");
+pin_parameters!(Hipsps1, "HIPSPS", "Advertises limits for blocking the PIN.");
+pin_parameters!(
+    Hipsas1,
+    "HIPSAS",
+    "Advertises limits for unblocking the PIN."
+);
+
+/// Checks the direction-specific header reference.
+fn check_reference<T: SegmentPayload>(s: &ParsedSegment) -> Result<(), SecurityError> {
+    if T::TYPE.starts_with("HI") != s.reference().is_some() {
+        return Err(SecurityError::Field("segment reference"));
+    }
+    Ok(())
 }
 
 /// Checks a secret before writing it, without silently stripping spaces.
@@ -111,62 +229,5 @@ fn optional(
         Ok(None)
     } else {
         text(s, g, d, max).map(Some)
-    }
-}
-
-/// Checks reference presence for a recognized PIN/TAN administration segment.
-fn check_reference(kind: &str, reference: Option<u16>) -> Result<(), SecurityError> {
-    if kind.starts_with("HI") != reference.is_some() {
-        return Err(SecurityError::Field("segment reference"));
-    }
-    Ok(())
-}
-
-/// Appends a body and its supplied header as a single writer operation.
-fn append(
-    msg: &mut MessageWriter<'_>,
-    kind: &str,
-    n: u16,
-    v: u16,
-    reference: Option<u16>,
-    body: impl FnOnce(&mut SegmentWriter<'_>) -> Result<(), WriteError>,
-) -> Result<(), SecurityError> {
-    check_reference(kind, reference)?;
-    msg.append_with_reference(kind, n, v, reference, body)?;
-    Ok(())
-}
-
-impl Payload {
-    /// Appends the payload with a segment number and optional segment reference.
-    pub fn write_to(
-        &self,
-        n: u16,
-        reference: Option<u16>,
-        msg: &mut MessageWriter<'_>,
-    ) -> Result<(), SecurityError> {
-        match self {
-            Self::ChangePin(pin) => append(msg, "HKPAE", n, 1, reference, |seg| {
-                if let Some(pin) = pin {
-                    seg.deg().de(wire_secret(pin, 99, "PIN")?);
-                }
-                Ok(())
-            }),
-            Self::LockPin => append(msg, "HKPSP", n, 1, reference, |_| Ok(())),
-            Self::UnlockPin => append(msg, "HKPSA", n, 1, reference, |_| Ok(())),
-            Self::PinParameters(op, params) => {
-                let kind = match op {
-                    PinOperation::Change => "HIPAES",
-                    PinOperation::Lock => "HIPSPS",
-                    PinOperation::Unlock => "HIPSAS",
-                };
-                append(msg, kind, n, 1, reference, |seg| {
-                    params.write(seg);
-                    Ok(())
-                })
-            }
-            Self::Registration(value) => value.write_to(n, reference, msg),
-            Self::Synchronization(value) => value.write_to(n, reference, msg),
-            Self::Usage(value) => value.write_to(n, reference, msg),
-        }
     }
 }

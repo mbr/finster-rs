@@ -45,7 +45,7 @@ def emit_fields(fields, nested):
             raise ValueError(f"unknown cardinality: {method}")
 
 
-def encode_record(name, fields, code=None, ver=None):
+def encode_record(name, fields, code=None, ver=None, required=False):
     """Emit a private DEG serializer or a complete registered segment serializer."""
     body = list(emit_fields(fields, nested=code is None))
     if code is None:
@@ -58,12 +58,8 @@ def encode_record(name, fields, code=None, ver=None):
             "}",
         ]
     return [
-        f"impl super::Layout for {name} {{",
-        "    fn encode(&self, out: &mut crate::wire::writer::MessageWriter<'_>, number: u16, reference: Option<u16>) -> Result<(), crate::wire::writer::WriteError> {",
-        f'        super::encode::segment(out, "{code}", {ver}, number, reference, |{"s" if body else "_"}| {{',
-        *("            " + line for line in body),
-        "            Ok(())",
-        "        })",
-        "    }",
-        "}",
+        f'payload!({name}, "{code}", {ver}, {str(required).lower()}, |self, {"s" if body else "_"}| {{',
+        *("    " + line for line in body),
+        "    Ok(())",
+        "});",
     ]

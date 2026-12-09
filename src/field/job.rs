@@ -3,7 +3,7 @@
 use std::{fmt, str::FromStr};
 
 use crate::wire::{
-    ParsedSegment, RawDe, RawDeg,
+    ParsedSegment,
     writer::{SegmentWriter, WriteError},
 };
 
@@ -117,12 +117,6 @@ impl JobParameters {
                 .map_err(|_| error)?
                 .parse()?,
         )
-    }
-
-    /// Returns the three one-element groups for raw-segment encoders.
-    pub(crate) fn raw_groups(self) -> [RawDeg; 3] {
-        self.numbers()
-            .map(|n| RawDeg(vec![RawDe(n.to_string().into_bytes())]))
     }
 
     /// Returns the values in their mandatory wire order.

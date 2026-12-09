@@ -3,17 +3,18 @@
 //! dialog constraints, not properties of an isolated request.
 
 use crate::{
-    business::{Error, check_header, reject_binary},
+    business::{Error, check_reference, reject_binary},
     field::BankId,
-    wire::{ParsedSegment, RawDe, RawDeg, RawSegment, writer::WireText},
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment, RawDe, RawDeg,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
-
-/// Verified tax-exemption inquiry layouts.
-pub const LAYOUTS: &[(&str, u16)] = &[("HKFRD", 4)];
 
 /// Names the institution, account and years whose exemption data are sought.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Body {
+pub struct Hkfrd4 {
     /// Bank selected by national identifier.
     pub bank: Option<BankId>,
     /// Institution selector from the bank parameters.
@@ -87,13 +88,11 @@ fn group(fields: &[&str]) -> RawDeg {
     )
 }
 
-impl Body {
-    /// Decodes exactly version four, never guessing a continuation from its value.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        if !LAYOUTS.contains(&(seg.seg_type(), seg.version())) {
-            return Err(Error::Unsupported);
-        }
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
+impl DecodePayload for Hkfrd4 {
+    type Error = Error;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
+        check_reference::<Self>(seg)?;
         reject_binary(seg)?;
         if seg.deg(15).is_some() {
             return Err(Error::Invalid("excess HKFRD fields"));
@@ -138,11 +137,12 @@ impl Body {
             continuation: scalar(seg, 14)?.map(|b| text(b, 35)).transpose()?,
         })
     }
+}
 
+impl Hkfrd4 {
     /// Encodes the shortest positional form, padding all nine year slots before
     /// a continuation as required by Formals H.1.2.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
-        check_header("HKFRD", number, reference)?;
+    fn groups(&self) -> Result<Vec<RawDeg>, Error> {
         if self.institution.is_some_and(|n| n > 99)
             || self.max_entries.is_some_and(|n| !(1..=9999).contains(&n))
             || self
@@ -153,9 +153,9 @@ impl Body {
         {
             return Err(Error::Invalid("invalid HKFRD numeric selection"));
         }
-        let mut groups = vec![group(&["HKFRD", &number.to_string(), "4"])];
+        let mut groups = Vec::new();
         let mut put = |index: usize, g| {
-            groups.resize_with(index + 1, RawDeg::default);
+            groups.resize_with(index, RawDeg::default);
             groups.push(g);
         };
         if let Some(bank) = &self.bank {
@@ -191,8 +191,19 @@ impl Body {
             check_text(s, 35)?;
             put(14, group(&[s]));
         }
-        let mut bytes = Vec::new();
-        RawSegment(groups).write(&mut bytes);
-        Ok(bytes)
+        Ok(groups)
+    }
+}
+
+impl SegmentPayload for Hkfrd4 {
+    const TYPE: &'static str = "HKFRD";
+    const VERSION: u16 = 4;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        let groups = self.groups().map_err(|e| match e {
+            Error::Invalid(name) => WriteError::InvalidField(name),
+            _ => WriteError::InvalidField("HKFRD bank identifier"),
+        })?;
+        seg.write_raw_body(&groups)
     }
 }

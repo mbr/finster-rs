@@ -5,15 +5,16 @@
 use jiff::civil::{Date, Time};
 
 use super::{
+    NumberedPayload,
     envelope::MessageReference,
     feedback::{FeedbackEntry, Scope},
 };
 use crate::{
     field::job::JobParameters,
-    segments::SegmentPayload,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
@@ -23,7 +24,14 @@ use crate::{
 pub struct DecodeError(&'static str);
 
 /// Checks the body layout and rejects binary framing anywhere in these schemas.
-fn shape(s: &ParsedSegment, required: usize, widths: &[(usize, usize)]) -> Result<(), DecodeError> {
+fn shape<T: NumberedPayload>(
+    s: &ParsedSegment,
+    required: usize,
+    widths: &[(usize, usize)],
+) -> Result<(), DecodeError> {
+    if s.reference().is_some() != T::REQUIRES_REFERENCE {
+        return Err(DecodeError("reference"));
+    }
     for (g, &(min, max)) in widths.iter().enumerate() {
         let Some(deg) = s.deg(g) else {
             if g < required {
@@ -100,7 +108,7 @@ fn date_bytes(value: Date) -> Result<String, WriteError> {
 
 /// Requests status entries within optional date and pagination limits.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Hkpro {
+pub struct Hkpro4 {
     /// Inclusive first date.
     pub from: Option<Date>,
     /// Inclusive last date.
@@ -111,7 +119,7 @@ pub struct Hkpro {
     pub continuation: Option<String>,
 }
 
-impl SegmentPayload for Hkpro {
+impl SegmentPayload for Hkpro4 {
     const TYPE: &'static str = "HKPRO";
     const VERSION: u16 = 4;
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -143,7 +151,7 @@ impl SegmentPayload for Hkpro {
 
 /// Reports a single status of a message or order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hipro {
+pub struct Hipro4 {
     /// Original customer message, not the current status request.
     pub original: MessageReference,
     /// Original order segment, absent for whole-message status.
@@ -155,13 +163,17 @@ pub struct Hipro {
     /// Feedback including any data element reference and parameters.
     pub feedback: FeedbackEntry,
 }
-impl Hipro {
+impl Hipro4 {
     /// Returns the scope of the historical feedback, not its header binding.
     fn scope(&self) -> Scope {
         self.order.map_or(Scope::Message, Scope::Segment)
     }
+}
 
-    /// Writes the report body after validating the historical message reference.
+impl SegmentPayload for Hipro4 {
+    const TYPE: &'static str = "HIPRO";
+    const VERSION: u16 = 4;
+
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         if !(1..=9999).contains(&self.original.message_number)
             || self.order.is_some_and(|n| !(1..=999).contains(&n))
@@ -194,8 +206,8 @@ impl Hipro {
 
 /// Signals that the client is still active.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Hklif;
-impl SegmentPayload for Hklif {
+pub struct Hklif1;
+impl SegmentPayload for Hklif1 {
     const TYPE: &'static str = "HKLIF";
     const VERSION: u16 = 1;
     fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -203,90 +215,89 @@ impl SegmentPayload for Hklif {
     }
 }
 
-/// A version-checked status or life-indicator segment body.
+/// Describes the bank's status request limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Status {
-    /// Customer status request.
-    Hkpro(Hkpro),
-    /// Bank report referencing a status request.
-    Hipro(Hipro),
-    /// Bank parameters referencing processing preparation.
-    Hipros(JobParameters),
-    /// Customer life indicator.
-    Hklif(Hklif),
+pub struct Hipros4 {
+    /// Job limits advertised for status requests.
+    pub parameters: JobParameters,
 }
 
-impl TryFrom<&ParsedSegment> for Status {
-    type Error = DecodeError;
-    fn try_from(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        let field = |g, d| s.de(g, d).ok_or(DecodeError("missing field"));
-        let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
-        match (s.seg_type(), s.version(), s.reference()) {
-            ("HKPRO", 4, None) => {
-                shape(s, 0, &[(0, 1); 4])?;
-                Ok(Self::Hkpro(Hkpro {
-                    from: optional(0).map(date).transpose()?,
-                    until: optional(1).map(date).transpose()?,
-                    max_entries: optional(2).map(|b| number(b, 1, 9999)).transpose()?,
-                    continuation: optional(3).map(|b| text(b, 35)).transpose()?,
-                }))
-            }
-            ("HIPRO", 4, Some(_)) => {
-                shape(s, 5, &[(2, 2), (0, 1), (1, 1), (1, 1), (3, 13)])?;
-                let order = optional(1).map(|b| number(b, 1, 999)).transpose()?;
-                let scope = order.map_or(Scope::Message, Scope::Segment);
-                Ok(Self::Hipro(Hipro {
-                    original: MessageReference {
-                        dialog_id: text(field(0, 0)?, 30)?,
-                        message_number: number(field(0, 1)?, 1, 9999)?,
-                    },
-                    order,
-                    date: date(field(2, 0)?)?,
-                    time: time(field(3, 0)?)?,
-                    feedback: FeedbackEntry::read_group(s, 4, scope)
-                        .map_err(|_| DecodeError("feedback"))?,
-                }))
-            }
-            ("HIPROS", 4, Some(_)) => {
-                shape(s, 3, &[(1, 1); 3])?;
-                Ok(Self::Hipros(
-                    JobParameters::read(s).map_err(|_| DecodeError("job parameters"))?,
-                ))
-            }
-            ("HKLIF", 1, None) => {
-                shape(s, 0, &[])?;
-                Ok(Self::Hklif(Hklif))
-            }
-            _ => Err(DecodeError("identifier, version, or reference")),
-        }
+impl SegmentPayload for Hipros4 {
+    const TYPE: &'static str = "HIPROS";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.parameters.write(s);
+        Ok(())
     }
 }
-impl Status {
-    /// Writes the segment atomically. Bank responses must reference the
-    /// customer request or preparation segment; customer segments must not.
-    pub fn encode(
-        &self,
-        writer: &mut MessageWriter<'_>,
-        number: u16,
-        reference: Option<u16>,
-    ) -> Result<(), WriteError> {
-        match (self, reference) {
-            (Self::Hkpro(v), None) => {
-                writer.append_segment(Hkpro::TYPE, number, Hkpro::VERSION, |s| v.write(s))
-            }
-            (Self::Hklif(v), None) => {
-                writer.append_segment(Hklif::TYPE, number, Hklif::VERSION, |s| v.write(s))
-            }
-            (Self::Hipro(v), Some(_)) => {
-                writer.append_with_reference("HIPRO", number, 4, reference, |s| v.write(s))
-            }
-            (Self::Hipros(v), Some(_)) => {
-                writer.append_with_reference("HIPROS", number, 4, reference, |s| {
-                    v.write(s);
-                    Ok(())
-                })
-            }
-            _ => Err(WriteError::InvalidHeader),
-        }
+
+impl NumberedPayload for Hkpro4 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+
+impl DecodePayload for Hkpro4 {
+    type Error = DecodeError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        shape::<Self>(s, 0, &[(0, 1); 4])?;
+        let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
+        Ok(Self {
+            from: optional(0).map(date).transpose()?,
+            until: optional(1).map(date).transpose()?,
+            max_entries: optional(2).map(|b| number(b, 1, 9999)).transpose()?,
+            continuation: optional(3).map(|b| text(b, 35)).transpose()?,
+        })
+    }
+}
+
+impl NumberedPayload for Hipro4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
+impl DecodePayload for Hipro4 {
+    type Error = DecodeError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        let field = |g, d| s.de(g, d).ok_or(DecodeError("missing field"));
+        let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
+        shape::<Self>(s, 5, &[(2, 2), (0, 1), (1, 1), (1, 1), (3, 13)])?;
+        let order = optional(1).map(|b| number(b, 1, 999)).transpose()?;
+        let scope = order.map_or(Scope::Message, Scope::Segment);
+        Ok(Self {
+            original: MessageReference {
+                dialog_id: text(field(0, 0)?, 30)?,
+                message_number: number(field(0, 1)?, 1, 9999)?,
+            },
+            order,
+            date: date(field(2, 0)?)?,
+            time: time(field(3, 0)?)?,
+            feedback: FeedbackEntry::read_group(s, 4, scope)
+                .map_err(|_| DecodeError("feedback"))?,
+        })
+    }
+}
+
+impl NumberedPayload for Hipros4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
+impl DecodePayload for Hipros4 {
+    type Error = DecodeError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        shape::<Self>(s, 3, &[(1, 1); 3])?;
+        Ok(Self {
+            parameters: JobParameters::read(s).map_err(|_| DecodeError("job parameters"))?,
+        })
+    }
+}
+
+impl NumberedPayload for Hklif1 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+
+impl DecodePayload for Hklif1 {
+    type Error = DecodeError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        shape::<Self>(s, 0, &[])?;
+        Ok(Self)
     }
 }

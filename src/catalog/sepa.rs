@@ -9,7 +9,7 @@ use crate::{
     business::sal::Account,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment,
-        writer::{MessageWriter, WireText},
+        writer::{SegmentWriter, WireText},
     },
 };
 
@@ -24,27 +24,6 @@ pub struct Order {
     pub document: Vec<u8>,
 }
 
-/// Version-specific SEPA customer orders with one payment document.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Sepa {
-    /// Single credit transfer.
-    Hkccs1(Order),
-    /// Scheduled single credit transfer.
-    Hkcse1(Order),
-    /// Instant payment.
-    Hkipz1(Order),
-    /// Scheduled single core direct debit.
-    Hkdse1(Order),
-    /// Scheduled single direct debit subject to the bank's instrument list.
-    Hkdse2(Order),
-    /// Scheduled single COR1 direct debit.
-    Hkdsc1(Order),
-    /// Scheduled single business-to-business direct debit.
-    Hkbse1(Order),
-    /// Scheduled single business-to-business direct debit, revised layout.
-    Hkbse2(Order),
-}
-
 /// Checks the descriptor without silently changing its wire representation.
 fn descriptor(text: &str) -> Result<WireText<'_>, CatalogError> {
     if text.trim_matches(' ') != text {
@@ -53,22 +32,10 @@ fn descriptor(text: &str) -> Result<WireText<'_>, CatalogError> {
     WireText::an_required(text, 256, "SEPA descriptor").map_err(|_| CatalogError)
 }
 
-impl Sepa {
-    /// Decodes a supported identifier and version from a framed segment.
-    pub fn decode(s: &ParsedSegment) -> Result<Option<Self>, CatalogError> {
-        let constructor: fn(Order) -> Self = match (s.seg_type(), s.version()) {
-            ("HKCCS", 1) => Self::Hkccs1,
-            ("HKCSE", 1) => Self::Hkcse1,
-            ("HKIPZ", 1) => Self::Hkipz1,
-            ("HKDSE", 1) => Self::Hkdse1,
-            ("HKDSE", 2) => Self::Hkdse2,
-            ("HKDSC", 1) => Self::Hkdsc1,
-            ("HKBSE", 1) => Self::Hkbse1,
-            ("HKBSE", 2) => Self::Hkbse2,
-            _ => return Ok(None),
-        };
-        if s.reference().is_some()
-            || s.de(1, 1).is_some()
+impl Order {
+    /// Reads an order with a text descriptor and a mandatory binary document.
+    fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
+        if s.de(1, 1).is_some()
             || s.is_binary(1, 0)
             || s.de(2, 1).is_some()
             || !s.is_binary(2, 0)
@@ -81,42 +48,38 @@ impl Sepa {
         let text: String = bytes.iter().copied().map(char::from).collect();
         descriptor(&text)?;
         let document = s.de(2, 0).filter(|b| !b.is_empty()).ok_or(CatalogError)?;
-        Ok(Some(constructor(Order {
+        Ok(Self {
             account,
             descriptor: text,
             document: document.to_vec(),
-        })))
+        })
     }
 
-    /// Encodes the validated groups and common segment header.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, CatalogError> {
-        let (kind, version, order) = match self {
-            Self::Hkccs1(o) => ("HKCCS", 1, o),
-            Self::Hkcse1(o) => ("HKCSE", 1, o),
-            Self::Hkipz1(o) => ("HKIPZ", 1, o),
-            Self::Hkdse1(o) => ("HKDSE", 1, o),
-            Self::Hkdse2(o) => ("HKDSE", 2, o),
-            Self::Hkdsc1(o) => ("HKDSC", 1, o),
-            Self::Hkbse1(o) => ("HKBSE", 1, o),
-            Self::Hkbse2(o) => ("HKBSE", 2, o),
-        };
-        if reference.is_some() || !(1..=MAX_BINARY_LENGTH).contains(&order.document.len()) {
+    /// Writes the checked order without interpreting the document contents.
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), CatalogError> {
+        if !(1..=MAX_BINARY_LENGTH).contains(&self.document.len()) {
             return Err(CatalogError);
         }
-        let account = order.account.encode_kti().map_err(|_| CatalogError)?;
-        let descriptor = descriptor(&order.descriptor)?;
-        let mut out = Vec::new();
-        let mut writer = MessageWriter::new(&mut out);
-        let mut seg = writer
-            .segment(kind, number, version)
-            .map_err(|_| CatalogError)?;
+        let account = self.account.encode_kti().map_err(|_| CatalogError)?;
+        let descriptor = descriptor(&self.descriptor)?;
         let mut kti = seg.deg();
         for de in account.0 {
             kti.de(de.0.as_slice());
         }
         seg.deg().de(descriptor);
-        seg.deg().de_binary(&order.document);
-        drop(seg);
-        Ok(out)
+        seg.deg().de_binary(&self.document);
+        Ok(())
     }
+}
+
+super::layouts! {
+    reference = false;
+    Hkccs1, "HKCCS", 1, Order;
+    Hkcse1, "HKCSE", 1, Order;
+    Hkipz1, "HKIPZ", 1, Order;
+    Hkdse1, "HKDSE", 1, Order;
+    Hkdse2, "HKDSE", 2, Order;
+    Hkdsc1, "HKDSC", 1, Order;
+    Hkbse1, "HKBSE", 1, Order;
+    Hkbse2, "HKBSE", 2, Order;
 }

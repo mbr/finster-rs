@@ -3,24 +3,26 @@
 use finster::{
     business::{
         Error,
-        baz::{Body, Direction, FileInfo, Format, Missing, Outstanding, Present, Signed, Signer},
+        baz::{Direction, FileInfo, Format, Hibaz1, Missing, Outstanding, Present, Signed, Signer},
+        encode,
         sal::{Account, International, Timestamp},
     },
     field::{Amount, BankId},
     parse_message,
+    segments::DecodeError,
 };
 use jiff::civil::{date, time};
 
 /// Parses the fixture without discarding binary framing.
-fn decode(wire: &[u8]) -> Result<Body, Error> {
-    Body::decode(&parse_message(wire).expect("wire syntax")[0])
+fn decode(wire: &[u8]) -> Result<Hibaz1, DecodeError<Error>> {
+    parse_message(wire).expect("wire syntax")[0].decode_as()
 }
 
 /// Exercises all file-information fields and a hole before missing signatures.
 #[test]
 fn full_file_report_matches_independent_body() {
     let wire = b"HIBAZ:7:1:4+DE02120300000000202051:BYLADEM1001+A?+B+2:12,34:EUR:G:2:20240229:M\xfcller:20240201::file\r\n2:@5@AF 01:20240301:X?:Y++280:12345678:usr::1:20240202:101112+++056:::Name:3'";
-    let expected = Body {
+    let expected = Hibaz1 {
         account: Account::International(International {
             iban: "DE02120300000000202051".parse().expect("IBAN"),
             bic: "BYLADEM1001".parse().expect("BIC"),
@@ -79,14 +81,20 @@ fn full_file_report_matches_independent_body() {
             }),
         ],
     };
-    assert_eq!(decode(wire), Ok(expected.clone()));
-    assert_eq!(expected.encode(7, Some(4)).expect("encode"), wire);
+    assert_eq!(decode(wire).expect("valid report"), expected);
+    assert_eq!(encode(&expected, 7, Some(4)).expect("encode"), wire);
     let mut invalid = expected;
+    invalid.file.submitter = Some(String::new());
+    assert!(encode(&invalid, 7, Some(4)).is_err());
+    invalid.file.submitter = None;
+    invalid.file.created.as_mut().expect("creation").time = Some(time(10, 11, 12, 1));
+    assert!(encode(&invalid, 7, Some(4)).is_err());
+    invalid.file.created = None;
     invalid.file.hash = Some(b"af".to_vec());
-    assert!(invalid.encode(7, Some(4)).is_err());
+    assert!(encode(&invalid, 7, Some(4)).is_err());
     invalid.file.hash = None;
     invalid.file.format = Format::Dtazv;
-    assert!(invalid.encode(7, Some(4)).is_err());
+    assert!(encode(&invalid, 7, Some(4)).is_err());
 }
 
 /// Keeps the two optional lists distinct even with neither existing signature.
@@ -102,7 +110,7 @@ fn domestic_file_with_only_outstanding_signatures() {
         Some(Outstanding::Delete)
     );
     assert_eq!(body.file.format, Format::Dtazv);
-    assert_eq!(body.encode(2, Some(1)).expect("encode"), wire);
+    assert_eq!(encode(&body, 2, Some(1)).expect("encode"), wire);
 }
 
 /// Malformed bodies must not be rescued by treating a group as another type.
@@ -144,5 +152,7 @@ fn rejects_ambiguous_misplaced_and_malformed_fields() {
     ] {
         assert!(decode(wire.as_bytes()).is_err());
     }
-    assert_eq!(decode(b"HIBAZ:2:2:1'"), Err(Error::Unsupported));
+    for wire in [b"HIBAZ:2:2:1'".as_slice(), b"HKBAZ:2:1'"] {
+        assert!(matches!(decode(wire), Err(DecodeError::WrongLayout { .. })));
+    }
 }

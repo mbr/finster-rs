@@ -2,13 +2,10 @@
 
 use sec::Secret;
 
-use super::{Account, Hitan, Hktan, Process};
-use crate::{
-    security::SecurityError,
-    wire::{
-        MAX_BINARY_LENGTH,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
-    },
+use super::{Account, ChallengeDetails, OrderDetails, Process};
+use crate::wire::{
+    MAX_BINARY_LENGTH,
+    writer::{SegmentWriter, WireText, WriteError},
 };
 
 /// Emits a group at its schema position, inserting any omitted predecessors.
@@ -101,88 +98,80 @@ impl Process {
     }
 }
 
-impl Hktan {
-    /// Appends a request, rolling back the whole segment on error.
-    pub fn write_to(&self, out: &mut MessageWriter<'_>, number: u16) -> Result<(), SecurityError> {
-        self.validate()?;
-        out.append_segment("HKTAN", number, self.version as u16, |seg| {
-            let mut body = Body { out: seg, next: 0 };
-            body.at(0).deg().de(self.process.code());
-            if let Some(kind) = &self.order_type {
-                body.at(1)
-                    .deg()
-                    .de(WireText::an_required(kind, 6, "order type")?);
+impl OrderDetails {
+    /// Writes the request body after process validation.
+    pub(super) fn write(
+        &self,
+        process: Process,
+        seg: &mut SegmentWriter<'_>,
+    ) -> Result<(), WriteError> {
+        let mut body = Body { out: seg, next: 0 };
+        body.at(0).deg().de(process.code());
+        if let Some(kind) = &self.order_type {
+            body.at(1)
+                .deg()
+                .de(WireText::an_required(kind, 6, "order type")?);
+        }
+        body.account(2, &self.account)?;
+        body.bytes(3, &self.order_hash, 256)?;
+        body.string(4, &self.order_reference, 35)?;
+        body.flag(5, self.further_tan);
+        body.flag(6, self.cancel);
+        body.account(7, &self.sms_account)?;
+        if let Some(class) = self.challenge_class {
+            if class > 99 {
+                return Err(WriteError::InvalidField("challenge class"));
             }
-            body.account(2, &self.account)?;
-            body.bytes(3, &self.order_hash, 256)?;
-            body.string(4, &self.order_reference, 35)?;
-            body.flag(5, self.further_tan);
-            body.flag(6, self.cancel);
-            body.account(7, &self.sms_account)?;
-            if let Some(class) = self.challenge_class {
-                if class > 99 {
-                    return Err(WriteError::InvalidField("challenge class"));
-                }
-                body.at(8).deg().de(class);
-            }
-            if !self.parameters.is_empty() {
-                let mut g = body.at(9).deg();
-                for parameter in &self.parameters {
-                    if let Some(parameter) = parameter {
-                        g.de(WireText::an_required(
-                            parameter.reveal(),
-                            999,
-                            "challenge parameter",
-                        )?);
-                    } else {
-                        g.de(b"".as_slice());
-                    }
-                }
-            }
-            body.string(10, &self.medium, 32)?;
-            if let Some(reader) = &self.reader_response {
-                let mut group = body.at(11).deg();
-                group.de(WireText::an_required(reader.atc.reveal(), 5, "ATC")?);
-                for bin in &reader.data {
-                    group.de_binary(checked_bytes(bin, 256)?);
+            body.at(8).deg().de(class);
+        }
+        if !self.parameters.is_empty() {
+            let mut g = body.at(9).deg();
+            for parameter in &self.parameters {
+                if let Some(parameter) = parameter {
+                    g.de(WireText::an_required(
+                        parameter.reveal(),
+                        999,
+                        "challenge parameter",
+                    )?);
+                } else {
+                    g.de(b"".as_slice());
                 }
             }
-            Ok(())
-        })?;
+        }
+        body.string(10, &self.medium, 32)?;
+        if let Some(reader) = &self.reader_response {
+            let mut group = body.at(11).deg();
+            group.de(WireText::an_required(reader.atc.reveal(), 5, "ATC")?);
+            for bin in &reader.data {
+                group.de_binary(checked_bytes(bin, 256)?);
+            }
+        }
         Ok(())
     }
 }
 
-impl Hitan {
-    /// Appends a response with the required reference to the `HKTAN` segment.
-    pub fn write_to(
+impl ChallengeDetails {
+    /// Writes challenge or acknowledgment fields after process validation.
+    pub(super) fn write(
         &self,
-        out: &mut MessageWriter<'_>,
-        number: u16,
-        reference: Option<u16>,
-    ) -> Result<(), SecurityError> {
-        self.validate()?;
-        if reference.is_none() {
-            return Err(SecurityError::Field("response header reference"));
-        }
-        out.append_with_reference("HITAN", number, self.version as u16, reference, |seg| {
-            let mut body = Body { out: seg, next: 0 };
-            body.at(0).deg().de(self.process.code());
-            body.bytes(1, &self.order_hash, 256)?;
-            body.string(2, &self.order_reference, 35)?;
-            body.string(3, &self.challenge, 2048)?;
-            body.bytes(4, &self.hhd_uc, MAX_BINARY_LENGTH)?;
-            if let Some(time) = self.expires {
-                if time.year() < 0 || time.subsec_nanosecond() != 0 {
-                    return Err(WriteError::InvalidField("challenge expiry"));
-                }
-                let mut g = body.at(5).deg();
-                g.de(time.strftime("%Y%m%d").to_string().as_bytes());
-                g.de(time.strftime("%H%M%S").to_string().as_bytes());
+        process: Process,
+        seg: &mut SegmentWriter<'_>,
+    ) -> Result<(), WriteError> {
+        let mut body = Body { out: seg, next: 0 };
+        body.at(0).deg().de(process.code());
+        body.bytes(1, &self.order_hash, 256)?;
+        body.string(2, &self.order_reference, 35)?;
+        body.string(3, &self.challenge, 2048)?;
+        body.bytes(4, &self.hhd_uc, MAX_BINARY_LENGTH)?;
+        if let Some(time) = self.expires {
+            if time.year() < 0 || time.subsec_nanosecond() != 0 {
+                return Err(WriteError::InvalidField("challenge expiry"));
             }
-            body.string(6, &self.medium, 32)?;
-            Ok(())
-        })?;
+            let mut g = body.at(5).deg();
+            g.de(time.strftime("%Y%m%d").to_string().as_bytes());
+            g.de(time.strftime("%H%M%S").to_string().as_bytes());
+        }
+        body.string(6, &self.medium, 32)?;
         Ok(())
     }
 }

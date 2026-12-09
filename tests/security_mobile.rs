@@ -2,55 +2,56 @@
 
 use finster::{
     parse_message,
-    security::mobile::{
-        self, Mobile,
-        order::{Class, Order},
-        parameters::Requirements,
+    security::{
+        SecurityError,
+        mobile::{
+            Himtas3, Himtfs3, Himtrs3, Hitmls2, Hkmta3, Hkmtb3, Hkmtf3, Hkmtr3, Hkmts3, Hktml2,
+            order::Class, parameters::Requirements,
+        },
     },
+    segments::{DecodePayload, Segment},
     wire::writer::MessageWriter,
 };
 
-/// Decodes exactly one fixture and compares its encoding to the original bytes.
-fn fixture(bytes: &[u8]) -> Mobile {
+/// Decodes one fixture and writes its body under the original header.
+fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("valid wire");
-    let [segment] = segments.as_slice() else {
+    let [s] = segments.as_slice() else {
         panic!("expected one segment")
     };
-    let parsed = mobile::decode(segment).expect("valid mobile schema");
+    let payload = s.decode_as::<T>().expect("valid mobile schema");
     let mut out = Vec::new();
-    parsed
-        .write(&mut MessageWriter::new(&mut out), segment.seg_num())
-        .expect("encodable");
+    {
+        let mut writer = MessageWriter::new(&mut out);
+        let mut segment = if let Some(reference) = s.reference() {
+            writer.segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, reference)
+        } else {
+            writer.segment(T::TYPE, s.seg_num(), T::VERSION)
+        }
+        .expect("valid header");
+        payload.write(&mut segment).expect("encodable");
+    }
     assert_eq!(out, bytes);
-    parsed
+    payload
 }
 
 /// Verifies rejection above the wire grammar level.
-fn rejected(bytes: &[u8]) {
+fn rejected<T: DecodePayload>(bytes: &[u8]) {
     let s = parse_message(bytes).expect("valid wire");
-    assert!(mobile::decode(&s[0]).is_err());
+    assert!(s[0].decode_as::<T>().is_err());
 }
 
 /// Verifies handling of phone notation, consent position, aliases and Latin-1.
 #[test]
 fn connection_orders() {
-    for bytes in [
-        b"HKMTR:1:3+M+0170/1234567+phone'".as_slice(),
-        b"HKMTS:1:3+B++wallet++N'",
-        b"HKMTB:1:3+B++old+new'",
-        b"HKMTF:1:3+B+t\xe9l?+1+placeholder?:123'",
-    ] {
-        let order = fixture(bytes);
-        assert!(!format!("{order:?}").contains("placeholder"));
-    }
-    let Mobile::Order(Order::Change {
-        connection,
-        old,
-        alternate: false,
-    }) = fixture(b"HKMTA:2:3+M+(0170) 1234567+before+after+DE00000000000000000000:TESTDE00XXX+J'")
-    else {
-        panic!("expected change")
-    };
+    fixture::<Hkmtr3>(b"HKMTR:1:3+M+0170/1234567+phone'");
+    fixture::<Hkmts3>(b"HKMTS:1:3+B++wallet++N'");
+    fixture::<Hkmtb3>(b"HKMTB:1:3+B++old+new'");
+    let activation = fixture::<Hkmtf3>(b"HKMTF:1:3+B+t\xe9l?+1+placeholder?:123'");
+    assert!(!format!("{activation:?}").contains("placeholder"));
+    let Hkmta3 { connection, old } = fixture::<Hkmta3>(
+        b"HKMTA:2:3+M+(0170) 1234567+before+after+DE00000000000000000000:TESTDE00XXX+J'",
+    );
     assert_eq!(old.reveal(), "before");
     assert_eq!(connection.name.reveal(), "after");
     assert_eq!(connection.contact, Some(true));
@@ -60,9 +61,7 @@ fn connection_orders() {
             contact_consent_supported: true,
         })
         .expect("requirements met");
-    let Mobile::Order(Order::Register { connection, .. }) = fixture(b"HKMTR:1:3+B++name'") else {
-        panic!("expected registration")
-    };
+    let connection = fixture::<Hkmtr3>(b"HKMTR:1:3+B++name'").connection;
     for requirements in [
         Requirements {
             debit_account_required: true,
@@ -88,7 +87,7 @@ fn removal_targets() {
         b"HKTML:1:2+S+++D'",
         b"HKTML:1:2+B++wallet+L'",
     ] {
-        fixture(bytes);
+        fixture::<Hktml2>(bytes);
     }
     for bytes in [
         b"HKTML:1:2+L+++L'".as_slice(),
@@ -98,11 +97,11 @@ fn removal_targets() {
         b"HKTML:1:2+M+1+name+D'",
         b"HKTML:1:2+A+++X'",
     ] {
-        rejected(bytes);
+        rejected::<Hktml2>(bytes);
     }
 }
 
-/// Rejects invalid types, versions, arities and oversized or missing payloads.
+/// Rejects invalid identities, arities and oversized or missing payloads.
 #[test]
 fn malformed_orders() {
     for bytes in [
@@ -110,33 +109,45 @@ fn malformed_orders() {
         b"HKMTF:1:3+M+n:extra+code'",
         b"HKMTF:1:3+L+n+code'",
         b"HKMTF:1:2+M+n+code'",
-        b"HKMTR:1:3+M++n'",
-        b"HKMTA:1:3+B+@0@+old+new'",
+    ] {
+        rejected::<Hkmtf3>(bytes);
+    }
+    for bytes in [
+        b"HKMTR:1:3+M++n'".as_slice(),
         b"HKMTR:1:3+M+01abc+name'",
         b"HKMTR:1:3+M+0+name++X'",
         b"HKMTR:1:3+M+0+name++N+extra'",
+        b"HKMTR:1:3+B++name+@0@'",
+        b"HKMTS:1:3+B++name'",
+    ] {
+        rejected::<Hkmtr3>(bytes);
+    }
+    for bytes in [
+        b"HKMTA:1:3+B+@0@+old+new'".as_slice(),
         b"HKMTA:1:3+M+0++name'",
         b"HKMTA:1:3+M+0+old+new+DE00'",
-        b"HKMTR:1:3+B++name+@0@'",
     ] {
-        rejected(bytes);
+        rejected::<Hkmta3>(bytes);
     }
-    rejected(format!("HKMTR:1:3+M+{}+name'", "0".repeat(36)).as_bytes());
-    rejected(format!("HKMTF:1:3+B+{}+code'", "n".repeat(33)).as_bytes());
-    rejected(format!("HKMTF:1:3+B+n+{}'", "c".repeat(65)).as_bytes());
+    rejected::<Hkmtr3>(format!("HKMTR:1:3+M+{}+name'", "0".repeat(36)).as_bytes());
+    rejected::<Hkmtf3>(format!("HKMTF:1:3+B+{}+code'", "n".repeat(33)).as_bytes());
+    rejected::<Hkmtf3>(format!("HKMTF:1:3+B+n+{}'", "c".repeat(65)).as_bytes());
 }
 
 /// Checks outbound length validation and redaction without relying on decoding.
 #[test]
 fn invalid_activation_does_not_append_or_disclose() {
-    let order = Mobile::Order(Order::Activate {
-        class: Class::Mobile,
-        name: sec::Secret::new("hidden-name".into()),
-        code: sec::Secret::new("sensitive".repeat(8)),
-    });
+    let order = Segment::new(
+        1,
+        Hkmtf3 {
+            class: Class::Mobile,
+            name: sec::Secret::new("hidden-name".into()),
+            code: sec::Secret::new("sensitive".repeat(8)),
+        },
+    );
     let mut out = b"prefix".to_vec();
     let err = order
-        .write(&mut MessageWriter::new(&mut out), 1)
+        .write_to(&mut MessageWriter::new(&mut out))
         .expect_err("oversized activation code");
     assert_eq!(out, b"prefix");
     let diagnostic = format!("{order:?} {err:?}");
@@ -146,63 +157,31 @@ fn invalid_activation_does_not_append_or_disclose() {
 /// Requires a reference for every bank layout and forbids it for every order ID.
 #[test]
 fn reference_direction() {
-    for bytes in [
-        b"HIMTRS:2:3+1+1+1+J:N'".as_slice(),
-        b"HIMTAS:2:3+1+1+1+N:J'",
-        b"HIMTFS:2:3+1+1+1'",
-        b"HITMLS:2:2+1+1+1'",
-        b"HKMTR:1:3:1+M+0170+name'",
-        b"HKMTS:1:3:1+B++name'",
-        b"HKMTF:1:3:1+M+n+code'",
-        b"HKMTA:1:3:1+M+0170+old+new'",
-        b"HKMTB:1:3:1+B++old+new'",
-        b"HKTML:1:2:1+A+++D'",
-    ] {
-        rejected(bytes);
-    }
+    rejected::<Himtrs3>(b"HIMTRS:2:3+1+1+1+J:N'");
+    rejected::<Himtas3>(b"HIMTAS:2:3+1+1+1+N:J'");
+    rejected::<Himtfs3>(b"HIMTFS:2:3+1+1+1'");
+    rejected::<Hitmls2>(b"HITMLS:2:2+1+1+1'");
+    rejected::<Hkmtr3>(b"HKMTR:1:3:1+M+0170+name'");
+    rejected::<Hkmts3>(b"HKMTS:1:3:1+B++name'");
+    rejected::<Hkmtf3>(b"HKMTF:1:3:1+M+n+code'");
+    rejected::<Hkmta3>(b"HKMTA:1:3:1+M+0170+old+new'");
+    rejected::<Hkmtb3>(b"HKMTB:1:3:1+B++old+new'");
+    rejected::<Hktml2>(b"HKTML:1:2:1+A+++D'");
 }
 
-/// Invalid reference numbers must not leave a partial bank segment in the buffer.
-#[test]
-fn invalid_parameter_reference_does_not_append() {
-    let Mobile::Parameters(parameters) = fixture(b"HIMTFS:4:3:2+1+1+1'") else {
-        panic!("expected parameters")
-    };
-    assert_eq!(parameters.reference, 2);
-    for invalid in [0, 1000] {
-        let mut p = parameters;
-        p.reference = invalid;
-        let mut out = b"prefix".to_vec();
-        assert!(
-            Mobile::Parameters(p)
-                .write(&mut MessageWriter::new(&mut out), 4)
-                .is_err()
-        );
-        assert_eq!(out, b"prefix");
-    }
-}
-
-/// Checks all four BPD layouts, including the two mandatory registration flags.
+/// Checks all four BPD layouts, including the mandatory registration flags.
 #[test]
 fn parameter_layouts() {
-    for bytes in [
-        b"HIMTRS:2:3:1+999+3+4+J:N'".as_slice(),
-        b"HIMTAS:2:3:2+1+0+0+N:J'",
-        b"HIMTFS:2:3:3+0+1+2'",
-        b"HITMLS:2:2:999+5+0+4'",
-    ] {
-        fixture(bytes);
-    }
-    for bytes in [
-        b"HIMTRS:2:3:1+1+1+1+J'".as_slice(),
-        b"HIMTAS:2:3:1+1+1+1+J:X'",
-        b"HIMTFS:2:3:1+1+1+1+N:J'",
-        b"HITMLS:2:2:1+01+0+0'",
-        b"HIMTFS:2:3:1+1+4+0'",
-        b"HITMLS:2:2:1+1+1+5'",
-        b"HIMTRS:2:2:1+1+1+1+J:N'",
-        b"HIMTBS:2:3:1+1+1+1+J:N'",
-    ] {
-        rejected(bytes);
-    }
+    fixture::<Himtrs3>(b"HIMTRS:2:3:1+999+3+4+J:N'");
+    fixture::<Himtas3>(b"HIMTAS:2:3:2+1+0+0+N:J'");
+    fixture::<Himtfs3>(b"HIMTFS:2:3:3+0+1+2'");
+    fixture::<Hitmls2>(b"HITMLS:2:2:999+5+0+4'");
+    rejected::<Himtrs3>(b"HIMTRS:2:3:1+1+1+1+J'");
+    rejected::<Himtas3>(b"HIMTAS:2:3:1+1+1+1+J:X'");
+    rejected::<Himtfs3>(b"HIMTFS:2:3:1+1+1+1+N:J'");
+    rejected::<Hitmls2>(b"HITMLS:2:2:1+01+0+0'");
+    rejected::<Himtfs3>(b"HIMTFS:2:3:1+1+4+0'");
+    rejected::<Hitmls2>(b"HITMLS:2:2:1+1+1+5'");
+    rejected::<Himtrs3>(b"HIMTRS:2:2:1+1+1+1+J:N'");
+    rejected::<Himtas3>(b"HIMTBS:2:3:1+1+1+1+J:N'");
 }

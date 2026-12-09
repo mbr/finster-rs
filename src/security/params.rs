@@ -3,33 +3,72 @@
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{DegWriter, MessageWriter, WireText, WriteError},
+        writer::{DegWriter, SegmentWriter, WireText, WriteError},
     },
 };
 
-/// Describes a versioned HITANS advertisement, not a customer's authorization.
-pub enum Params {
-    /// PSD2-capable TAN parameters.
-    V6(Advertisement),
-    /// TAN and decoupled authorization parameters.
-    V7(Advertisement),
+/// Defines a TAN advertisement whose method record width depends on its version.
+macro_rules! advertisement {
+    ($name:ident, $version:literal) => {
+        #[doc = concat!("Advertises bank authorization methods (`HITANS` version ", $version, ").")]
+        pub struct $name {
+            /// Per-order parameter prefix.
+            pub header: JobParameters,
+            /// Whether the one-step procedure is allowed.
+            pub one_step: bool,
+            /// Whether multiple TAN-requiring orders may appear in a message.
+            pub multiple_orders: bool,
+            /// Order hash algorithm code (0: none, 1: RIPEMD-160, 2: SHA-1).
+            pub hash_algorithm: u16,
+            /// Methods in bank-specified order.
+            pub methods: Vec<Method>,
+        }
+
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                s.reference()
+                    .ok_or(SecurityError::Field("segment reference"))?;
+                groups(s, 4, 4)?;
+                let hash_algorithm = number(s, 3, 2, 1)? as u16;
+                let methods = read_methods(s, Self::VERSION == 7)?;
+                validate(hash_algorithm, &methods, Self::VERSION == 7)?;
+                Ok(Self {
+                    header: read_job(s)?,
+                    one_step: flag(s, 0)?,
+                    multiple_orders: flag(s, 1)?,
+                    hash_algorithm,
+                    methods,
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HITANS";
+            const VERSION: u16 = $version;
+
+            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+                let v7 = Self::VERSION == 7;
+                validate(self.hash_algorithm, &self.methods, v7)?;
+                self.header.write(seg);
+                let mut g = seg.deg();
+                g.de(yn(self.one_step))
+                    .de(yn(self.multiple_orders))
+                    .de(self.hash_algorithm);
+                for (i, m) in self.methods.iter().enumerate() {
+                    m.write(&mut g, v7, i + 1 < self.methods.len())?;
+                }
+                Ok(())
+            }
+        }
+    };
 }
 
-/// Groups methods with the bank-wide limits in a single advertisement.
-pub struct Advertisement {
-    /// Per-order parameter prefix.
-    pub header: JobParameters,
-    /// Whether the one-step procedure is allowed.
-    pub one_step: bool,
-    /// Whether multiple TAN-requiring orders may appear in a message.
-    pub multiple_orders: bool,
-    /// Order hash algorithm code (0: none, 1: RIPEMD-160, 2: SHA-1).
-    pub hash_algorithm: u16,
-    /// Methods in bank-specified order.
-    pub methods: Vec<Method>,
-}
+advertisement!(Hitans6, 6);
+advertisement!(Hitans7, 7);
 
 /// Describes one authorization method advertised by the bank.
 pub struct Method {
@@ -169,31 +208,15 @@ fn method(s: &ParsedSegment, base: usize, v7: bool) -> Result<Method, SecurityEr
     Ok(m)
 }
 
-/// Decodes the four body groups of HITANS versions 6 and 7.
-pub fn decode(s: &ParsedSegment) -> Result<Params, SecurityError> {
-    let v7 = match (s.seg_type(), s.version()) {
-        ("HITANS", 6) => false,
-        ("HITANS", 7) => true,
-        _ => return Err(SecurityError::Unsupported),
-    };
-    s.reference()
-        .ok_or(SecurityError::Field("segment reference"))?;
-    groups(s, 4, 4)?;
+/// Reads the flattened list of method records at the version's declared width.
+fn read_methods(s: &ParsedSegment, v7: bool) -> Result<Vec<Method>, SecurityError> {
     let width = if v7 { 26 } else { 21 };
     shape(s, 3, 3 + 20, 3 + 98 * width)?;
     let len = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
-    let ad = Advertisement {
-        header: read_job(s)?,
-        one_step: flag(s, 0)?,
-        multiple_orders: flag(s, 1)?,
-        hash_algorithm: number(s, 3, 2, 1)? as u16,
-        methods: (3..len)
-            .step_by(width)
-            .map(|base| method(s, base, v7))
-            .collect::<Result<_, _>>()?,
-    };
-    ad.validate(v7)?;
-    Ok(if v7 { Params::V7(ad) } else { Params::V6(ad) })
+    (3..len)
+        .step_by(width)
+        .map(|base| method(s, base, v7))
+        .collect()
 }
 
 /// Checks a required AN field before any bytes are emitted.
@@ -205,103 +228,71 @@ fn an(value: &str, max: usize) -> Result<(), SecurityError> {
     Ok(())
 }
 
-impl Advertisement {
-    /// Checks field domains and dependencies for both codec directions.
-    fn validate(&self, v7: bool) -> Result<(), SecurityError> {
-        if self.hash_algorithm > 2 || !(1..=98).contains(&self.methods.len()) {
-            return Err(SecurityError::Field("parameter limits"));
-        }
-        let mut seen = [false; 98];
-        for m in &self.methods {
-            if !(900..=997).contains(&m.function)
-                || std::mem::replace(&mut seen[usize::from(m.function - 900)], true)
-            {
-                return Err(SecurityError::Field("security function"));
-            }
-            if !(1..=2).contains(&m.process)
-                || !(1..=2048).contains(&m.return_length)
-                || !(1..=4).contains(&m.dialog_scope)
-                || m.sms_account > 2
-                || !matches!(m.order_account, 0 | 2)
-                || m.initialization > 2
-                || m.medium_name > 2
-                || m.active_media.is_some_and(|v| v > 9)
-            {
-                return Err(SecurityError::Field("method limits"));
-            }
-            if m.process == 1 && (self.hash_algorithm == 0 || m.dialog_scope != 4 || m.cancellation)
-            {
-                return Err(SecurityError::Field("process variant"));
-            }
-            an(&m.technical_id, 30)?;
-            an(&m.name, 30)?;
-            an(&m.return_label, 30)?;
-            let scheme = m.scheme.as_deref();
-            match scheme {
-                None | Some("HHD" | "HHDUC" | "HHDOPT1" | "mobileTAN") => (),
-                Some("App" | "Decoupled" | "DecoupledPush") if v7 => (),
-                _ => return Err(SecurityError::Field("standard method")),
-            }
-            if let Some(version) = &m.scheme_version {
-                an(version, 10)?;
-            } else if matches!(scheme, Some("HHD" | "HHDOPT1")) {
-                return Err(SecurityError::Field("method version"));
-            }
-            let decoupled = matches!(scheme, Some("Decoupled" | "DecoupledPush"));
-            if decoupled && m.process != 2 {
-                return Err(SecurityError::Field("decoupled process"));
-            }
-            if m.input.is_some() == decoupled
-                || m.input
-                    .as_ref()
-                    .is_some_and(|v| v.length > 99 || !(1..=2).contains(&v.format))
-            {
-                return Err(SecurityError::Field("TAN input"));
-            }
-            if m.polling.is_some() != (scheme == Some("Decoupled"))
-                || m.polling
-                    .as_ref()
-                    .is_some_and(|p| p.limit > 999 || p.initial_delay > 999 || p.retry_delay > 999)
-            {
-                return Err(SecurityError::Field("polling"));
-            }
-        }
-        Ok(())
+/// Checks field domains and dependencies for both codec directions.
+fn validate(hash_algorithm: u16, methods: &[Method], v7: bool) -> Result<(), SecurityError> {
+    if hash_algorithm > 2 || !(1..=98).contains(&methods.len()) {
+        return Err(SecurityError::Field("parameter limits"));
     }
+    let mut seen = [false; 98];
+    for m in methods {
+        if !(900..=997).contains(&m.function)
+            || std::mem::replace(&mut seen[usize::from(m.function - 900)], true)
+        {
+            return Err(SecurityError::Field("security function"));
+        }
+        if !(1..=2).contains(&m.process)
+            || !(1..=2048).contains(&m.return_length)
+            || !(1..=4).contains(&m.dialog_scope)
+            || m.sms_account > 2
+            || !matches!(m.order_account, 0 | 2)
+            || m.initialization > 2
+            || m.medium_name > 2
+            || m.active_media.is_some_and(|v| v > 9)
+        {
+            return Err(SecurityError::Field("method limits"));
+        }
+        if m.process == 1 && (hash_algorithm == 0 || m.dialog_scope != 4 || m.cancellation) {
+            return Err(SecurityError::Field("process variant"));
+        }
+        an(&m.technical_id, 30)?;
+        an(&m.name, 30)?;
+        an(&m.return_label, 30)?;
+        let scheme = m.scheme.as_deref();
+        match scheme {
+            None | Some("HHD" | "HHDUC" | "HHDOPT1" | "mobileTAN") => (),
+            Some("App" | "Decoupled" | "DecoupledPush") if v7 => (),
+            _ => return Err(SecurityError::Field("standard method")),
+        }
+        if let Some(version) = &m.scheme_version {
+            an(version, 10)?;
+        } else if matches!(scheme, Some("HHD" | "HHDOPT1")) {
+            return Err(SecurityError::Field("method version"));
+        }
+        let decoupled = matches!(scheme, Some("Decoupled" | "DecoupledPush"));
+        if decoupled && m.process != 2 {
+            return Err(SecurityError::Field("decoupled process"));
+        }
+        if m.input.is_some() == decoupled
+            || m.input
+                .as_ref()
+                .is_some_and(|v| v.length > 99 || !(1..=2).contains(&v.format))
+        {
+            return Err(SecurityError::Field("TAN input"));
+        }
+        if m.polling.is_some() != (scheme == Some("Decoupled"))
+            || m.polling
+                .as_ref()
+                .is_some_and(|p| p.limit > 999 || p.initial_delay > 999 || p.retry_delay > 999)
+        {
+            return Err(SecurityError::Field("polling"));
+        }
+    }
+    Ok(())
 }
 
 /// Encodes a yes/no data element.
 fn yn(v: bool) -> &'static [u8] {
     if v { b"J" } else { b"N" }
-}
-
-impl Params {
-    /// Writes a bank parameter segment referencing the `HKVVB` request.
-    pub fn write(
-        &self,
-        w: &mut MessageWriter<'_>,
-        seq: u16,
-        reference: Option<u16>,
-    ) -> Result<(), SecurityError> {
-        let (version, ad) = match self {
-            Self::V6(ad) => (6, ad),
-            Self::V7(ad) => (7, ad),
-        };
-        let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
-        ad.validate(version == 7)?;
-        w.append_with_reference("HITANS", seq, version, Some(reference), |seg| {
-            ad.header.write(seg);
-            let mut g = seg.deg();
-            g.de(yn(ad.one_step))
-                .de(yn(ad.multiple_orders))
-                .de(ad.hash_algorithm);
-            for (i, m) in ad.methods.iter().enumerate() {
-                m.write(&mut g, version == 7, i + 1 < ad.methods.len())?;
-            }
-            Ok(())
-        })?;
-        Ok(())
-    }
 }
 
 impl Method {

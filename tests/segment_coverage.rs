@@ -1,43 +1,36 @@
-//! Checks recognition by the compiled public dispatcher, not codec conformance.
+//! Verifies the source classifications and PDF pages behind the coverage report.
 //!
-//! A typed result or `Error::Payload` means an exact-version codec was reached.
-//! An unknown result is `known-unimplemented` for a declared format or alias,
-//! and `source-only` for an inventory reference without a local definition.
-//! References with version `?` cannot be probed and are always `source-only`.
-//! Qualifying rules do not introduce new pairs. All pages are physical PDF pages.
+//! `payload_coverage` independently compares its concrete codecs to the report.
+//! Profile qualifications do not introduce new pairs.
 //!
 //! Run `cargo test --offline --test segment_coverage -- --nocapture` for totals.
-//! To refresh the report after reviewing inventory or dispatch changes, run
+//! To refresh the report after reviewing inventory or schema changes, run
 //! `cargo test --offline --test segment_coverage refresh -- --ignored`, then
 //! inspect the diff. The ordinary test never writes to the repository.
 
-use std::{collections::BTreeMap, fmt::Write as _, fs};
-
-use finster::typed::{Body, Error, parse_message};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs,
+};
 
 const INVENTORY: &str = include_str!("../spec/segment-inventory.tsv");
 const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/segment-coverage.tsv");
 
-/// Returns whether a header-only probe reached a codec, not whether it was valid.
-fn recognized(id: &str, version: u16) -> bool {
-    let input = format!("{id}:1:{version}'");
-    match parse_message(input.as_bytes()) {
-        Ok(segments) => {
-            let [segment] = segments.as_slice() else {
-                panic!("expected one segment for {id}:{version}");
+/// Reads the business tables whose layouts could not be resolved from source.
+fn unsupported_layouts() -> BTreeSet<(&'static str, u16)> {
+    include_str!("../tools/schema/coverage.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let fields: Vec<_> = row.splitn(5, '\t').collect();
+            let [id, version, _, status, _] = fields[..] else {
+                panic!("invalid schema report row: {row}")
             };
-            assert_eq!(
-                (segment.header.id.as_str(), segment.header.version),
-                (id, version)
-            );
-            !matches!(segment.body, Body::Unknown(_))
-        }
-        Err(Error::Payload { header, .. }) => {
-            assert_eq!((header.id.as_str(), header.version), (id, version));
-            true
-        }
-        Err(Error::Wire(error)) => panic!("invalid probe for {id}:{version}: {error}"),
-    }
+            (status == "unsupported")
+                .then(|| (id, version.parse().expect("numeric schema version")))
+        })
+        .collect()
 }
 
 /// Creates a compact row per inventory key, retaining multiple declaration pages.
@@ -68,14 +61,15 @@ fn report() -> String {
 
     let mut report = String::from("segment_id\tversion\tcoverage\tinventory_status\tpdf_pages\n");
     let mut totals = BTreeMap::new();
+    let mut unsupported = unsupported_layouts();
     for ((id, version), (source, pages)) in pairs {
-        let status = if version.is_some_and(|v| recognized(id, v)) {
-            "recognized"
-        } else if source == "reference-only" {
-            "source-only"
-        } else {
-            assert!(version.is_some(), "definition without a version: {id}");
-            "known-unimplemented"
+        let status = match (source, id, version) {
+            // HITAUS v3 has a concrete PIN/TAN codec despite its provenance.
+            ("reference-only", "HITAUS", Some(3)) => "recognized",
+            ("reference-only", _, _) => "source-only",
+            (_, _, None) => panic!("definition without a version: {id}"),
+            (_, _, Some(v)) if unsupported.remove(&(id, v)) => "known-unimplemented",
+            _ => "recognized",
         };
         *totals.entry((status, source)).or_insert(0_u32) += 1;
         let version = version.map_or_else(|| "?".to_owned(), |v| v.to_string());
@@ -86,6 +80,7 @@ fn report() -> String {
         )
         .expect("write to string");
     }
+    assert!(unsupported.is_empty(), "not in inventory: {unsupported:?}");
     for ((status, source), count) in totals {
         println!("{status:20} {source:15} {count:4}");
     }
@@ -94,9 +89,7 @@ fn report() -> String {
 
 /// Detects stale pair classifications as well as added and removed inventory keys.
 #[test]
-fn compiled_dispatch_matches_report() {
-    assert!(!recognized("XLOCAL", 1), "unknown ID reached a codec");
-    assert!(!recognized("HIRMG", 999), "unknown version reached a codec");
+fn inventory_classifications_match_report() {
     let actual = report();
     let expected = fs::read_to_string(SNAPSHOT).expect("read coverage snapshot");
     if expected != actual {

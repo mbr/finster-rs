@@ -2,10 +2,14 @@
 
 use std::fmt;
 
-use super::fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp};
+use super::{
+    Hnshk4,
+    fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp},
+    header, policy,
+};
 use crate::{
     security::{SecurityError, groups, shape, text},
-    segments::shared::control_reference,
+    segments::{DecodePayload, SegmentPayload, shared::control_reference},
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -41,38 +45,9 @@ pub struct SignatureAlgorithm {
     pub mode: String,
 }
 
-/// Describes the signing context without enforcing profile-specific policy.
-///
-/// Decoding this metadata does not authenticate a signature.
-#[derive(Clone, Eq, PartialEq)]
-pub struct SignatureHeader {
-    /// Security procedure and version.
-    pub profile: SecurityProfile,
-    /// Identifies the requested security function.
-    pub function: String,
-    /// Pairs this header with its signature trailer.
-    pub control_reference: String,
-    /// Role of the security supplier.
-    pub role: String,
-    /// Identifies the signer and security medium.
-    pub identification: Identification,
-    /// Signature counter, up to sixteen decimal digits.
-    pub reference_number: u64,
-    /// Security date and time.
-    pub timestamp: Timestamp,
-    /// Hash operation used to form the digest.
-    pub hash: HashAlgorithm,
-    /// Signature operation applied to the digest.
-    pub signature: SignatureAlgorithm,
-    /// Identifies the signing key.
-    pub key_name: KeyName,
-    /// Certificate supplied by the signer, if present.
-    pub certificate: Option<Certificate>,
-}
-
-impl fmt::Debug for SignatureHeader {
+impl fmt::Debug for Hnshk4 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SignatureHeader").finish_non_exhaustive()
+        f.debug_struct(Self::TYPE).finish_non_exhaustive()
     }
 }
 
@@ -81,9 +56,11 @@ fn code(value: &str) -> Result<WireText<'_>, WriteError> {
     WireText::an_required(value, 3, "signature code")
 }
 
-impl SignatureHeader {
-    /// Reads the body groups following the common segment header.
-    pub(super) fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
+impl DecodePayload for Hnshk4 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        header(s, None)?;
         groups(s, 11, 12)?;
         for g in [1, 2, 3, 4, 6] {
             shape(s, g, 1, 1)?;
@@ -109,7 +86,7 @@ impl SignatureHeader {
         let reference_number = counter
             .parse()
             .map_err(|_| SecurityError::Field("signature counter"))?;
-        Ok(Self {
+        let payload = Self {
             profile: SecurityProfile::decode(s, 0)?,
             function: text(s, 1, 0, 3)?,
             control_reference: reference,
@@ -133,11 +110,18 @@ impl SignatureHeader {
             } else {
                 None
             },
-        })
+        };
+        policy::signature(&payload)?;
+        Ok(payload)
     }
+}
 
-    /// Writes the signature header body in wire order.
-    pub(super) fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+impl SegmentPayload for Hnshk4 {
+    const TYPE: &'static str = "HNSHK";
+    const VERSION: u16 = 4;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        policy::signature(self)?;
         if self.reference_number >= 10_000_000_000_000_000 {
             return Err(WriteError::InvalidField("signature counter"));
         }
@@ -167,10 +151,11 @@ impl SignatureHeader {
 
 #[cfg(test)]
 mod tests {
-    use super::SignatureHeader;
+    use super::Hnshk4;
     use crate::{
         parse_message,
         security::SecurityError,
+        segments::{DecodeError, SegmentPayload},
         wire::writer::{MessageWriter, WriteError},
     };
 
@@ -181,13 +166,13 @@ mod tests {
     const RAH: &[u8] = b"HNSHK:2:4+RAH:7+2+a?+b+1+3+1:@3@CID:2+9999999999999999+1:20241231:235959+1:6:1+6:10:19+280:10020030:12345:S:1:2+3:@3@+'\x80'";
 
     /// Reads a fixture through the wire lexer to retain binary framing.
-    fn decode(bytes: &[u8]) -> Result<SignatureHeader, SecurityError> {
+    fn decode(bytes: &[u8]) -> Result<Hnshk4, DecodeError<SecurityError>> {
         let segments = parse_message(bytes).expect("lexically valid fixture");
-        SignatureHeader::decode(&segments[0])
+        segments[0].decode_as()
     }
 
     /// Writes the payload with a fresh segment header.
-    fn encode(header: &SignatureHeader) -> Result<Vec<u8>, WriteError> {
+    fn encode(header: &Hnshk4) -> Result<Vec<u8>, WriteError> {
         let mut bytes = Vec::new();
         MessageWriter::new(&mut bytes).append_segment("HNSHK", 2, 4, |seg| header.write(seg))?;
         Ok(bytes)

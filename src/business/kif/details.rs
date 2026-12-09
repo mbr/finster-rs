@@ -382,34 +382,80 @@ fn emit_tiers<T>(w: &mut Writer, list: &[T], width: usize, emit: fn(&T, &mut Wri
 
 /// Describes a savings account and its mutually exclusive rate schedules.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Savings {
+pub struct Savings<E> {
     /// Common deposit terms.
     pub terms: SavingsTerms,
-    /// Early withdrawal interest explanation (version 2).
-    pub advance_interest: Option<String>,
-    /// Amount exempt from early withdrawal interest (version 2).
-    pub exempt: Option<Amount>,
+    /// Additional terms supported by this savings layout.
+    pub withdrawal: E,
     /// Annual bonus tiers.
     pub bonus: Vec<BonusTier>,
     /// Amount-based interest tiers.
     pub conditions: Vec<ConditionTier>,
 }
-impl Savings {
-    /// Reads the savings DEG version selected by the enclosing segment.
-    pub(super) fn decode(parts: &[String], version: u16) -> Result<Self, Error> {
-        if !matches!(version, 1 | 2) {
-            return Err(Error::Unsupported);
+/// Early withdrawal terms carried by the extended savings layout.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Withdrawal {
+    /// Early withdrawal interest explanation.
+    pub advance_interest: Option<String>,
+    /// Amount exempt from early withdrawal interest.
+    pub exempt: Option<Amount>,
+}
+
+/// Positional fields following the common savings terms.
+trait Extension: Sized {
+    /// Reads the extension without consuming the tiers that follow it.
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error>;
+    /// Appends the extension before the first bonus tier.
+    fn emit(&self, w: &mut Writer);
+}
+
+impl Extension for () {
+    fn read(_: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(())
+    }
+    fn emit(&self, _: &mut Writer) {}
+}
+
+impl Extension for Withdrawal {
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            advance_interest: Text::<99, true>::optional(r)?,
+            exempt: Amount::optional(r)?,
+        })
+    }
+    fn emit(&self, w: &mut Writer) {
+        Text::<99, true>::emit(w, &self.advance_interest);
+        Amount::emit(w, &self.exempt);
+    }
+}
+
+/// Exposes only the two savings layouts defined in the dictionary.
+macro_rules! layout {
+    ($extra:ty) => {
+        impl Savings<$extra> {
+            /// Reads the complete savings group.
+            pub(super) fn decode(parts: &[String]) -> Result<Self, Error> {
+                Self::read(parts)
+            }
+            /// Writes the complete savings group.
+            pub(super) fn encode(&self) -> Vec<String> {
+                self.fields()
+            }
         }
+    };
+}
+layout!(());
+layout!(Withdrawal);
+
+impl<E> Savings<E> {
+    /// Reads the savings DEG selected by the enclosing segment.
+    fn read(parts: &[String]) -> Result<Self, Error>
+    where
+        E: Extension,
+    {
         let mut r = present(parts)?;
         let terms = SavingsTerms::read(&mut r)?;
-        let (advance_interest, exempt) = if version == 2 {
-            (
-                Text::<99, true>::optional(&mut r)?,
-                Amount::optional(&mut r)?,
-            )
-        } else {
-            (None, None)
-        };
+        let withdrawal = E::read(&mut r)?;
         let bonus = tiers(&mut r, 2, BonusTier::read)?;
         let conditions = tiers(&mut r, 5, ConditionTier::read)?;
         r.finish()?;
@@ -418,17 +464,17 @@ impl Savings {
         }
         Ok(Self {
             terms,
-            advance_interest,
-            exempt,
+            withdrawal,
             bonus,
             conditions,
         })
     }
     /// Writes the selected savings layout, leaving unrepresentable data invalid.
-    pub(super) fn encode(&self, version: u16) -> Vec<String> {
-        if !matches!(version, 1 | 2)
-            || (version == 1 && (self.advance_interest.is_some() || self.exempt.is_some()))
-            || self.bonus.len() > 99
+    fn fields(&self) -> Vec<String>
+    where
+        E: Extension,
+    {
+        if self.bonus.len() > 99
             || self.conditions.len() > 99
             || self.bonus.iter().any(|v| v == &BonusTier::default())
             || self
@@ -440,10 +486,7 @@ impl Savings {
         }
         let mut w = Writer::default();
         self.terms.emit(&mut w);
-        if version == 2 {
-            Text::<99, true>::emit(&mut w, &self.advance_interest);
-            Amount::emit(&mut w, &self.exempt);
-        }
+        self.withdrawal.emit(&mut w);
         emit_tiers(&mut w, &self.bonus, 2, BonusTier::emit);
         w.absent += (99 - self.bonus.len()) * 2;
         emit_tiers(&mut w, &self.conditions, 5, ConditionTier::emit);
@@ -523,17 +566,19 @@ mod tests {
 
     #[test]
     fn condition_schedule_follows_all_bonus_slots() {
-        for (version, prefix) in [(1, 13), (2, 16)] {
+        fn check<E: super::Extension>(prefix: usize) {
             let mut fields = vec![String::new(); prefix + 99 * 2];
             fields.extend(["2,", "100,", "EUR", "", ""].map(str::to_owned));
-            let savings = Savings::decode(&fields, version).expect("condition schedule");
-            assert_eq!(savings.encode(version), fields);
+            let savings = Savings::<E>::read(&fields).expect("condition schedule");
+            assert_eq!(savings.fields(), fields);
             fields[prefix] = "1".into();
-            assert!(Savings::decode(&fields, version).is_err());
+            assert!(Savings::<E>::read(&fields).is_err());
             fields[prefix].clear();
             fields.pop();
-            assert!(Savings::decode(&fields, version).is_err());
+            assert!(Savings::<E>::read(&fields).is_err());
         }
+        check::<()>(13);
+        check::<super::Withdrawal>(16);
     }
 
     #[test]

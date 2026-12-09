@@ -1,18 +1,17 @@
 //! Secoder wire segments. These codecs do not sign, verify or display orders.
 
-pub mod parameters;
+mod parameters;
 
-use parameters::Parameters;
 use sec::Secret;
 
-use super::{
-    SecurityError, binary, groups,
-    media::reader::{self, Reader},
-    number, shape, text,
-};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText},
+use super::{SecurityError, binary, groups, media::Hihsis1, number, shape, text};
+use crate::{
+    field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
 
 /// Maximum size in bytes of either Secoder signature.
@@ -54,7 +53,7 @@ pub enum Signature {
 
 /// Function-811 customer security data (`HKAZS:1`).
 #[derive(Debug)]
-pub struct Order {
+pub struct Hkazs1 {
     /// Profile used by the signing key.
     pub profile: Profile,
     /// Identifies the corresponding signature header.
@@ -65,30 +64,36 @@ pub struct Order {
     pub continuation: Option<Secret<String>>,
 }
 
-/// Version-one segments defined by the Secoder specification.
-pub enum Secoder {
-    /// Customer signature (`HKAZS`).
-    Order(Order),
-    /// Bank acknowledgement (`HIAZS`, process 7, no unsupported fields).
-    Acknowledgement,
-    /// Bank parameter segment for alternative security or visualization.
-    Parameters(Parameters),
-    /// Reader management request, response or parameters.
-    Reader(Reader),
+/// Bank acknowledgement of a native signature (`HIAZS:1`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Hiazs1;
+
+/// Alternative security procedures offered for particular orders (`HIAZSS:1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hiazss1 {
+    /// Bank limits for the parameterized transaction.
+    pub header: JobParameters,
+    /// One compound transaction/version record per DE.
+    pub transactions: Vec<String>,
+}
+
+/// Display metadata and transaction-specific bindings (`HIVISS:1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hiviss1 {
+    /// Bank limits for the parameterized transaction.
+    pub header: JobParameters,
+    /// Ordered display datasets; two datasets may share an index.
+    pub display_table: String,
+    /// Ordered visualization instructions, one compound DE per transaction.
+    pub rules: Vec<String>,
 }
 
 /// Checks the Secoder restriction on shared `HIHSIS` reader parameters.
 ///
 /// This check requires knowledge of the selected profile. The shared reader
 /// wire codec accepts both settings of the confirmation flag.
-pub fn validate_reader(reader: &Reader) -> Result<(), SecurityError> {
-    if matches!(
-        reader,
-        Reader::Parameters {
-            confirmation_required: true,
-            ..
-        }
-    ) {
+pub fn validate_reader(reader: &Hihsis1) -> Result<(), SecurityError> {
+    if reader.confirmation_required {
         return Err(SecurityError::Field("Secoder confirmation requirement"));
     }
     Ok(())
@@ -102,144 +107,133 @@ fn omitted(s: &ParsedSegment, g: usize) -> Result<(), SecurityError> {
     Ok(())
 }
 
-/// Decodes the supported Secoder segment shapes from typed wire data.
-pub fn decode(s: &ParsedSegment) -> Result<Secoder, SecurityError> {
-    if s.version() != 1 {
-        return Err(SecurityError::Unsupported);
+/// Checks whether the header reference is required or forbidden.
+fn check_reference(s: &ParsedSegment, referenced: bool) -> Result<(), SecurityError> {
+    if s.reference().is_some() != referenced {
+        return Err(SecurityError::Field("segment reference"));
     }
-    match s.seg_type() {
-        "HKAZS" => {
-            if s.reference().is_some() {
-                return Err(SecurityError::Field("segment reference"));
-            }
-            groups(s, 6, 11)?;
-            for i in [0, 2, 5] {
-                shape(s, i, 1, 1)?;
-            }
-            shape(s, 1, 2, 2)?;
-            let version = number(s, 1, 1, 3)? as u16;
-            let profile = match text(s, 1, 0, 3)?.as_str() {
-                "RDH" => Profile::Rdh(version),
-                "RAH" => Profile::Rah(version),
-                _ => return Err(SecurityError::Field("security profile")),
-            };
-            profile.fields()?;
-            let control_reference = Secret::new(text(s, 2, 0, 14)?);
-            for i in [3, 6, 7, 8, 9] {
-                omitted(s, i)?;
-            }
-            let order = Secret::new(binary(s, 5, 0, SIGNATURE_LIMIT)?.to_vec());
-            let signature = match number(s, 0, 0, 1)? {
-                6 => {
-                    shape(s, 4, 1, 1)?;
-                    Signature::Visualized {
-                        confirmation: Secret::new(binary(s, 4, 0, SIGNATURE_LIMIT)?.to_vec()),
-                        order,
-                    }
-                }
-                7 => {
-                    omitted(s, 4)?;
-                    Signature::Native(order)
-                }
-                _ => return Err(SecurityError::Field("signature process")),
-            };
-            let continuation = if s.deg(10).is_some_and(|group| !group.0.is_empty()) {
-                shape(s, 10, 1, 1)?;
-                Some(Secret::new(text(s, 10, 0, 35)?))
-            } else {
-                None
-            };
-            Ok(Secoder::Order(Order {
-                profile,
-                control_reference,
-                signature,
-                continuation,
-            }))
+    Ok(())
+}
+
+impl DecodePayload for Hkazs1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference(s, false)?;
+        groups(s, 6, 11)?;
+        for i in [0, 2, 5] {
+            shape(s, i, 1, 1)?;
         }
-        "HIAZS" => {
-            if s.reference().is_none() {
-                return Err(SecurityError::Field("segment reference"));
-            }
-            groups(s, 1, 6)?;
-            shape(s, 0, 1, 1)?;
-            if number(s, 0, 0, 1)? != 7 {
-                return Err(SecurityError::Field("signature process"));
-            }
-            for i in 1..6 {
-                omitted(s, i)?;
-            }
-            Ok(Secoder::Acknowledgement)
+        shape(s, 1, 2, 2)?;
+        let version = number(s, 1, 1, 3)? as u16;
+        let profile = match text(s, 1, 0, 3)?.as_str() {
+            "RDH" => Profile::Rdh(version),
+            "RAH" => Profile::Rah(version),
+            _ => return Err(SecurityError::Field("security profile")),
+        };
+        profile.fields()?;
+        let control_reference = Secret::new(text(s, 2, 0, 14)?);
+        for i in [3, 6, 7, 8, 9] {
+            omitted(s, i)?;
         }
-        "HIAZSS" | "HIVISS" => Parameters::decode(s).map(Secoder::Parameters),
-        "HKHSI" | "HIHSI" | "HIHSIS" => reader::decode(s).map(Secoder::Reader),
-        _ => Err(SecurityError::Unsupported),
+        let order = Secret::new(binary(s, 5, 0, SIGNATURE_LIMIT)?.to_vec());
+        let signature = match number(s, 0, 0, 1)? {
+            6 => {
+                shape(s, 4, 1, 1)?;
+                Signature::Visualized {
+                    confirmation: Secret::new(binary(s, 4, 0, SIGNATURE_LIMIT)?.to_vec()),
+                    order,
+                }
+            }
+            7 => {
+                omitted(s, 4)?;
+                Signature::Native(order)
+            }
+            _ => return Err(SecurityError::Field("signature process")),
+        };
+        let continuation = if s.deg(10).is_some_and(|group| !group.0.is_empty()) {
+            shape(s, 10, 1, 1)?;
+            Some(Secret::new(text(s, 10, 0, 35)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            profile,
+            control_reference,
+            signature,
+            continuation,
+        })
     }
 }
 
-impl Secoder {
-    /// Appends a validated segment, referencing the customer segment for replies.
-    pub fn write(
-        &self,
-        w: &mut MessageWriter<'_>,
-        seq: u16,
-        reference: Option<u16>,
-    ) -> Result<(), SecurityError> {
-        match self {
-            Self::Order(o) => {
-                if reference.is_some() {
-                    return Err(SecurityError::Field("segment reference"));
-                }
-                let (method, version) = o.profile.fields()?;
-                let control =
-                    WireText::an_required(o.control_reference.reveal(), 14, "control reference")
-                        .map_err(SecurityError::Write)?;
-                let continuation = o
-                    .continuation
-                    .as_ref()
-                    .map(|v| WireText::an_required(v.reveal(), 35, "continuation"))
-                    .transpose()
-                    .map_err(SecurityError::Write)?;
-                let (confirmation, order) = match &o.signature {
-                    Signature::Native(v) => (None, v),
-                    Signature::Visualized {
-                        confirmation,
-                        order,
-                    } => (Some(confirmation), order),
-                };
-                if !std::iter::once(order)
-                    .chain(confirmation)
-                    .all(|s| (1..=SIGNATURE_LIMIT).contains(&s.reveal().len()))
-                {
-                    return Err(SecurityError::Field("signature length"));
-                }
-                let mut seg = w.segment("HKAZS", seq, 1).map_err(SecurityError::Write)?;
-                seg.deg().de(if confirmation.is_some() { 6u16 } else { 7 });
-                seg.deg().de(method).de(version);
-                seg.deg().de(control);
-                seg.deg();
-                let mut proof = seg.deg();
-                if let Some(signature) = confirmation {
-                    proof.de_binary(signature.reveal());
-                }
-                seg.deg().de_binary(order.reveal());
-                if let Some(token) = continuation {
-                    for _ in 0..4 {
-                        seg.deg();
-                    }
-                    seg.deg().de(token);
-                }
-                Ok(())
-            }
-            Self::Acknowledgement => {
-                let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
-                w.segment_with_reference("HIAZS", seq, 1, reference)
-                    .map_err(SecurityError::Write)?
-                    .deg()
-                    .de(7u16);
-                Ok(())
-            }
-            Self::Parameters(p) => p.write(w, seq, reference),
-            Self::Reader(r) => r.write(w, seq, reference),
+impl DecodePayload for Hiazs1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference(s, true)?;
+        groups(s, 1, 6)?;
+        shape(s, 0, 1, 1)?;
+        if number(s, 0, 0, 1)? != 7 {
+            return Err(SecurityError::Field("signature process"));
         }
+        for i in 1..6 {
+            omitted(s, i)?;
+        }
+        Ok(Self)
+    }
+}
+
+impl SegmentPayload for Hkazs1 {
+    const TYPE: &'static str = "HKAZS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        let (method, version) = self.profile.fields()?;
+        let control =
+            WireText::an_required(self.control_reference.reveal(), 14, "control reference")?;
+        let continuation = self
+            .continuation
+            .as_ref()
+            .map(|v| WireText::an_required(v.reveal(), 35, "continuation"))
+            .transpose()?;
+        let (confirmation, order) = match &self.signature {
+            Signature::Native(v) => (None, v),
+            Signature::Visualized {
+                confirmation,
+                order,
+            } => (Some(confirmation), order),
+        };
+        if !std::iter::once(order)
+            .chain(confirmation)
+            .all(|s| (1..=SIGNATURE_LIMIT).contains(&s.reveal().len()))
+        {
+            return Err(WriteError::InvalidField("signature length"));
+        }
+        seg.deg().de(if confirmation.is_some() { 6u16 } else { 7 });
+        seg.deg().de(method).de(version);
+        seg.deg().de(control);
+        seg.deg();
+        let mut proof = seg.deg();
+        if let Some(signature) = confirmation {
+            proof.de_binary(signature.reveal());
+        }
+        seg.deg().de_binary(order.reveal());
+        if let Some(token) = continuation {
+            for _ in 0..4 {
+                seg.deg();
+            }
+            seg.deg().de(token);
+        }
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hiazs1 {
+    const TYPE: &'static str = "HIAZS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        seg.deg().de(7u16);
+        Ok(())
     }
 }

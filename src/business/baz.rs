@@ -14,18 +14,16 @@ use jiff::civil::{Date, Time};
 
 use crate::{
     business::{
-        Error, check_header,
+        Error,
         sal::{Account, Timestamp},
     },
     field::{Amount, BankId},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment, RawDe,
-        writer::{WireText, WriteDe},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
-
-/// Verified response layouts.
-pub const LAYOUTS: &[(&str, u16)] = &[("HIBAZ", 1)];
 
 /// Defines the closed wire vocabulary of a file or signature attribute.
 macro_rules! codes {
@@ -51,6 +49,16 @@ codes! {
         Sepa = "2"
     }
 }
+impl Format {
+    /// Checks that the account supplies the identifiers used by this format.
+    fn accepts(self, account: &Account) -> bool {
+        match self {
+            Self::Dtazv => account.national().is_some(),
+            Self::Sepa => account.international().is_some(),
+        }
+    }
+}
+
 codes! {
     /// Payment direction.
     Direction {
@@ -139,7 +147,7 @@ pub struct Missing {
 
 /// One file reported in response to an `HKBAZ` request.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Body {
+pub struct Hibaz1 {
     /// Account containing the file.
     pub account: Account,
     /// Bank-assigned order identification.
@@ -249,13 +257,11 @@ impl<'a> Group<'a> {
     }
 }
 
-impl Body {
-    /// Decodes the file and the two positionally distinct signature lists.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        if !LAYOUTS.contains(&(seg.seg_type(), seg.version())) {
-            return Err(Error::Unsupported);
-        }
-        check_header("HIBAZ", seg.seg_num(), seg.reference())?;
+impl DecodePayload for Hibaz1 {
+    type Error = Error;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        super::check_reference::<Self>(seg)?;
         if seg.deg(8).is_some() {
             return Err(Error::Invalid("too many HIBAZ groups"));
         }
@@ -266,9 +272,7 @@ impl Body {
         let order_id = Group::read(seg, 1, 1)?.req(0, 99)?;
         let g = Group::read(seg, 2, 13)?;
         let format = Format::parse(&g.req(0, 1)?)?;
-        if (format == Format::Dtazv && account.national().is_none())
-            || (format == Format::Sepa && account.international().is_none())
-        {
+        if !format.accepts(&account) {
             return Err(Error::Invalid("account incompatible with file format"));
         }
         let currency = g.req(2, 3)?.parse()?;
@@ -286,16 +290,7 @@ impl Body {
             return Err(Error::Invalid("truncated nested timestamp"));
         }
         let hash = match g.fields.get(10) {
-            Some(de)
-                if seg.is_binary(2, 10)
-                    && (1..=512).contains(&de.0.len())
-                    && de
-                        .0
-                        .iter()
-                        .all(|b| matches!(b,b'0'..=b'9'|b'A'..=b'F'|b' ')) =>
-            {
-                Some(de.0.clone())
-            }
+            Some(de) if seg.is_binary(2, 10) && valid_hash(&de.0) => Some(de.0.clone()),
             Some(de) if seg.is_binary(2, 10) || !de.0.is_empty() => {
                 return Err(Error::Invalid("HIBAZ hash framing or repertoire"));
             }
@@ -357,32 +352,43 @@ impl Body {
             missing,
         })
     }
+}
 
-    /// Encodes the shortest outer groups, retaining full nested widths and
-    /// both present-signature positions when a missing signature follows.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
-        check_header("HIBAZ", number, reference)?;
-        let reference = reference.ok_or(Error::Invalid("HIBAZ reference"))?;
-        let mut out = format!("HIBAZ:{number}:1:{reference}+").into_bytes();
-        let mut account = self.account.encode_kti()?;
+impl SegmentPayload for Hibaz1 {
+    const TYPE: &'static str = "HIBAZ";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        let mut account = self
+            .account
+            .encode_kti()
+            .map_err(|_| WriteError::InvalidField("HIBAZ account"))?;
         if self.account.national().is_some() {
             account.0.resize_with(6, || RawDe(Vec::new()));
         }
-        account.write(&mut out);
-        out.push(b'+');
-        text(&self.order_id, 99, false)?.write_de(&mut out);
+        seg.write_raw_body(&[account])?;
+        seg.deg().de(output_text(Some(&self.order_id), 99, false)?);
         let f = &self.file;
-        let date_string = |d: Date| d.strftime("%Y%m%d").to_string();
+        if !f.format.accepts(&self.account) {
+            return Err(WriteError::InvalidField(
+                "HIBAZ account incompatible with file format",
+            ));
+        }
         let count = f.payment_count.map(|n| n.to_string());
-        let creation = f.created.as_ref().map(|t| date_string(t.date));
+        let creation = f
+            .created
+            .as_ref()
+            .map(|t| date_string(t.date))
+            .transpose()?;
         let time = f
             .created
             .as_ref()
             .and_then(|t| t.time)
-            .map(|t| t.strftime("%H%M%S").to_string());
+            .map(time_string)
+            .transpose()?;
         let value = f.total.value.to_string();
-        let execution = f.execution.map(date_string);
-        let new_execution = f.new_execution.map(date_string);
+        let execution = f.execution.map(date_string).transpose()?;
+        let new_execution = f.new_execution.map(date_string).transpose()?;
         let fields = [
             Some(f.format.code()),
             Some(value.as_str()),
@@ -398,77 +404,111 @@ impl Body {
             new_execution.as_deref(),
             f.additional.as_deref(),
         ];
-        let width = fields
-            .iter()
-            .rposition(Option::is_some)
-            .map_or(0, |i| i + 1)
-            .max(if f.hash.is_some() {
-                11
-            } else if f.created.is_some() {
-                9
-            } else {
-                0
-            });
-        out.push(b'+');
+        let width = occupied(&fields).max(if f.hash.is_some() {
+            11
+        } else if f.created.is_some() {
+            9
+        } else {
+            0
+        });
+        let mut group = seg.deg();
+        let bounds = [1, 15, 3, 1, 7, 8, 35, 8, 6, 35, 0, 8, 200];
         for (i, s) in fields[..width].iter().enumerate() {
-            if i > 0 {
-                out.push(b':');
-            }
             if i == 10
                 && let Some(h) = &f.hash
             {
-                if h.len() > 512 {
-                    return Err(Error::Invalid("HIBAZ hash size"));
+                if !valid_hash(h) {
+                    return Err(WriteError::InvalidField("HIBAZ hash"));
                 }
-                RawDe(h.clone()).write_binary(&mut out);
+                group.de_binary(h);
             } else {
-                text(s.unwrap_or_default(), 200, i == 9)?.write_de(&mut out);
+                group.de(output_text(*s, bounds[i], i == 9)?);
             }
         }
-        let mut last_occupied = out.len();
-        for p in &self.present {
+        let present_width = if self.missing.iter().any(Option::is_some) {
+            2
+        } else {
+            occupied(&self.present)
+        };
+        for p in &self.present[..present_width] {
             let Some(p) = p else {
-                out.push(b'+');
+                seg.deg();
                 continue;
             };
-            let day = date_string(p.signed_at.date);
-            let time = p.signed_at.time.map(|t| t.strftime("%H%M%S").to_string());
+            let day = date_string(p.signed_at.date)?;
+            let time = p.signed_at.time.map(time_string).transpose()?;
             write_signature(
-                &mut out,
+                seg,
                 &p.signer,
                 &[Some(p.action.code()), Some(&day), time.as_deref()],
                 7,
             )?;
-            last_occupied = out.len();
         }
-        for m in &self.missing {
+        for m in &self.missing[..occupied(&self.missing)] {
             let Some(m) = m else {
-                out.push(b'+');
+                seg.deg();
                 continue;
             };
-            write_signature(&mut out, &m.signer, &[m.action.map(Outstanding::code)], 0)?;
-            last_occupied = out.len();
+            write_signature(seg, &m.signer, &[m.action.map(Outstanding::code)], 0)?;
         }
-        out.truncate(last_occupied);
-        out.push(b'\'');
-        // Apply the same dictionary and cross-field checks to constructed
-        // values, including lossy civil-time or empty-option encodings.
-        let segments =
-            crate::parse_message(&out).map_err(|_| Error::Invalid("invalid encoded HIBAZ"))?;
-        if !matches!(segments.as_slice(), [seg] if Self::decode(seg)?.eq(self)) {
-            return Err(Error::Invalid("unrepresentable HIBAZ body"));
-        }
-        Ok(out)
+        Ok(())
     }
+}
+
+/// Checks the binary hash display's repertoire and wire width.
+fn valid_hash(bytes: &[u8]) -> bool {
+    (1..=512).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F' | b' '))
+}
+
+/// Returns the number of positions through the last occupied slot.
+fn occupied<T>(slots: &[Option<T>]) -> usize {
+    slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1)
+}
+
+/// Preserves the distinction between absent and present text.
+fn output_text(
+    value: Option<&str>,
+    max: usize,
+    multiline: bool,
+) -> Result<WireText<'_>, WriteError> {
+    if value == Some("") {
+        return Err(WriteError::InvalidField("empty HIBAZ text"));
+    }
+    text(value.unwrap_or_default(), max, multiline)
+        .map_err(|_| WriteError::InvalidField("HIBAZ text"))
+}
+
+/// Writes a date only if the year fits the unsigned wire representation.
+fn date_string(d: Date) -> Result<String, WriteError> {
+    if d.year() < 0 {
+        return Err(WriteError::InvalidField("HIBAZ year"));
+    }
+    Ok(d.strftime("%Y%m%d").to_string())
+}
+
+/// Rejects subsecond information not representable in a wire timestamp.
+fn time_string(t: Time) -> Result<String, WriteError> {
+    if t.subsec_nanosecond() != 0 {
+        return Err(WriteError::InvalidField("HIBAZ time"));
+    }
+    Ok(t.strftime("%H%M%S").to_string())
 }
 
 /// Emits shared identity positions followed by role-specific fields.
 fn write_signature(
-    out: &mut Vec<u8>,
+    seg: &mut SegmentWriter<'_>,
     s: &Signer,
     suffix: &[Option<&str>],
     min: usize,
-) -> Result<(), Error> {
+) -> Result<(), WriteError> {
+    if s.user.is_none() && s.name.is_none() {
+        return Err(WriteError::InvalidField("HIBAZ signer"));
+    }
+    super::institution::validate(&s.bank)
+        .map_err(|_| WriteError::InvalidField("HIBAZ signer bank"))?;
     let fields = [
         Some(s.bank.country.as_str()),
         s.bank.code.as_deref(),
@@ -476,17 +516,10 @@ fn write_signature(
         s.name.as_deref(),
     ];
     let fields: Vec<_> = fields.iter().chain(suffix).copied().collect();
-    let width = fields
-        .iter()
-        .rposition(Option::is_some)
-        .map_or(0, |i| i + 1)
-        .max(min);
-    out.push(b'+');
-    for (i, s) in fields[..width].iter().enumerate() {
-        if i > 0 {
-            out.push(b':');
-        }
-        text(s.unwrap_or_default(), 35, false)?.write_de(out);
+    let width = occupied(&fields).max(min);
+    let mut group = seg.deg();
+    for (s, max) in fields[..width].iter().zip([3, 30, 30, 35, 1, 8, 6]) {
+        group.de(output_text(*s, max, false)?);
     }
     Ok(())
 }

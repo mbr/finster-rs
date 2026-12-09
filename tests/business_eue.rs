@@ -2,20 +2,22 @@
 
 use finster::{
     business::{
-        Error,
-        eue::{Body, Destination, Handbook, LAYOUTS},
+        self, Error,
+        eue::{Destination, Handbook, Hieues2},
     },
     field::{
         Amount,
         job::{JobParameters, SecurityClass},
     },
     parse_message,
+    segments::DecodeError,
+    wire::writer::WriteError,
 };
 
 /// Parses the fixture without discarding binary framing.
-fn decode(wire: &str) -> Result<Body, Error> {
+fn decode(wire: &str) -> Result<Hieues2, DecodeError<Error>> {
     let segments = parse_message(wire.as_bytes()).expect("lexical fixture");
-    Body::decode(&segments[0])
+    segments[0].decode_as()
 }
 
 /// The first edition has destinations in slots one and three; the second has none.
@@ -28,8 +30,8 @@ fn wire() -> String {
 }
 
 /// Constructs the semantics without obtaining them from the decoder.
-fn expected() -> Body {
-    Body {
+fn expected() -> Hieues2 {
+    Hieues2 {
         job: JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
             .expect("valid limits"),
         handbooks: vec![
@@ -68,12 +70,17 @@ fn expected() -> Body {
     }
 }
 
+/// Serializes a payload under its registered header with a customer reference.
+fn encode(payload: &Hieues2) -> Result<Vec<u8>, WriteError> {
+    business::encode(payload, 5, Some(3))
+}
+
 #[test]
 fn repeated_handbooks_have_exact_boundaries() {
-    assert_eq!(LAYOUTS, &[("HIEUES", 2)]);
-    assert_eq!(decode(&wire()), Ok(expected()));
+    assert!(business::encode(&expected(), 5, None).is_err());
+    assert_eq!(decode(&wire()).expect("valid fixture"), expected());
     assert_eq!(
-        expected().encode(5, Some(3)).expect("serialize parameters"),
+        encode(&expected()).expect("serialize parameters"),
         wire().as_bytes()
     );
 }
@@ -104,10 +111,10 @@ fn never_guesses_a_boundary_or_coerces_invalid_fields() {
             "accepted {from} -> {to}"
         );
     }
-    assert_eq!(
+    assert!(matches!(
         decode(&fixture.replace("5:2:3", "5:1:3")),
-        Err(Error::Unsupported)
-    );
+        Err(DecodeError::WrongLayout { .. })
+    ));
     for compact in ["2006:1:0,", "2006:1:0,::::FR:2009:0:0,", ""] {
         assert!(decode(&format!("HIEUES:5:2:3+1+1+1+{compact}'")).is_err());
     }
@@ -116,12 +123,11 @@ fn never_guesses_a_boundary_or_coerces_invalid_fields() {
 #[test]
 fn invalid_typed_parameters_are_not_emitted() {
     let mut body = expected();
-    assert!(body.encode(5, None).is_err());
     body.handbooks[0].destinations.resize(100, None);
-    assert!(body.encode(5, Some(3)).is_err());
+    assert!(encode(&body).is_err());
     body.handbooks[0].destinations.clear();
     body.handbooks[0].instruction_keys.push("10;11".into());
-    assert!(body.encode(5, Some(3)).is_err());
+    assert!(encode(&body).is_err());
     body.handbooks.clear();
-    assert!(body.encode(5, Some(3)).is_err());
+    assert!(encode(&body).is_err());
 }

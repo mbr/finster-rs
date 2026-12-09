@@ -3,7 +3,7 @@
 use sec::Secret;
 
 use super::{Dialog, DialogConfig, DialogError, InitRequest, MessageBuilder};
-use crate::{dialog::request::Handle, segments::hksyn::Hksyn, wire::writer::WriteError};
+use crate::{administration::misc::Hksyn3, dialog::request::Handle, wire::writer::WriteError};
 
 /// Encodes the default init request and keeps its response handle.
 fn init(d: &mut Dialog) -> Handle<InitRequest> {
@@ -195,15 +195,23 @@ fn inconsistent_envelope_does_not_advance_the_dialog() {
     let mut wrong_trailer = wrapped("HIRMG:2:2+0010::OK'");
     let last_digit = wrong_trailer.len() - 2;
     wrong_trailer[last_digit] = b'2';
-    for input in [
-        wrong_size,
-        wrong_trailer,
-        frame("HNVSD:999:1+HIRMG?:2?:2?+0010?:?:OK?''", 3),
-    ] {
+    for input in [wrong_size, wrong_trailer] {
         let mut d = dialog(None);
         assert!(matches!(
             d.handle(&input),
-            Err(DialogError::InvalidEnvelope(_))
+            Err(DialogError::InconsistentFrame)
+        ));
+        assert_initial(&d);
+    }
+    for container in [
+        "HNVSD:999:1+HIRMG?:2?:2?+0010?:?:OK?''",
+        "HNVSD:998:1+@18@HIRMG:2:2+0010::X''",
+        "HNVSD:999:2+@18@HIRMG:2:2+0010::X''",
+    ] {
+        let mut d = dialog(None);
+        assert!(matches!(
+            d.handle(&frame(container, 3)),
+            Err(DialogError::InvalidContainer(_))
         ));
         assert_initial(&d);
     }
@@ -259,9 +267,9 @@ fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
 fn last_business_segment_leaves_room_for_both_trailers() {
     let mut builder = MessageBuilder::new();
     builder.next_seg_num = 995;
-    assert_eq!(builder.push(Hksyn::new_system_id()), Ok(995));
+    assert_eq!(builder.push(Hksyn3::new_system_id()), Ok(995));
     let len = builder.payload.len();
-    assert!(builder.push(Hksyn::new_system_id()).is_err());
+    assert!(builder.push(Hksyn3::new_system_id()).is_err());
     assert_eq!(builder.payload.len(), len);
     assert_eq!(builder.next_seg_num, 996);
 }
@@ -278,8 +286,8 @@ fn message_counter_cannot_wrap_to_a_valid_wire_number() {
 #[test]
 fn builders_number_business_segments_from_three() {
     for mut builder in [MessageBuilder::new(), MessageBuilder::default()] {
-        assert_eq!(builder.push(Hksyn::new_system_id()), Ok(3));
-        assert_eq!(builder.push(Hksyn::new_system_id()), Ok(4));
+        assert_eq!(builder.push(Hksyn3::new_system_id()), Ok(3));
+        assert_eq!(builder.push(Hksyn3::new_system_id()), Ok(4));
         assert_eq!(builder.payload, b"HKSYN:3:3+0'HKSYN:4:3+0'");
     }
 }

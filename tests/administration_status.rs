@@ -2,23 +2,28 @@
 
 use finster::{
     administration::{
+        NumberedPayload,
         envelope::MessageReference,
         feedback::{FeedbackEntry, FeedbackMessage},
-        status::{Hipro, Hklif, Hkpro, Status},
+        status::{DecodeError, Hipro4, Hipros4, Hklif1, Hkpro4},
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
+    segments::DecodePayload,
     wire::writer::MessageWriter,
 };
 use jiff::civil::{date, time};
 
 /// Checks decoding and encoding independently against the given fixture.
-fn fixture(body: Status, reference: Option<u16>, wire: &[u8]) {
+fn fixture<T>(body: T, reference: Option<u16>, wire: &[u8])
+where
+    T: NumberedPayload + DecodePayload<Error = DecodeError> + std::fmt::Debug + PartialEq,
+{
     let segments = parse_message(wire).expect("valid wire");
     let [segment] = segments.as_slice() else {
         panic!("expected one segment")
     };
-    assert_eq!(Status::try_from(segment).expect("valid typed body"), body);
+    assert_eq!(segment.decode_as::<T>().expect("valid typed body"), body);
     let mut output = Vec::new();
     body.encode(&mut MessageWriter::new(&mut output), 3, reference)
         .expect("valid outbound body");
@@ -26,15 +31,15 @@ fn fixture(body: Status, reference: Option<u16>, wire: &[u8]) {
 }
 
 /// Checks errors at the schema layer rather than in the wire lexer.
-fn rejects(wires: &[&[u8]]) {
+fn rejects<T: DecodePayload>(wires: &[&[u8]]) {
     for &wire in wires {
         let seg = parse_message(wire).expect("lexically valid fixture");
-        assert!(Status::try_from(&seg[0]).is_err(), "accepted {wire:?}");
+        assert!(seg[0].decode_as::<T>().is_err(), "accepted {wire:?}");
     }
 }
 
 /// Confirms a failed writer did not append even the header.
-fn rejects_write(value: Status, reference: Option<u16>) {
+fn rejects_write(value: impl NumberedPayload, reference: Option<u16>) {
     let mut out = b"prefix".to_vec();
     assert!(
         value
@@ -47,18 +52,18 @@ fn rejects_write(value: Status, reference: Option<u16>) {
 /// C.7 request dates and cursor retain omitted positions and Latin-1 escapes.
 #[test]
 fn status_request() {
-    fixture(Status::Hkpro(Hkpro::default()), None, b"HKPRO:3:4'");
+    fixture(Hkpro4::default(), None, b"HKPRO:3:4'");
     fixture(
-        Status::Hkpro(Hkpro {
+        Hkpro4 {
             until: Some(date(2024, 2, 29)),
             max_entries: Some(25),
             continuation: Some("p:+\u{fc}".into()),
             ..Default::default()
-        }),
+        },
         None,
         b"HKPRO:3:4++20240229+25+p?:?+\xfc'",
     );
-    rejects(&[
+    rejects::<Hkpro4>(&[
         b"HKPRO:3:3'",
         b"HKPRO:3:4:2'",
         b"HKPRO:3:4+20230229'",
@@ -69,10 +74,10 @@ fn status_request() {
         b"HKPRO:3:4++++a+b'",
     ]);
     rejects_write(
-        Status::Hkpro(Hkpro {
+        Hkpro4 {
             max_entries: Some(10000),
             ..Default::default()
-        }),
+        },
         None,
     );
 }
@@ -80,7 +85,7 @@ fn status_request() {
 /// C.7 response binds to this request while describing an earlier message.
 #[test]
 fn historical_status() {
-    let whole = Hipro {
+    let whole = Hipro4 {
         original: MessageReference {
             dialog_id: "4711".into(),
             message_number: 3,
@@ -95,11 +100,11 @@ fn historical_status() {
         },
     };
     fixture(
-        Status::Hipro(whole.clone()),
+        whole.clone(),
         Some(2),
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020::Auftrag erledigt'",
     );
-    let order = Hipro {
+    let order = Hipro4 {
         order: Some(5),
         feedback: FeedbackEntry {
             message: FeedbackMessage::new("9210".into(), "Kontof\u{fc}hrung".into()),
@@ -109,11 +114,11 @@ fn historical_status() {
         ..whole.clone()
     };
     fixture(
-        Status::Hipro(order),
+        order,
         Some(2),
         b"HIPRO:3:4:2+4711:3+5+20020210+113025+9210:3,1:Kontof\xfchrung::a?:b'",
     );
-    rejects(&[
+    rejects::<Hipro4>(&[
         b"HIPRO:3:4+4711:3+4+20020210+113025+0020::OK'",
         b"HIPRO:3:4:2+4711:3+0+20020210+113025+0020::OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113060+0020::OK'",
@@ -121,12 +126,12 @@ fn historical_status() {
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020::@2@OK'",
         b"HIPRO:3:4:2+4711:3++20020210+113025+0020::OK+0020::OK'",
     ]);
-    rejects_write(Status::Hipro(whole.clone()), None);
+    rejects_write(whole.clone(), None);
     rejects_write(
-        Status::Hipro(Hipro {
+        Hipro4 {
             time: time(11, 30, 25, 1),
             ..whole
-        }),
+        },
         Some(2),
     );
 }
@@ -135,14 +140,14 @@ fn historical_status() {
 #[test]
 fn status_parameters() {
     fixture(
-        Status::Hipros(
-            JobParameters::new(12, 3, SecurityClass::CertifiedNonRepudiation)
+        Hipros4 {
+            parameters: JobParameters::new(12, 3, SecurityClass::CertifiedNonRepudiation)
                 .expect("valid limits"),
-        ),
+        },
         Some(1),
         b"HIPROS:3:4:1+12+3+4'",
     );
-    rejects(&[
+    rejects::<Hipros4>(&[
         b"HIPROS:3:4+12+3+4'",
         b"HIPROS:3:4:1+12:3:4'",
         b"HIPROS:3:4:1+12+3+5'",
@@ -155,7 +160,7 @@ fn status_parameters() {
 /// C.9 life indicator consists solely of its unreferenced customer header.
 #[test]
 fn life_indicator() {
-    fixture(Status::Hklif(Hklif), None, b"HKLIF:3:1'");
-    rejects(&[b"HKLIF:3:2'", b"HKLIF:3:1:2'", b"HKLIF:3:1+'"]);
-    rejects_write(Status::Hklif(Hklif), Some(2));
+    fixture(Hklif1, None, b"HKLIF:3:1'");
+    rejects::<Hklif1>(&[b"HKLIF:3:2'", b"HKLIF:3:1:2'", b"HKLIF:3:1+'"]);
+    rejects_write(Hklif1, Some(2));
 }

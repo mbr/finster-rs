@@ -2,16 +2,17 @@
 
 use finster::{
     business::{
-        Error,
-        pks::{Body, Choice},
+        Error, encode,
+        pks::{Choice, Hipkss1},
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
+    segments::DecodeError,
 };
 
 /// Parses one syntactically valid segment before applying its layout.
-fn decode(wire: &[u8]) -> Result<Body, Error> {
-    Body::decode(&parse_message(wire).expect("valid FinTS framing")[0])
+fn decode(wire: &[u8]) -> Result<Hipkss1, DecodeError<Error>> {
+    parse_message(wire).expect("valid FinTS framing")[0].decode_as()
 }
 
 /// Constructs a typed choice independently of the parser.
@@ -26,7 +27,7 @@ fn choice(index: u8, label: &str) -> Choice {
 #[test]
 fn bare_flag_separates_mandatory_lists() {
     let wire = b"HIPKSS:9:1:3+999+3+4+J:N:2;N:99;R\xfcckruf?+Brief:J:3;J:1;Giro?:Konto'";
-    let expected = Body {
+    let expected = Hipkss1 {
         job: JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
             .expect("valid limits"),
         permits_contact_method: true,
@@ -35,8 +36,11 @@ fn bare_flag_separates_mandatory_lists() {
         permits_subject_area: true,
         subject_areas: vec![choice(3, "J"), choice(1, "Giro:Konto")],
     };
-    assert_eq!(decode(wire), Ok(expected.clone()));
-    assert_eq!(expected.encode(9, Some(3)).expect("valid parameters"), wire);
+    assert_eq!(decode(wire).expect("valid choices"), expected);
+    assert_eq!(
+        encode(&expected, 9, Some(3)).expect("valid parameters"),
+        wire
+    );
 }
 
 /// Rejects empty choices, spurious boundaries, binary DEs and invalid labels.
@@ -91,7 +95,7 @@ fn repeated_choice_bounds_apply_independently() {
     let wire = format!("{prefix}:{choices}:N:{choices}'");
     let mut body = decode(wire.as_bytes()).expect("maximum counts");
     assert_eq!(
-        body.encode(1, Some(1)).expect("valid lists"),
+        encode(&body, 1, Some(1)).expect("valid lists"),
         wire.as_bytes()
     );
     for (a, b) in [
@@ -100,9 +104,9 @@ fn repeated_choice_bounds_apply_independently() {
     ] {
         assert!(decode(format!("{prefix}:{a}:N:{b}'").as_bytes()).is_err());
     }
-    assert!(body.encode(1, None).is_err());
+    assert!(encode(&body, 1, None).is_err());
     body.contact_methods[0].label = "\u{20ac}".into();
-    assert!(body.encode(1, Some(1)).is_err());
+    assert!(encode(&body, 1, Some(1)).is_err());
     body.contact_methods.clear();
-    assert!(body.encode(1, Some(1)).is_err());
+    assert!(encode(&body, 1, Some(1)).is_err());
 }

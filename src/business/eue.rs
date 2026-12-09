@@ -4,16 +4,14 @@
 //! all 105 positions. Never infer a handbook boundary from a field's value.
 
 use crate::{
-    business::{Error, check_header, reject_binary},
+    business::{Error, check_reference, reject_binary},
     field::{Amount, Decimal, job::JobParameters},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment, RawDe,
-        writer::{DegWriter, MessageWriter, WireText},
+        writer::{DegWriter, SegmentWriter, WireText, WriteError},
     },
 };
-
-/// Verified identifier and version pairs.
-pub const LAYOUTS: &[(&str, u16)] = &[("HIEUES", 2)];
 
 /// Number of country entries in one handbook's parameter block.
 const COUNTRIES: usize = 99;
@@ -50,7 +48,7 @@ pub struct Handbook {
 
 /// Parameters for the euro express transfer order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Body {
+pub struct Hieues2 {
     /// Per-job bank parameters.
     pub job: JobParameters,
     /// One block per advertised DTAZV edition, in wire order.
@@ -81,40 +79,40 @@ fn list(bytes: &[u8], max: usize) -> Result<Vec<String>, Error> {
         .split(|&b| b == b';')
         .map(|s| {
             let token: String = s.iter().copied().map(char::from).collect();
-            check_token(&token)?;
+            if !valid_token(&token) {
+                return Err(Error::Invalid("invalid handbook code"));
+            }
             Ok(token)
         })
         .collect()
 }
 
 /// Validates the lexical envelope; the handbook supplies the code vocabulary.
-fn check_token(token: &str) -> Result<(), Error> {
-    if token.is_empty()
-        || token.contains(';')
-        || token.trim_matches(' ') != token
-        || WireText::an(token).is_err()
-    {
-        return Err(Error::Invalid("invalid handbook code"));
-    }
-    Ok(())
+fn valid_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.contains(';')
+        && token.trim_matches(' ') == token
+        && WireText::an(token).is_ok()
 }
 
 /// Writes a bounded list as a single Latin-1 text DE.
-fn write_list(out: &mut DegWriter<'_>, items: &[String], max: usize) -> Result<(), Error> {
+fn write_list(out: &mut DegWriter<'_>, items: &[String], max: usize) -> Result<(), WriteError> {
     let mut field = String::new();
     let mut len = 0;
     for token in items {
-        check_token(token)?;
+        if !valid_token(token) {
+            return Err(WriteError::InvalidField("handbook code"));
+        }
         len += token.chars().count() + usize::from(!field.is_empty());
         if len > max {
-            return Err(Error::Invalid("DTAZV list too long"));
+            return Err(WriteError::InvalidField("DTAZV list too long"));
         }
         if !field.is_empty() {
             field.push(';');
         }
         field.push_str(token);
     }
-    out.de(WireText::an(&field).map_err(|_| Error::Invalid("invalid handbook code"))?);
+    out.de(WireText::an(&field)?);
     Ok(())
 }
 
@@ -145,9 +143,9 @@ impl Destination {
     }
 
     /// Formats the single composite `an` DE for this country.
-    fn encode(&self) -> Result<String, Error> {
+    fn encode(&self) -> Result<String, WriteError> {
         if !alpha(&self.country, 2) {
-            return Err(Error::Invalid("invalid destination country"));
+            return Err(WriteError::InvalidField("destination country"));
         }
         match &self.limit {
             None => Ok(self.country.clone()),
@@ -197,13 +195,13 @@ impl Handbook {
     }
 
     /// Writes all optional positions, including padding before the next edition.
-    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), Error> {
+    fn write(&self, out: &mut DegWriter<'_>) -> Result<(), WriteError> {
         if !(1000..=9999).contains(&self.year)
             || self.max_transfer_records > 9999
             || self.max_instruction_keys.is_some_and(|n| n > 9)
             || self.destinations.len() > COUNTRIES
         {
-            return Err(Error::Invalid("handbook parameter out of range"));
+            return Err(WriteError::InvalidField("handbook parameter out of range"));
         }
         out.de(self.year)
             .de(self.max_transfer_records)
@@ -226,13 +224,11 @@ impl Handbook {
     }
 }
 
-impl Body {
-    /// Decodes the exact registered layout without guessing omitted boundaries.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        if !LAYOUTS.contains(&(seg.seg_type(), seg.version())) {
-            return Err(Error::Unsupported);
-        }
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
+impl DecodePayload for Hieues2 {
+    type Error = Error;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
+        check_reference::<Self>(seg)?;
         reject_binary(seg)?;
         let fields = &seg
             .deg(3)
@@ -250,29 +246,21 @@ impl Body {
             handbooks,
         })
     }
+}
 
-    /// Encodes the complete bank parameter segment with a required reference.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
-        check_header("HIEUES", number, reference)?;
+impl SegmentPayload for Hieues2 {
+    const TYPE: &'static str = "HIEUES";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if self.handbooks.is_empty() {
-            return Err(Error::Invalid("invalid EUE parameters"));
+            return Err(WriteError::InvalidField("missing handbook parameters"));
         }
-        let mut bytes = Vec::new();
-        let mut writer = MessageWriter::new(&mut bytes);
-        let mut seg = writer
-            .segment_with_reference(
-                "HIEUES",
-                number,
-                2,
-                reference.ok_or(Error::Invalid("missing bank reference"))?,
-            )
-            .map_err(|_| Error::Invalid("invalid EUE header"))?;
-        self.job.write(&mut seg);
+        self.job.write(seg);
         let mut out = seg.deg();
         for h in &self.handbooks {
             h.write(&mut out)?;
         }
-        drop(seg);
-        Ok(bytes)
+        Ok(())
     }
 }

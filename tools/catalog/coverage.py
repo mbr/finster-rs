@@ -1,4 +1,4 @@
-"""Join chapter C bodies and appendix E references to the catalog dispatch tables."""
+"""Join chapter C bodies and appendix E references to the concrete catalog declarations."""
 
 import csv
 import json
@@ -10,19 +10,14 @@ HERE = Path(__file__).resolve().parent
 RUST = HERE.parents[1] / "src/catalog"
 
 
-def dispatch():
+def payload_modules():
     """Read exact pairs, never inferring versions by identifier or adjacency."""
-    patterns = {
-        "parameters": r'\w+V\d+, "(HI[A-Z]{3}S)", (\d+), \{',
-        "retention": r'\w+ "(HI[A-Z]{3}S)" (\d+) \w+;',
-        "turnover": r'\("(H[A-Z]+)", (\d+)\) =>',
-        "sepa": r'\("(H[A-Z]+)", (\d+)\) =>',
-    }
+    pattern = r'\w+\d+, "(H[A-Z]+)", (\d+), '
     result = {}
-    for module, pattern in patterns.items():
+    for module in ("parameters", "retention", "turnover", "sepa"):
         for pair in re.findall(pattern, (RUST / f"{module}.rs").read_text()):
             if pair in result:
-                raise ValueError(f"duplicate dispatch: {pair}")
+                raise ValueError(f"duplicate payload: {pair}")
             result[pair] = module
     return result
 
@@ -62,7 +57,7 @@ def report():
     for entry in data["segment_summary_check"]["rows"]:
         for version in entry["versions"]:
             overview[entry["code"], version.strip()].append(entry["line"])
-    implemented = dispatch()
+    implemented = payload_modules()
     if missing := implemented.keys() - bodies.keys():
         raise ValueError(f"no segment table: {missing}")
     with (HERE / "coverage.tsv").open("w", newline="") as output:

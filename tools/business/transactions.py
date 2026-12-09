@@ -55,10 +55,12 @@ def main():
     count = 0
     declarations = SOURCE.read_text().split("\nlayouts! {\n", 1)[1].split("\n}", 1)[0]
     for line in declarations.splitlines():
-        declaration = re.fullmatch(r'\s*\w+\((\w+)\) = \("(\w+)", (\d+)\);', line)
+        declaration = re.fullmatch(r'\s*(\w+)\((\w+)\) = \("(\w+)", (\d+)\);', line)
         if declaration is None:
             raise ValueError(f"unrecognized transaction declaration: {line}")
-        body, code, version = declaration.groups()
+        payload, body, code, version = declaration.groups()
+        if payload != f"{code.capitalize()}{version}":
+            raise ValueError(f"incorrect payload name for {code}:{version}: {payload}")
         headers = list(re.finditer(
             rf"^Kennung:\s+{code}\s+Bezugssegment:[^\n]*\nVersion:\s+{version}\s*$",
             spec, re.M,

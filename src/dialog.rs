@@ -38,14 +38,16 @@ use thiserror::Error;
 
 use crate::{
     administration::{
-        envelope::{EnvelopeError, MessageHeader, MessageTrailer, SyncData, SyncResponse},
-        feedback::{Feedback, FeedbackError, FeedbackMessage, Scope},
+        envelope::{EnvelopeError, Hisyn4, Hnhbk3, Hnhbs1, SyncData},
+        feedback::{FeedbackError, FeedbackMessage, Hirmg2, Hirms2},
+        misc::{Hkidn2, Hksyn3, Hkvvb3},
     },
     parse_message,
-    segments::{
-        Segment, SegmentPayload, hkidn::Hkidn, hksyn::Hksyn, hkvvb::Hkvvb, hnhbk::Hnhbk,
-        hnhbs::Hnhbs, hnsha::Hnsha, hnshk::Hnshk, hnvsd::Hnvsd, hnvsk::Hnvsk,
+    security::{
+        SecurityError,
+        envelope::{Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
     },
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::{
         ParseError, ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -238,15 +240,23 @@ pub enum DialogError {
 
     /// A message boundary or synchronization segment violates its schema.
     #[error("invalid bank response: {0}")]
-    InvalidEnvelope(#[source] EnvelopeError),
+    InvalidEnvelope(#[source] DecodeError<EnvelopeError>),
+
+    /// The declared message size or trailer number disagrees with the frame.
+    #[error("inconsistent message length or trailer number")]
+    InconsistentFrame,
+
+    /// The binary security container violates its declared schema.
+    #[error("invalid bank response container: {0}")]
+    InvalidContainer(#[source] DecodeError<SecurityError>),
 
     /// Bank parameters violate their declared schema.
     #[error("invalid bank parameters: {0}")]
-    InvalidParameter(#[source] crate::administration::parameters::ParameterError),
+    InvalidParameter(#[source] DecodeError<crate::administration::parameters::ParameterError>),
 
     /// A bank feedback segment violates its declared schema.
     #[error("invalid bank feedback: {0}")]
-    InvalidFeedback(#[source] FeedbackError),
+    InvalidFeedback(#[source] DecodeError<FeedbackError>),
 
     /// Response missing expected segment.
     #[error("missing segment: {0}")]
@@ -328,14 +338,14 @@ impl Dialog {
         let need_sync = self.system_id.is_none();
 
         let mut msg = MessageBuilder::new();
-        let seg_idn = msg.push(Hkidn::new(
+        let seg_idn = msg.push(Hkidn2::new(
             &self.bank_code,
             &self.user_id,
             self.system_id_str(),
         ))?;
-        let seg_vvb = msg.push(Hkvvb::new(req.product_id(), req.product_version()))?;
+        let seg_vvb = msg.push(Hkvvb3::new(req.product_id(), req.product_version()))?;
         let seg_syn = if need_sync {
-            Some(msg.push(Hksyn::new_system_id())?)
+            Some(msg.push(Hksyn3::new_system_id())?)
         } else {
             None
         };
@@ -370,7 +380,7 @@ impl Dialog {
 
         // Inner: HNSHK(2) + business segments + HNSHA
         let mut inner = Vec::new();
-        let hnshk = Hnshk::one_step(
+        let hnshk = Hnshk4::one_step(
             2,
             &security_reference,
             self.sequencer.security_ref_number,
@@ -383,23 +393,23 @@ impl Dialog {
         inner.extend(msg.payload);
 
         let hnsha_seg_num = msg.next_seg_num;
-        let hnsha = Hnsha::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
+        let hnsha = Hnsha2::pin_only(hnsha_seg_num, &security_reference, self.pin.reveal());
         hnsha.write_to(&mut MessageWriter::new(&mut inner))?;
         let hnhbs_seg_num = hnsha_seg_num + 1;
 
         // Outer: HNVSK(998) + HNVSD(999, inner) + HNHBS
         let mut body = Vec::new();
-        let hnvsk = Hnvsk::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
+        let hnvsk = Hnvsk3::pin_tan(&self.bank_code, &self.user_id, system_id, datetime);
         hnvsk.write_to(&mut MessageWriter::new(&mut body))?;
 
-        let hnvsd = Hnvsd::new(999, inner);
+        let hnvsd = Hnvsd1::new(999, inner);
         hnvsd.write_to(&mut MessageWriter::new(&mut body))?;
 
-        let hnhbs = Segment::new(hnhbs_seg_num, Hnhbs::new(msg_num));
+        let hnhbs = Segment::new(hnhbs_seg_num, Hnhbs1::new(msg_num));
         hnhbs.write_to(&mut MessageWriter::new(&mut body))?;
 
         // Header: HNHBK(1) with computed message size
-        let hnhbk = Hnhbk::new(&self.dialog_id, msg_num, body.len())?;
+        let hnhbk = Hnhbk3::new(&self.dialog_id, msg_num, body.len())?;
         let mut bytes = Vec::new();
         hnhbk.write_to(&mut MessageWriter::new(&mut bytes))?;
         bytes.extend(body);
@@ -416,33 +426,30 @@ impl Dialog {
 
         let header = outer_segments
             .first()
-            .filter(|s| s.seg_type() == "HNHBK")
-            .ok_or(DialogError::MissingSegment("HNHBK"))?;
-        let header = MessageHeader::try_from(header).map_err(DialogError::InvalidEnvelope)?;
-        let trailer = MessageTrailer::try_from(outer_segments.last().expect("header present"))
+            .filter(|s| s.seg_type() == Hnhbk3::TYPE)
+            .ok_or(DialogError::MissingSegment(Hnhbk3::TYPE))?;
+        let header = header
+            .decode_as::<Hnhbk3>()
+            .map_err(DialogError::InvalidEnvelope)?;
+        let trailer = outer_segments
+            .last()
+            .expect("header present")
+            .decode_as::<Hnhbs1>()
             .map_err(DialogError::InvalidEnvelope)?;
         if header.message_size != data.len() as u64
             || header.message_number != trailer.message_number
         {
-            return Err(DialogError::InvalidEnvelope(EnvelopeError::Field(
-                "message length or trailer number",
-            )));
+            return Err(DialogError::InconsistentFrame);
         }
-        let payload = outer_segments.iter().find(|s| s.seg_type() == "HNVSD");
+        let payload = outer_segments.iter().find(|s| s.seg_type() == Hnvsd1::TYPE);
         let segments = if let Some(payload) = payload {
-            if !payload.is_binary(0, 0) {
-                return Err(DialogError::InvalidEnvelope(EnvelopeError::Field(
-                    "HNVSD binary data",
-                )));
-            }
-            parse_message(
-                payload
-                    .de(0, 0)
-                    .ok_or(DialogError::MissingSegment("HNVSD data"))?,
-            )?
+            let container = payload
+                .decode_as::<Hnvsd1>()
+                .map_err(DialogError::InvalidContainer)?;
+            parse_message(container.data.reveal())?
         } else if let [_, status, trailer] = outer_segments.as_slice()
-            && status.seg_type() == "HIRMG"
-            && trailer.seg_type() == "HNHBS"
+            && status.seg_type() == Hirmg2::TYPE
+            && trailer.seg_type() == Hnhbs1::TYPE
         {
             // Formals B.7.6 permits an unwrapped global status on dialog abort.
             vec![status.clone()]
@@ -457,18 +464,25 @@ impl Dialog {
         // Process each segment
         for seg in segments {
             match seg.seg_type() {
-                "HIRMG" | "HIRMS" => {
-                    let feedback = Feedback::decode(&seg).map_err(DialogError::InvalidFeedback)?;
-                    let codes = match feedback.scope {
-                        Scope::Message => &mut global_codes,
-                        Scope::Segment(reference) => {
-                            &mut by_reference
-                                .entry(reference)
-                                .or_insert_with(ResponseSegments::new)
-                                .codes
-                        }
-                    };
-                    codes.extend(
+                Hirmg2::TYPE => {
+                    let feedback = seg
+                        .decode_as::<Hirmg2>()
+                        .map_err(DialogError::InvalidFeedback)?;
+                    global_codes.extend(
+                        feedback
+                            .entries
+                            .into_iter()
+                            .map(|entry| ResponseCode::from(entry.message)),
+                    );
+                }
+                Hirms2::TYPE => {
+                    let feedback = seg
+                        .decode_as::<Hirms2>()
+                        .map_err(DialogError::InvalidFeedback)?;
+                    let response = by_reference
+                        .entry(feedback.reference)
+                        .or_insert_with(ResponseSegments::new);
+                    response.codes.extend(
                         feedback
                             .entries
                             .into_iter()
@@ -501,10 +515,11 @@ impl Dialog {
             if let Some(reference) = self.sync_reference {
                 let system_id = by_reference
                     .get(&reference)
-                    .and_then(|segments| segments.find_segment("HISYN"))
+                    .and_then(|segments| segments.find_segment(Hisyn4::TYPE))
                     .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
-                let sync =
-                    SyncResponse::try_from(system_id).map_err(DialogError::InvalidEnvelope)?;
+                let sync = system_id
+                    .decode_as::<Hisyn4>()
+                    .map_err(DialogError::InvalidEnvelope)?;
                 let SyncData::SystemId(id) = sync.data else {
                     return Err(DialogError::MissingSegment("HISYN system ID"));
                 };

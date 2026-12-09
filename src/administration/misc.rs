@@ -2,20 +2,19 @@
 
 use thiserror::Error;
 
+use super::NumberedPayload;
 use crate::{
     field::{BankId, job::JobParameters},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
 /// Errors in administrative segment framing or payloads.
 #[derive(Debug, Eq, Error, PartialEq)]
 pub enum MiscError {
-    /// No definition for this identifier and version.
-    #[error("unsupported administrative segment")]
-    Unsupported,
     /// A segment or group contains unexpected fields.
     #[error("invalid administrative segment layout")]
     Layout,
@@ -53,66 +52,97 @@ pub enum Access {
     Https(String),
 }
 
-/// Version-specific segment body, independent of numbering and transport.
+/// Customer identification (`HKIDN:2`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Misc {
-    /// Customer identification (`HKIDN:2`).
-    Identification {
-        /// Requested institution.
-        bank: BankId,
-        /// Customer role identifier.
-        customer: String,
-        /// Customer system identifier.
-        system: String,
-        /// Whether a system ID is required.
-        system_required: bool,
-    },
-    /// Processing preparation (`HKVVB:3`).
-    Preparation {
-        /// Cached bank parameter version.
-        bpd: u16,
-        /// Cached user parameter version.
-        upd: u16,
-        /// Requested dialog language; zero requests the bank default.
-        language: u16,
-        /// Registered product name.
-        product: String,
-        /// Product version.
-        version: String,
-    },
-    /// Synchronization request (`HKSYN:3`), mode 0, 1 or 2.
-    Synchronization(u16),
-    /// End the named dialog (`HKEND:1`).
-    DialogEnd(String),
-    /// Bank announcement (`HIKIM:2`).
-    BankMessage {
-        /// Message subject.
-        subject: String,
-        /// Message body, preserving whitespace.
-        text: String,
-    },
-    /// Request access details (`HKKOM:4`).
-    CommunicationRequest {
-        /// Inclusive lower institution bound.
-        from: Option<BankId>,
-        /// Inclusive upper institution bound.
-        to: Option<BankId>,
-        /// Maximum entries in the reply.
-        limit: Option<u16>,
-        /// Continuation value returned by the bank.
-        continuation: Option<String>,
-    },
-    /// Bank access details (`HIKOM:4`).
-    Communication {
-        /// Institution serving the listed addresses.
-        bank: BankId,
-        /// Bank's standard language (1..=3).
-        language: u16,
-        /// Offered communication services, in transmitted order.
-        access: Vec<Access>,
-    },
-    /// Communication request parameters (`HIKOMS:4`).
-    CommunicationParameters(JobParameters),
+pub struct Hkidn2 {
+    /// Requested institution.
+    pub bank: BankId,
+    /// Customer role identifier.
+    pub customer: String,
+    /// Customer system identifier.
+    pub system: String,
+    /// Whether a system ID is required.
+    pub system_required: bool,
+}
+
+/// Processing preparation (`HKVVB:3`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hkvvb3 {
+    /// Cached bank parameter version.
+    pub bpd: u16,
+    /// Cached user parameter version.
+    pub upd: u16,
+    /// Requested dialog language; zero requests the bank default.
+    pub language: u16,
+    /// Registered product name.
+    pub product: String,
+    /// Product version.
+    pub version: String,
+}
+
+/// Synchronization request (`HKSYN:3`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hksyn3 {
+    /// Requested synchronization mode (0 through 2).
+    pub mode: u16,
+}
+
+/// End the named dialog (`HKEND:1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hkend1 {
+    /// Identifier of the dialog to close.
+    pub id: String,
+}
+
+/// Bank announcement (`HIKIM:2`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hikim2 {
+    /// Message subject.
+    pub subject: String,
+    /// Message body, preserving whitespace.
+    pub text: String,
+}
+
+/// Request access details (`HKKOM:4`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hkkom4 {
+    /// Inclusive lower institution bound.
+    pub from: Option<BankId>,
+    /// Inclusive upper institution bound.
+    pub to: Option<BankId>,
+    /// Maximum entries in the reply.
+    pub limit: Option<u16>,
+    /// Continuation value returned by the bank.
+    pub continuation: Option<String>,
+}
+
+/// Bank access details (`HIKOM:4`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hikom4 {
+    /// Institution serving the listed addresses.
+    pub bank: BankId,
+    /// Bank's standard language (1..=3).
+    pub language: u16,
+    /// Offered communication services, in transmitted order.
+    pub access: Vec<Access>,
+}
+
+/// Communication request parameters (`HIKOMS:4`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hikoms4 {
+    /// Common job parameters.
+    pub job: JobParameters,
+}
+
+/// Checks the payload's maximum group count and reference policy.
+fn layout<T: NumberedPayload>(s: &ParsedSegment, max: usize) -> Result<(), MiscError> {
+    if s.deg(max).is_some() {
+        return Err(MiscError::Layout);
+    }
+    if s.reference().is_some() != T::REQUIRES_REFERENCE {
+        return Err(MiscError::Reference);
+    }
+    Ok(())
 }
 
 /// Reads scalar or composite text groups, rejecting binary framing before
@@ -183,25 +213,24 @@ fn access(s: &ParsedSegment, i: usize) -> Result<Access, MiscError> {
 }
 
 /// Validates a required Latin-1 field in its on-wire (already trimmed) form.
-fn text(value: &str, max: usize, multiline: bool) -> Result<WireText<'_>, MiscError> {
+fn text(value: &str, max: usize, multiline: bool) -> Result<WireText<'_>, WriteError> {
     if value.is_empty()
         || value.chars().count() > max
         || (!multiline && value.trim_matches(' ') != value)
     {
-        return Err(MiscError::Field("text length or padding"));
+        return Err(WriteError::InvalidField("text length or padding"));
     }
     if multiline {
         WireText::txt_untrimmed(value)
     } else {
         WireText::an(value)
     }
-    .map_err(|_| MiscError::Field("character repertoire"))
 }
 
 /// Checks the country-specific code and the domestic BLZ convention.
-fn validate_bank(bank: &BankId) -> Result<(), MiscError> {
+fn validate_bank(bank: &BankId) -> Result<(), WriteError> {
     bank.validate_german_blz()
-        .map_err(|_| MiscError::Field("BLZ"))?;
+        .map_err(|_| WriteError::InvalidField("BLZ"))?;
     if let Some(code) = &bank.code {
         text(code, 30, false)?;
     }
@@ -209,7 +238,7 @@ fn validate_bank(bank: &BankId) -> Result<(), MiscError> {
 }
 
 /// Appends a checked institution group.
-fn write_bank(bank: &BankId, s: &mut SegmentWriter<'_>) -> Result<(), MiscError> {
+fn write_bank(bank: &BankId, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
     let mut g = s.deg();
     g.de(bank.country.as_str().as_bytes());
     if let Some(code) = &bank.code {
@@ -218,318 +247,426 @@ fn write_bank(bank: &BankId, s: &mut SegmentWriter<'_>) -> Result<(), MiscError>
     Ok(())
 }
 
-impl Misc {
-    /// Decodes one known body and validates the version and reference policy.
-    pub fn parse(s: &ParsedSegment) -> Result<Self, MiscError> {
-        let required = |i| scalar(s, i)?.ok_or(MiscError::Field("required scalar"));
-        let num = |i| number(&required(i)?);
-        let institution = |i| bank(s, i)?.ok_or(MiscError::Field("bank"));
-        let (body, max) = match (s.seg_type(), s.version()) {
-            ("HKIDN", 2) => (
-                Self::Identification {
-                    bank: institution(0)?,
-                    customer: required(1)?,
-                    system: required(2)?,
-                    system_required: match num(3)? {
-                        0 => false,
-                        1 => true,
-                        _ => return Err(MiscError::Field("system status")),
-                    },
-                },
-                4,
-            ),
-            ("HKVVB", 3) => (
-                Self::Preparation {
-                    bpd: num(0)?,
-                    upd: num(1)?,
-                    language: num(2)?,
-                    product: required(3)?,
-                    version: required(4)?,
-                },
-                5,
-            ),
-            ("HKSYN", 3) => (Self::Synchronization(num(0)?), 1),
-            ("HKEND", 1) => (Self::DialogEnd(required(0)?), 1),
-            ("HIKIM", 2) => (
-                Self::BankMessage {
-                    subject: required(0)?,
-                    text: required(1)?,
-                },
-                2,
-            ),
-            ("HKKOM", 4) => (
-                Self::CommunicationRequest {
-                    from: bank(s, 0)?,
-                    to: bank(s, 1)?,
-                    limit: scalar(s, 2)?.as_deref().map(number).transpose()?,
-                    continuation: scalar(s, 3)?,
-                },
-                4,
-            ),
-            ("HIKOM", 4) => (
-                Self::Communication {
-                    bank: institution(0)?,
-                    language: num(1)?,
-                    access: (2..11)
-                        .take_while(|i| s.deg(*i).is_some())
-                        .map(|i| access(s, i))
-                        .collect::<Result<_, _>>()?,
-                },
-                11,
-            ),
-            ("HIKOMS", 4) => (
-                Self::CommunicationParameters(
-                    JobParameters::read(s).map_err(|_| MiscError::Field("job parameters"))?,
-                ),
-                3,
-            ),
-            _ => return Err(MiscError::Unsupported),
+/// Reads a required scalar text field.
+fn required(s: &ParsedSegment, i: usize) -> Result<String, MiscError> {
+    scalar(s, i)?.ok_or(MiscError::Field("required scalar"))
+}
+
+/// Reads a required scalar number.
+fn num(s: &ParsedSegment, i: usize) -> Result<u16, MiscError> {
+    number(&required(s, i)?)
+}
+
+impl NumberedPayload for Hkidn2 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hkidn2 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 4)?;
+        let body = Self {
+            bank: bank(s, 0)?.ok_or(MiscError::Field("bank"))?,
+            customer: required(s, 1)?,
+            system: required(s, 2)?,
+            system_required: match num(s, 3)? {
+                0 => false,
+                1 => true,
+                _ => return Err(MiscError::Field("system status")),
+            },
         };
-        if s.deg(max).is_some() {
-            return Err(MiscError::Layout);
-        }
-        body.validate(s.reference())?;
+        body.validate().map_err(field_error)?;
         Ok(body)
     }
+}
 
-    /// Checks constraints shared by both codec directions.
-    fn validate(&self, reference: Option<u16>) -> Result<(), MiscError> {
-        if reference.is_some()
-            != matches!(
-                self,
-                Self::Communication { .. } | Self::CommunicationParameters(_)
-            )
-        {
-            return Err(MiscError::Reference);
+impl NumberedPayload for Hkvvb3 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hkvvb3 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 5)?;
+        let body = Self {
+            bpd: num(s, 0)?,
+            upd: num(s, 1)?,
+            language: num(s, 2)?,
+            product: required(s, 3)?,
+            version: required(s, 4)?,
+        };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hksyn3 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hksyn3 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 1)?;
+        let body = Self { mode: num(s, 0)? };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hkend1 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hkend1 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 1)?;
+        let body = Self {
+            id: required(s, 0)?,
+        };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hikim2 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hikim2 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 2)?;
+        let body = Self {
+            subject: required(s, 0)?,
+            text: required(s, 1)?,
+        };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hkkom4 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+impl DecodePayload for Hkkom4 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 4)?;
+        let body = Self {
+            from: bank(s, 0)?,
+            to: bank(s, 1)?,
+            limit: scalar(s, 2)?.as_deref().map(number).transpose()?,
+            continuation: scalar(s, 3)?,
+        };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hikom4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+impl DecodePayload for Hikom4 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 11)?;
+        let body = Self {
+            bank: bank(s, 0)?.ok_or(MiscError::Field("bank"))?,
+            language: num(s, 1)?,
+            access: (2..11)
+                .take_while(|i| s.deg(*i).is_some())
+                .map(|i| access(s, i))
+                .collect::<Result<_, _>>()?,
+        };
+        body.validate().map_err(field_error)?;
+        Ok(body)
+    }
+}
+
+impl NumberedPayload for Hikoms4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+impl DecodePayload for Hikoms4 {
+    type Error = MiscError;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        layout::<Self>(s, 3)?;
+        Ok(Self {
+            job: JobParameters::read(s).map_err(|_| MiscError::Field("job parameters"))?,
+        })
+    }
+}
+
+/// Maps shared codec validation failures to administrative errors.
+fn field_error(e: WriteError) -> MiscError {
+    match e {
+        WriteError::InvalidField(field) => MiscError::Field(field),
+        WriteError::InvalidCharacter => MiscError::Field("character repertoire"),
+        other => MiscError::Wire(other),
+    }
+}
+
+impl Hkidn2 {
+    /// Checks identification fields in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        validate_bank(&self.bank)?;
+        text(&self.customer, 30, false)?;
+        text(&self.system, 30, false)?;
+        Ok(())
+    }
+}
+
+impl Hkvvb3 {
+    /// Checks preparation fields in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        if self.bpd > 999 || self.upd > 999 || self.language > 3 {
+            return Err(WriteError::InvalidField("processing preparation"));
         }
-        match self {
-            Self::Identification {
-                bank,
-                customer,
-                system,
-                ..
-            } => {
-                validate_bank(bank)?;
-                text(customer, 30, false)?;
-                text(system, 30, false)?;
-            }
-            Self::Preparation {
-                bpd,
-                upd,
-                language,
-                product,
-                version,
-            } => {
-                if *bpd > 999 || *upd > 999 || *language > 3 {
-                    return Err(MiscError::Field("processing preparation"));
-                }
-                text(product, 25, false)?;
-                text(version, 5, false)?;
-            }
-            Self::Synchronization(mode) => {
-                if *mode > 2 {
-                    return Err(MiscError::Field("synchronization mode"));
-                }
-            }
-            Self::DialogEnd(id) => {
-                text(id, 30, false)?;
-            }
-            Self::BankMessage {
-                subject,
-                text: body,
-            } => {
-                text(subject, 35, false)?;
-                text(body, 2048, true)?;
-            }
-            Self::CommunicationRequest {
-                from,
-                to,
-                limit,
-                continuation,
-            } => {
-                for bank in [from, to].into_iter().flatten() {
-                    validate_bank(bank)?;
-                }
-                if let (Some(a), Some(b)) = (from, to)
-                    && (a.country != b.country || a.code > b.code)
-                {
-                    return Err(MiscError::Field("institution range"));
-                }
-                if limit.is_some_and(|v| !(1..=9999).contains(&v)) {
-                    return Err(MiscError::Field("entry limit"));
-                }
-                if let Some(v) = continuation {
-                    text(v, 35, false)?;
-                }
-            }
-            Self::Communication {
-                bank,
-                language,
-                access,
-            } => {
-                validate_bank(bank)?;
-                if !(1..=3).contains(language) || !(1..=9).contains(&access.len()) {
-                    return Err(MiscError::Field("communication access"));
-                }
-                let mut bank_filter = None;
-                for item in access {
-                    let address = match item {
-                        Access::Https(v) => v,
-                        Access::TOnline { address, suffix } => {
-                            text(suffix, 512, false)?;
-                            address
-                        }
-                        Access::Tcp {
-                            address,
-                            filter,
-                            version,
-                        } => {
-                            if !matches!(filter.as_str(), "MIM" | "UUE")
-                                || version.is_some_and(|v| v > 999)
-                                || bank_filter.replace(filter).is_some_and(|f| f != filter)
-                            {
-                                return Err(MiscError::Field("filter"));
-                            }
-                            address
-                        }
-                    };
-                    text(address, 512, false)?;
-                }
-            }
-            Self::CommunicationParameters(_) => {}
+        text(&self.product, 25, false)?;
+        text(&self.version, 5, false)?;
+        Ok(())
+    }
+}
+
+impl Hksyn3 {
+    /// Checks the synchronization mode in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        if self.mode > 2 {
+            return Err(WriteError::InvalidField("synchronization mode"));
         }
         Ok(())
     }
+}
 
-    /// Appends a complete segment; failures leave the destination unchanged.
-    pub fn write(
-        &self,
-        number: u16,
-        reference: Option<u16>,
-        out: &mut Vec<u8>,
-    ) -> Result<(), MiscError> {
-        self.validate(reference)?;
-        let (kind, version) = match self {
-            Self::Identification { .. } => ("HKIDN", 2),
-            Self::Preparation { .. } => ("HKVVB", 3),
-            Self::Synchronization(_) => ("HKSYN", 3),
-            Self::DialogEnd(_) => ("HKEND", 1),
-            Self::BankMessage { .. } => ("HIKIM", 2),
-            Self::CommunicationRequest { .. } => ("HKKOM", 4),
-            Self::Communication { .. } => ("HIKOM", 4),
-            Self::CommunicationParameters(_) => ("HIKOMS", 4),
-        };
-        let mut buf = Vec::new();
-        let mut msg = MessageWriter::new(&mut buf);
-        let mut s = match reference {
-            Some(r) => msg.segment_with_reference(kind, number, version, r),
-            None => msg.segment(kind, number, version),
+impl Hkend1 {
+    /// Checks the dialog identifier in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        text(&self.id, 30, false)?;
+        Ok(())
+    }
+}
+
+impl Hikim2 {
+    /// Checks announcement text in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        text(&self.subject, 35, false)?;
+        text(&self.text, 2048, true)?;
+        Ok(())
+    }
+}
+
+impl Hkkom4 {
+    /// Checks access request constraints in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        let Self {
+            from,
+            to,
+            limit,
+            continuation,
+        } = self;
+        for bank in [from, to].into_iter().flatten() {
+            validate_bank(bank)?;
         }
-        .map_err(MiscError::Wire)?;
-        match self {
-            Self::Identification {
-                bank,
-                customer,
-                system,
-                system_required,
-            } => {
-                write_bank(bank, &mut s)?;
-                for v in [customer, system] {
-                    s.deg().de(WireText::an(v).map_err(MiscError::Wire)?);
+        if let (Some(a), Some(b)) = (from, to)
+            && (a.country != b.country || a.code > b.code)
+        {
+            return Err(WriteError::InvalidField("institution range"));
+        }
+        if limit.is_some_and(|v| !(1..=9999).contains(&v)) {
+            return Err(WriteError::InvalidField("entry limit"));
+        }
+        if let Some(v) = continuation {
+            text(v, 35, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl Hikom4 {
+    /// Checks service and filter constraints in either codec direction.
+    fn validate(&self) -> Result<(), WriteError> {
+        let Self {
+            bank,
+            language,
+            access,
+        } = self;
+        validate_bank(bank)?;
+        if !(1..=3).contains(language) || !(1..=9).contains(&access.len()) {
+            return Err(WriteError::InvalidField("communication access"));
+        }
+        let mut bank_filter = None;
+        for item in access {
+            let address = match item {
+                Access::Https(v) => v,
+                Access::TOnline { address, suffix } => {
+                    text(suffix, 512, false)?;
+                    address
                 }
-                s.deg().de(u16::from(*system_required));
-            }
-            Self::Preparation {
-                bpd,
-                upd,
-                language,
-                product,
-                version,
-            } => {
-                for n in [bpd, upd, language] {
-                    s.deg().de(*n);
+                Access::Tcp {
+                    address,
+                    filter,
+                    version,
+                } => {
+                    if !matches!(filter.as_str(), "MIM" | "UUE")
+                        || version.is_some_and(|v| v > 999)
+                        || bank_filter.replace(filter).is_some_and(|f| f != filter)
+                    {
+                        return Err(WriteError::InvalidField("filter"));
+                    }
+                    address
                 }
-                for v in [product, version] {
-                    s.deg().de(WireText::an(v).map_err(MiscError::Wire)?);
-                }
-            }
-            Self::Synchronization(n) => {
-                s.deg().de(*n);
-            }
-            Self::DialogEnd(id) => {
-                s.deg().de(WireText::an(id).map_err(MiscError::Wire)?);
-            }
-            Self::BankMessage { subject, text } => {
-                s.deg().de(WireText::an(subject).map_err(MiscError::Wire)?);
-                s.deg()
-                    .de(WireText::txt_untrimmed(text).map_err(MiscError::Wire)?);
-            }
-            Self::CommunicationRequest {
+            };
+            text(address, 512, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hkidn2 {
+    const TYPE: &'static str = "HKIDN";
+    const VERSION: u16 = 2;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        write_bank(&self.bank, s)?;
+        s.deg().de(WireText::an(&self.customer)?);
+        s.deg().de(WireText::an(&self.system)?);
+        s.deg().de(u16::from(self.system_required));
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hkvvb3 {
+    const TYPE: &'static str = "HKVVB";
+    const VERSION: u16 = 3;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        for n in [self.bpd, self.upd, self.language] {
+            s.deg().de(n);
+        }
+        s.deg().de(WireText::an(&self.product)?);
+        s.deg().de(WireText::an(&self.version)?);
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hksyn3 {
+    const TYPE: &'static str = "HKSYN";
+    const VERSION: u16 = 3;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(self.mode);
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hkend1 {
+    const TYPE: &'static str = "HKEND";
+    const VERSION: u16 = 1;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(WireText::an(&self.id)?);
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hikim2 {
+    const TYPE: &'static str = "HIKIM";
+    const VERSION: u16 = 2;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(WireText::an(&self.subject)?);
+        s.deg().de(WireText::txt_untrimmed(&self.text)?);
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hkkom4 {
+    const TYPE: &'static str = "HKKOM";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        let Self {
+            from,
+            to,
+            limit,
+            continuation,
+        } = self;
+        for (b, needed) in [
+            (
                 from,
-                to,
-                limit,
-                continuation,
-            } => {
-                for (b, needed) in [
-                    (
-                        from,
-                        to.is_some() || limit.is_some() || continuation.is_some(),
-                    ),
-                    (to, limit.is_some() || continuation.is_some()),
-                ] {
-                    if let Some(b) = b {
-                        write_bank(b, &mut s)?;
-                    } else if needed {
-                        s.deg();
-                    }
-                }
-                if let Some(n) = limit {
-                    s.deg().de(*n);
-                } else if continuation.is_some() {
-                    s.deg();
-                }
-                if let Some(v) = continuation {
-                    s.deg().de(WireText::an(v).map_err(MiscError::Wire)?);
-                }
+                to.is_some() || limit.is_some() || continuation.is_some(),
+            ),
+            (to, limit.is_some() || continuation.is_some()),
+        ] {
+            if let Some(b) = b {
+                write_bank(b, s)?;
+            } else if needed {
+                s.deg();
             }
-            Self::Communication {
-                bank,
-                language,
-                access,
-            } => {
-                write_bank(bank, &mut s)?;
-                s.deg().de(*language);
-                for a in access {
-                    let mut g = s.deg();
-                    match a {
-                        Access::Https(v) => {
-                            g.de(3u16).de(WireText::an(v).map_err(MiscError::Wire)?);
-                        }
-                        Access::TOnline { address, suffix } => {
-                            g.de(1u16)
-                                .de(WireText::an(address).map_err(MiscError::Wire)?)
-                                .de(WireText::an(suffix).map_err(MiscError::Wire)?);
-                        }
-                        Access::Tcp {
-                            address,
-                            filter,
-                            version,
-                        } => {
-                            g.de(2u16)
-                                .de(WireText::an(address).map_err(MiscError::Wire)?)
-                                .de(b"".as_slice())
-                                .de(filter.as_bytes());
-                            if let Some(n) = version {
-                                g.de(*n);
-                            }
-                        }
-                    }
-                }
-            }
-            Self::CommunicationParameters(job) => job.write(&mut s),
         }
-        drop(s);
-        out.extend_from_slice(&buf);
+        if let Some(n) = limit {
+            s.deg().de(*n);
+        } else if continuation.is_some() {
+            s.deg();
+        }
+        if let Some(v) = continuation {
+            s.deg().de(WireText::an(v)?);
+        }
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hikom4 {
+    const TYPE: &'static str = "HIKOM";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        let Self {
+            bank,
+            language,
+            access,
+        } = self;
+        write_bank(bank, s)?;
+        s.deg().de(*language);
+        for a in access {
+            let mut g = s.deg();
+            match a {
+                Access::Https(v) => {
+                    g.de(3u16).de(WireText::an(v)?);
+                }
+                Access::TOnline { address, suffix } => {
+                    g.de(1u16)
+                        .de(WireText::an(address)?)
+                        .de(WireText::an(suffix)?);
+                }
+                Access::Tcp {
+                    address,
+                    filter,
+                    version,
+                } => {
+                    g.de(2u16)
+                        .de(WireText::an(address)?)
+                        .de(b"".as_slice())
+                        .de(filter.as_bytes());
+                    if let Some(n) = version {
+                        g.de(*n);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hikoms4 {
+    const TYPE: &'static str = "HIKOMS";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.job.write(s);
         Ok(())
     }
 }

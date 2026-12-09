@@ -2,11 +2,12 @@
 
 use finster::{
     business::{
-        Error,
-        settings::{LAYOUTS, Settings, TurnoverParameters},
+        Error, encode,
+        settings::{Hikans6, Hikans7, Hikazs6, Hikazs7, TurnoverParameters},
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
+    segments::{DecodeError, DecodePayload},
     wire::ParsedSegment,
 };
 
@@ -34,40 +35,36 @@ fn turnover_layouts_decode_and_write_exact_fields() {
         permits_entry_limit: false,
         permits_all_accounts: true,
     };
-    let fixtures: &[(&[u8], Settings)] = &[
-        (
-            b"HIKANS:12:6:5+1+2+1+60:J:N'",
-            Settings::NewEntries6(common),
-        ),
-        (
-            b"HIKAZS:11:6:5+1+2+1+60:J:J'",
-            Settings::DateRange6(TurnoverParameters {
-                permits_all_accounts: true,
-                ..common
-            }),
-        ),
-        (b"HIKANS:3:7:2+999+3+4+9999:N:J'", Settings::NewEntries7(v7)),
-        (
-            b"HIKAZS:999:7:1+0+0+0+1:N:N'",
-            Settings::DateRange7(TurnoverParameters {
-                job: JobParameters::new(0, 0, SecurityClass::NoService).expect("valid limits"),
-                retention_days: 1,
-                permits_entry_limit: false,
-                permits_all_accounts: false,
-            }),
-        ),
-    ];
-    for (bytes, expected) in fixtures {
+    /// Checks the concrete parameter body against its literal fixture.
+    fn check<T: DecodePayload<Error = Error> + std::fmt::Debug + PartialEq>(
+        bytes: &[u8],
+        expected: T,
+    ) {
         let seg = parse(bytes);
-        assert!(LAYOUTS.contains(&(seg.seg_type(), seg.version())));
-        assert_eq!(Settings::decode(&seg).expect("valid body"), *expected);
-        let mut actual = Vec::new();
-        expected
-            .encode(seg.seg_num(), seg.reference())
-            .expect("valid settings")
-            .write(&mut actual);
-        assert_eq!(&actual, bytes);
+        assert_eq!(seg.decode_as::<T>().expect("valid body"), expected);
+        assert_eq!(
+            encode(&expected, seg.seg_num(), seg.reference()).expect("valid settings"),
+            bytes
+        );
     }
+    check(b"HIKANS:12:6:5+1+2+1+60:J:N'", Hikans6(common));
+    check(
+        b"HIKAZS:11:6:5+1+2+1+60:J:J'",
+        Hikazs6(TurnoverParameters {
+            permits_all_accounts: true,
+            ..common
+        }),
+    );
+    check(b"HIKANS:3:7:2+999+3+4+9999:N:J'", Hikans7(v7));
+    check(
+        b"HIKAZS:999:7:1+0+0+0+1:N:N'",
+        Hikazs7(TurnoverParameters {
+            job: JobParameters::new(0, 0, SecurityClass::NoService).expect("valid limits"),
+            retention_days: 1,
+            permits_entry_limit: false,
+            permits_all_accounts: false,
+        }),
+    );
 }
 
 /// Rejects malformed scalar groups, invalid nested fields and extra positions.
@@ -89,12 +86,12 @@ fn malformed_settings_are_not_accepted_as_partial_parameters() {
         "1+0+0+60:J:@1@N",
     ] {
         let seg = parse(format!("HIKAZS:1:6:2+{body}'").as_bytes());
-        assert!(Settings::decode(&seg).is_err(), "accepted {body}");
+        assert!(seg.decode_as::<Hikazs6>().is_err(), "accepted {body}");
     }
     let unsupported = parse(b"HIKANS:1:8+1+0+0+60:J:N'");
     assert!(matches!(
-        Settings::decode(&unsupported),
-        Err(Error::Unsupported)
+        unsupported.decode_as::<Hikans7>(),
+        Err(DecodeError::WrongLayout { .. })
     ));
 }
 
@@ -111,7 +108,7 @@ fn invalid_outbound_limits_and_header_are_rejected() {
         retention_days: 0,
         ..valid
     };
-    assert!(Settings::NewEntries6(invalid).encode(1, Some(2)).is_err());
+    assert!(encode(&Hikans6(invalid), 1, Some(2)).is_err());
     for (number, reference) in [
         (1, None),
         (0, Some(2)),
@@ -119,10 +116,6 @@ fn invalid_outbound_limits_and_header_are_rejected() {
         (1, Some(0)),
         (1, Some(1000)),
     ] {
-        assert!(
-            Settings::DateRange7(valid)
-                .encode(number, reference)
-                .is_err()
-        );
+        assert!(encode(&Hikazs7(valid), number, reference).is_err());
     }
 }

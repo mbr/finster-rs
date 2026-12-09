@@ -5,31 +5,27 @@
 
 use std::{fmt, str::FromStr};
 
+use super::NumberedPayload;
 use crate::{
     field::{Amount, BankId, CurrencyCode, Iban, NationalAccount},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
 /// Errors validating a parameter segment. Values are never logged.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ParameterError {
-    /// No schema is available for this identifier and version.
-    #[error("unsupported parameter segment")]
-    Unsupported,
     /// A field or group's contents or cardinality violate its schema.
     #[error("invalid parameter field: {0}")]
     Invalid(&'static str),
-    /// The common segment header could not be written.
-    #[error("invalid parameter segment header")]
-    Header(#[source] WriteError),
 }
 
 /// General bank parameters (`HIBPA:3`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BankParameters {
+pub struct Hibpa3 {
     /// Revision of the bank parameter data.
     pub bpd_version: u16,
     /// Institution to which the parameters apply.
@@ -61,7 +57,7 @@ pub enum UnlistedTransactions {
 
 /// General user parameters (`HIUPA:4`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UserParameters {
+pub struct Hiupa4 {
     /// User to whom the parameters apply.
     pub user_id: String,
     /// Revision of the user parameter data.
@@ -140,7 +136,7 @@ pub struct Permission {
 
 /// Account-specific user parameters (`HIUPD:6`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AccountParameters {
+pub struct Hiupd6 {
     /// National account identification, absent for non-account transactions.
     pub account: Option<NationalAccount>,
     /// International account number.
@@ -163,17 +159,6 @@ pub struct AccountParameters {
     pub permissions: Vec<Permission>,
     /// Account extension text (Formals E.3.1).
     pub extension: Option<String>,
-}
-
-/// Version-specific parameter segment bodies, independent of header numbering.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ParameterData {
-    /// Bank parameter data.
-    Bank(BankParameters),
-    /// General user data.
-    User(UserParameters),
-    /// Account-specific data.
-    Account(Box<AccountParameters>),
 }
 
 /// Result of a schema check.
@@ -271,139 +256,176 @@ fn numbers(g: &[String]) -> Result<Vec<u16>> {
 /// Maximum number of transaction DEGs before the extension (Formals E.3).
 const PERMISSIONS: usize = 999;
 
-impl ParameterData {
-    /// Decodes a supported segment, checking its complete body and version.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self> {
-        let scalar = |i| group(seg, i, 1);
-        let data = match (seg.seg_type(), seg.version()) {
-            ("HIBPA", 3) => {
-                check(seg.deg(9).is_none(), "bank parameters")?;
-                Self::Bank(BankParameters {
-                    bpd_version: number(&scalar(0)?, 0)?,
-                    bank: bank_id(&group(seg, 1, 2)?, 0)?,
-                    name: req(&scalar(2)?, 0, "bank name")?,
-                    max_transactions: number(&scalar(3)?, 0)?,
-                    languages: numbers(&group(seg, 4, 9)?)?,
-                    versions: numbers(&group(seg, 5, 9)?)?,
-                    max_message_size: num(&scalar(6)?, 0)?,
-                    min_timeout: num(&scalar(7)?, 0)?,
-                    max_timeout: num(&scalar(8)?, 0)?,
-                })
-            }
-            ("HIUPA", 4) => {
-                check(seg.deg(5).is_none(), "user parameters")?;
-                Self::User(UserParameters {
-                    user_id: req(&scalar(0)?, 0, "user ID")?,
-                    upd_version: number(&scalar(1)?, 0)?,
-                    unlisted: match number(&scalar(2)?, 0)? {
-                        0 => UnlistedTransactions::Forbidden,
-                        1 => UnlistedTransactions::CheckOnline,
-                        _ => return Err(ParameterError::Invalid("UPD usage")),
-                    },
-                    name: opt(&scalar(3)?, 0),
-                    extension: opt(&scalar(4)?, 0),
-                })
-            }
-            ("HIUPD", 6) => Self::Account(Box::new(AccountParameters::decode(seg)?)),
-            _ => return Err(ParameterError::Unsupported),
-        };
+impl NumberedPayload for Hibpa3 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
+impl NumberedPayload for Hiupa4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
+impl NumberedPayload for Hiupd6 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
+impl SegmentPayload for Hibpa3 {
+    const TYPE: &'static str = "HIBPA";
+    const VERSION: u16 = 3;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(
+            seg,
+            vec![
+                one(self.bpd_version),
+                bank_fields(&self.bank),
+                one(&self.name),
+                one(self.max_transactions),
+                self.languages.iter().map(ToString::to_string).collect(),
+                self.versions.iter().map(ToString::to_string).collect(),
+                optional(self.max_message_size),
+                optional(self.min_timeout),
+                optional(self.max_timeout),
+            ],
+        )
+    }
+}
+
+impl SegmentPayload for Hiupa4 {
+    const TYPE: &'static str = "HIUPA";
+    const VERSION: u16 = 4;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(
+            seg,
+            vec![
+                one(&self.user_id),
+                one(self.upd_version),
+                one(match self.unlisted {
+                    UnlistedTransactions::Forbidden => 0,
+                    UnlistedTransactions::CheckOnline => 1,
+                }),
+                optional(self.name.as_ref()),
+                optional(self.extension.as_ref()),
+            ],
+        )
+    }
+}
+
+impl SegmentPayload for Hiupd6 {
+    const TYPE: &'static str = "HIUPD";
+    const VERSION: u16 = 6;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(seg, self.groups())
+    }
+}
+
+impl From<ParameterError> for WriteError {
+    fn from(error: ParameterError) -> Self {
+        match error {
+            ParameterError::Invalid(field) => Self::InvalidField(field),
+        }
+    }
+}
+
+/// Writes positional fields, omitting trailing absent groups.
+fn write_groups(
+    segment: &mut SegmentWriter,
+    mut groups: Vec<Group>,
+) -> std::result::Result<(), WriteError> {
+    while groups.last().is_some_and(Vec::is_empty) {
+        groups.pop();
+    }
+    for fields in groups {
+        let mut deg = segment.deg();
+        for field in fields {
+            deg.de(WireText::an(&field)?);
+        }
+    }
+    Ok(())
+}
+
+impl DecodePayload for Hibpa3 {
+    type Error = ParameterError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
         check(seg.reference().is_some(), "HKVVB reference")?;
+        check(seg.deg(9).is_none(), "bank parameters")?;
+        let scalar = |i| group(seg, i, 1);
+        let data = Self {
+            bpd_version: number(&scalar(0)?, 0)?,
+            bank: bank_id(&group(seg, 1, 2)?, 0)?,
+            name: req(&scalar(2)?, 0, "bank name")?,
+            max_transactions: number(&scalar(3)?, 0)?,
+            languages: numbers(&group(seg, 4, 9)?)?,
+            versions: numbers(&group(seg, 5, 9)?)?,
+            max_message_size: num(&scalar(6)?, 0)?,
+            min_timeout: num(&scalar(7)?, 0)?,
+            max_timeout: num(&scalar(8)?, 0)?,
+        };
         data.validate()?;
         Ok(data)
     }
+}
 
-    /// Writes a validated body referencing its `HKVVB` request.
-    /// Validation errors leave the writer unchanged.
-    pub fn encode(
-        &self,
-        writer: &mut MessageWriter<'_>,
-        number: u16,
-        reference: Option<u16>,
-    ) -> Result<()> {
-        self.validate()?;
-        let (kind, version, mut groups) = match self {
-            Self::Bank(b) => (
-                "HIBPA",
-                3,
-                vec![
-                    one(b.bpd_version),
-                    bank_fields(&b.bank),
-                    one(&b.name),
-                    one(b.max_transactions),
-                    b.languages.iter().map(ToString::to_string).collect(),
-                    b.versions.iter().map(ToString::to_string).collect(),
-                    optional(b.max_message_size),
-                    optional(b.min_timeout),
-                    optional(b.max_timeout),
-                ],
-            ),
-            Self::User(u) => (
-                "HIUPA",
-                4,
-                vec![
-                    one(&u.user_id),
-                    one(u.upd_version),
-                    one(match u.unlisted {
-                        UnlistedTransactions::Forbidden => 0,
-                        UnlistedTransactions::CheckOnline => 1,
-                    }),
-                    optional(u.name.as_ref()),
-                    optional(u.extension.as_ref()),
-                ],
-            ),
-            Self::Account(a) => ("HIUPD", 6, a.groups()),
-        };
-        while groups.last().is_some_and(Vec::is_empty) {
-            groups.pop();
-        }
-        let reference = reference.ok_or(ParameterError::Invalid("HKVVB reference"))?;
-        let mut segment = writer
-            .segment_with_reference(kind, number, version, reference)
-            .map_err(ParameterError::Header)?;
-        for fields in groups {
-            let mut deg = segment.deg();
-            for field in fields {
-                deg.de(WireText::an(&field).expect("validated parameter text"));
-            }
-        }
-        Ok(())
-    }
-
-    /// Checks the common field constraints for both wire directions.
+impl Hibpa3 {
+    /// Checks the bank capabilities and numeric bounds.
     fn validate(&self) -> Result<()> {
-        match self {
-            Self::Bank(b) => {
-                validate_bank(&b.bank)?;
-                an(&b.name, 60, "bank name")?;
-                check(
-                    b.bpd_version <= 999 && b.max_transactions <= 999,
-                    "BPD number",
-                )?;
-                check(
-                    (1..=9).contains(&b.languages.len())
-                        && b.languages.iter().all(|l| (1..=3).contains(l)),
-                    "languages",
-                )?;
-                check(
-                    (1..=9).contains(&b.versions.len()) && b.versions.iter().all(|v| *v <= 999),
-                    "versions",
-                )?;
-                check(
-                    [b.max_message_size, b.min_timeout, b.max_timeout]
-                        .into_iter()
-                        .flatten()
-                        .all(|v| v <= 9999),
-                    "BPD size or timeout",
-                )
-            }
-            Self::User(u) => {
-                an(&u.user_id, 30, "user ID")?;
-                check(u.upd_version <= 999, "UPD version")?;
-                optional_an(&u.name, 35, "user name")?;
-                optional_an(&u.extension, 2048, "user extension")
-            }
-            Self::Account(a) => a.validate(),
-        }
+        validate_bank(&self.bank)?;
+        an(&self.name, 60, "bank name")?;
+        check(
+            self.bpd_version <= 999 && self.max_transactions <= 999,
+            "BPD number",
+        )?;
+        check(
+            (1..=9).contains(&self.languages.len())
+                && self.languages.iter().all(|l| (1..=3).contains(l)),
+            "languages",
+        )?;
+        check(
+            (1..=9).contains(&self.versions.len()) && self.versions.iter().all(|v| *v <= 999),
+            "versions",
+        )?;
+        check(
+            [self.max_message_size, self.min_timeout, self.max_timeout]
+                .into_iter()
+                .flatten()
+                .all(|v| v <= 9999),
+            "BPD size or timeout",
+        )
+    }
+}
+
+impl DecodePayload for Hiupa4 {
+    type Error = ParameterError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
+        check(seg.reference().is_some(), "HKVVB reference")?;
+        check(seg.deg(5).is_none(), "user parameters")?;
+        let scalar = |i| group(seg, i, 1);
+        let data = Self {
+            user_id: req(&scalar(0)?, 0, "user ID")?,
+            upd_version: number(&scalar(1)?, 0)?,
+            unlisted: match number(&scalar(2)?, 0)? {
+                0 => UnlistedTransactions::Forbidden,
+                1 => UnlistedTransactions::CheckOnline,
+                _ => return Err(ParameterError::Invalid("UPD usage")),
+            },
+            name: opt(&scalar(3)?, 0),
+            extension: opt(&scalar(4)?, 0),
+        };
+        data.validate()?;
+        Ok(data)
+    }
+}
+
+impl Hiupa4 {
+    /// Checks the general user data.
+    fn validate(&self) -> Result<()> {
+        an(&self.user_id, 30, "user ID")?;
+        check(self.upd_version <= 999, "UPD version")?;
+        optional_an(&self.name, 35, "user name")?;
+        optional_an(&self.extension, 2048, "user extension")
     }
 }
 
@@ -471,9 +493,11 @@ impl Limit {
     }
 }
 
-impl AccountParameters {
-    /// Reads the fixed fields and repeated transaction groups.
-    fn decode(seg: &ParsedSegment) -> Result<Self> {
+impl DecodePayload for Hiupd6 {
+    type Error = ParameterError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self> {
+        check(seg.reference().is_some(), "HKVVB reference")?;
         let scalar = |i| group(seg, i, 1);
         check(seg.deg(10 + PERMISSIONS).is_none(), "account parameters")?;
         let g = group(seg, 0, 4)?;
@@ -502,7 +526,7 @@ impl AccountParameters {
                 limit: limit(&g, 2)?,
             });
         }
-        Ok(Self {
+        let data = Self {
             account,
             iban: opt(&scalar(1)?, 0)
                 .map(|s| {
@@ -527,8 +551,13 @@ impl AccountParameters {
             limit: limit(&group(seg, 8, 4)?, 0)?,
             permissions,
             extension: opt(&scalar(9 + PERMISSIONS)?, 0),
-        })
+        };
+        data.validate()?;
+        Ok(data)
     }
+}
+
+impl Hiupd6 {
     /// Checks account fields and mutually exclusive limit scopes.
     fn validate(&self) -> Result<()> {
         if let Some(a) = &self.account {

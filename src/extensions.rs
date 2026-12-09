@@ -1,7 +1,6 @@
 //! FinTS 3.0 verification-of-payee and push-registration segment bodies.
 //!
-//! Use [`decode`] for a single wire segment, or [`decode_parsed`] when reading
-//! a message and retaining its segment number and reference. Encode a payload
+//! Use [`ParsedSegment::decode_as`] to read a concrete payload. Encode it
 //! with [`crate::segments::Segment`] or a referenced bank response header.
 //!
 //! The 4.1 *Messages - Finanzdatenformate* volume (sections A-C) describes
@@ -12,7 +11,7 @@ use jiff::civil::{Date, Time};
 use crate::{
     segments::SegmentPayload,
     wire::{
-        ParseError, ParsedSegment,
+        ParsedSegment,
         writer::{DegWriter, MessageWriter, WriteError},
     },
 };
@@ -20,118 +19,31 @@ use crate::{
 pub mod push;
 pub mod vop;
 
-/// Maps segment headers to their concrete extension payload types.
-macro_rules! extension_types {
-    ($($name:ident($ty:path)),+ $(,)?) => {
-        /// A recognized FinTS extension payload, selected by its wire header.
-        pub enum Extension {
-            $(#[doc = concat!("Holds a [`", stringify!($ty), "`] payload.")]
-            $name($ty)),+
-        }
-
-        impl std::fmt::Debug for Extension {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match self {
-                    $(Self::$name(_) => f.write_str(<$ty>::TYPE),)+
-                }
-            }
-        }
-
-        impl Extension {
-            /// Selects and validates the typed payload of a parsed segment.
-            ///
-            /// Returns `Ok(None)` if the identifier or version is unknown.
-            pub fn decode(seg: &ParsedSegment) -> Result<Option<Self>, DecodeError> {
-                match (seg.seg_type(), seg.version()) {
-                    $((<$ty>::TYPE, <$ty>::VERSION) => decode_parsed(seg).map(Self::$name).map(Some),)+
-                    _ => Ok(None),
-                }
-            }
-        }
-    };
-}
-
-extension_types! {
-    Hkvpp(vop::Hkvpp),
-    Hivpp(vop::result::Hivpp),
-    Hivpps(vop::parameters::Hivpps),
-    Hkvpa(vop::Hkvpa),
-    Hivpas(vop::parameters::Hivpas),
-    Hkvoo(vop::Hkvoo),
-    Hivoo(vop::Hivoo),
-    Hivoos(vop::parameters::Hivoos),
-    Hkpur(push::Hkpur),
-    Hipur(push::Hipur),
-    Hipurs(push::Hipurs),
-    Hkpua(push::Hkpua),
-    Hipua(push::Hipua),
-    Hipuas(push::Hipuas),
-    Hkprb(push::Hkprb),
-    Hiprb(push::Hiprb),
-    Hiprbs(push::Hiprbs),
-    Hkprl(push::Hkprl),
-    Hiprls(push::Hiprls),
-}
-
-/// Errors reading a typed extension payload. Values are not logged.
-#[derive(Debug, thiserror::Error)]
-pub enum DecodeError {
-    /// The message is not valid FinTS wire data.
-    #[error("invalid FinTS wire data")]
-    Wire(#[source] ParseError),
-    /// The single-segment API received a message of a different size.
-    #[error("expected exactly one FinTS segment")]
-    SegmentCount,
-    /// The header does not select the requested payload definition.
-    #[error("unexpected segment type or version")]
-    WrongSchema,
-    /// The segment does not conform to the selected definition.
-    #[error("invalid extension segment body: {0}")]
-    Body(#[source] WriteError),
-}
-
-/// Reads the fields of a versioned extension segment.
-///
-/// Call [`decode_parsed`] rather than decoding a body without its header.
-pub trait DecodePayload: SegmentPayload + Sized {
-    /// Extracts the fields before common header and value validation completes.
-    #[doc(hidden)]
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError>;
-}
-
-/// Reads exactly one typed payload from original FinTS wire bytes.
-pub fn decode<T: DecodePayload>(input: &[u8]) -> Result<T, DecodeError> {
-    let segments = crate::parse_message(input).map_err(DecodeError::Wire)?;
-    let [seg] = segments.as_slice() else {
-        return Err(DecodeError::SegmentCount);
-    };
-    decode_parsed(seg)
-}
-
-/// Decodes a payload from a segment produced by [`crate::parse_message`].
-///
-/// A segment constructed from raw elements lacks original binary tags and
-/// cannot be used to verify the transmitted representation.
-pub fn decode_parsed<T: DecodePayload>(seg: &ParsedSegment) -> Result<T, DecodeError> {
-    if seg.seg_type() != T::TYPE || seg.version() != T::VERSION {
-        return Err(DecodeError::WrongSchema);
-    }
+/// Rejects padded wire text and applies the concrete writer's value constraints.
+fn validated<T: SegmentPayload>(
+    seg: &ParsedSegment,
+    read: impl FnOnce() -> Result<T, WriteError>,
+) -> Result<T, WriteError> {
     let mut group_index = 0;
     while let Some(group) = seg.deg(group_index) {
         for (index, de) in group.0.iter().enumerate() {
             if (de.0.first() == Some(&b' ') || de.0.last() == Some(&b' '))
                 && !seg.is_binary(group_index, index)
             {
-                return Err(DecodeError::Body(WriteError::InvalidField("padded text")));
+                return Err(WriteError::InvalidField("padded text"));
             }
         }
         group_index += 1;
     }
-    let payload = T::decode_body(seg).map_err(DecodeError::Body)?;
+    let payload = read()?;
     let mut scratch = Vec::new();
-    MessageWriter::new(&mut scratch)
-        .append_segment(T::TYPE, seg.seg_num(), T::VERSION, |out| payload.write(out))
-        .map_err(DecodeError::Body)?;
+    MessageWriter::new(&mut scratch).append_with_reference(
+        T::TYPE,
+        seg.seg_num(),
+        T::VERSION,
+        seg.reference(),
+        |out| payload.write(out),
+    )?;
     Ok(payload)
 }
 

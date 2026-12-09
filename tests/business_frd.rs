@@ -1,23 +1,24 @@
 //! Independent wire fixtures for the version-four tax-exemption inquiry.
 
 use finster::{
-    business::{Error, frd::Body},
+    business::{Error, encode, frd::Hkfrd4},
     field::BankId,
     parse_message,
-    schema::{Body as Generated, layouts::HkfrdV2},
+    schema::layouts::Hkfrd2,
+    segments::DecodeError,
 };
 
 /// Parses one literal wire fixture before applying the business layout.
-fn decode(wire: &[u8]) -> Result<Body, Error> {
+fn decode(wire: &[u8]) -> Result<Hkfrd4, DecodeError<Error>> {
     let segments = parse_message(wire).expect("lexically valid fixture");
-    Body::decode(&segments[0])
+    segments[0].decode_as()
 }
 
 /// Checks positional padding, escaped Latin-1 text and a year-shaped token.
 #[test]
 fn independent_typed_and_wire_fixtures_agree() {
     let wire = b"HKFRD:3:4+280:10020030+99+N+00?+ab\xe4+9999++2021++2024++++++2025'";
-    let body = Body {
+    let body = Hkfrd4 {
         bank: Some(BankId {
             country: "280".parse().expect("country"),
             code: Some("10020030".into()),
@@ -39,12 +40,15 @@ fn independent_typed_and_wire_fixtures_agree() {
         ],
         continuation: Some("2025".into()),
     };
-    assert_eq!(decode(wire), Ok(body.clone()));
-    assert_eq!(body.encode(3, None).expect("encode"), wire);
-    let all = Body::default();
-    assert_eq!(decode(b"HKFRD:3:4'"), Ok(all.clone()));
-    assert_eq!(decode(b"HKFRD:3:4+++++++++++++++'"), Ok(all.clone()));
-    assert_eq!(all.encode(3, None).expect("encode"), b"HKFRD:3:4'");
+    assert_eq!(decode(wire).expect("valid request"), body);
+    assert_eq!(encode(&body, 3, None).expect("encode"), wire);
+    let all = Hkfrd4::default();
+    assert_eq!(decode(b"HKFRD:3:4'").expect("no filters"), all);
+    assert_eq!(
+        decode(b"HKFRD:3:4+++++++++++++++'").expect("empty filters"),
+        all
+    );
+    assert_eq!(encode(&all, 3, None).expect("encode"), b"HKFRD:3:4'");
     let years = decode(b"HKFRD:3:4++++++2001+2002+2003+2004+2005+2006+2007+2008+2009'")
         .expect("nine years without token");
     assert_eq!(
@@ -58,19 +62,13 @@ fn independent_typed_and_wire_fixtures_agree() {
 #[test]
 fn shares_bank_identifier_across_layouts() {
     let segments = parse_message(b"HKFRD:3:2+040:12345'").expect("wire");
-    let generated = Generated::decode(&segments[0])
-        .expect("layout")
-        .expect("registered");
-    let request = Body {
-        bank: generated
-            .get::<HkfrdV2>()
-            .expect("HKFRD:2")
-            .kreditinstitutskennung
-            .clone(),
-        ..Body::default()
+    let generated = segments[0].decode_as::<Hkfrd2>().expect("HKFRD:2");
+    let request = Hkfrd4 {
+        bank: generated.kreditinstitutskennung,
+        ..Hkfrd4::default()
     };
     assert_eq!(
-        request.encode(3, None).expect("HKFRD:4"),
+        encode(&request, 3, None).expect("HKFRD:4"),
         b"HKFRD:3:4+040:12345'"
     );
 }
@@ -106,29 +104,30 @@ fn malformed_requests_are_not_reinterpreted() {
 #[test]
 fn encoder_refuses_unrepresentable_requests() {
     for body in [
-        Body {
+        Hkfrd4 {
             years: [None, None, Some(10000), None, None, None, None, None, None],
-            ..Body::default()
+            ..Hkfrd4::default()
         },
-        Body {
+        Hkfrd4 {
             max_entries: Some(0),
-            ..Body::default()
+            ..Hkfrd4::default()
         },
-        Body {
+        Hkfrd4 {
             account: Some("x".repeat(31)),
-            ..Body::default()
+            ..Hkfrd4::default()
         },
-        Body {
+        Hkfrd4 {
             continuation: Some("\u{100}".into()),
-            ..Body::default()
+            ..Hkfrd4::default()
         },
-        Body {
+        Hkfrd4 {
             continuation: Some(String::new()),
-            ..Body::default()
+            ..Hkfrd4::default()
         },
     ] {
-        assert!(body.encode(1, None).is_err());
+        assert!(encode(&body, 1, None).is_err());
     }
-    assert!(Body::default().encode(0, None).is_err());
-    assert!(Body::default().encode(1, Some(1)).is_err());
+    let empty = Hkfrd4::default();
+    assert!(encode(&empty, 0, None).is_err());
+    assert!(encode(&empty, 1, Some(1)).is_err());
 }

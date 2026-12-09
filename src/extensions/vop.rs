@@ -5,8 +5,8 @@
 //! to the original payment require context from the surrounding dialog.
 
 use crate::{
-    extensions::{DecodePayload, end, latin1, optional_scalar},
-    segments::SegmentPayload,
+    extensions::{end, latin1, optional_scalar, validated},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment, RawDeg,
         writer::{SegmentWriter, WireText, WriteError},
@@ -81,7 +81,7 @@ fn write_binary(seg: &mut SegmentWriter, value: &[u8]) -> Result<(), WriteError>
 
 /// Requests verification or retrieves the next page of a pending result.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hkvpp {
+pub struct Hkvpp1 {
     /// Supported payment status report descriptors.
     pub report_descriptors: Vec<String>,
     /// Opaque identifier from the previous response, if supplied.
@@ -92,7 +92,7 @@ pub struct Hkvpp {
     pub continuation: Option<String>,
 }
 
-impl SegmentPayload for Hkvpp {
+impl SegmentPayload for Hkvpp1 {
     const TYPE: &'static str = "HKVPP";
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -126,34 +126,38 @@ impl SegmentPayload for Hkvpp {
     }
 }
 
-impl DecodePayload for Hkvpp {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 4)?;
-        let reports = group(seg, 0, 1, 99)?;
-        Ok(Self {
-            report_descriptors: (0..reports.0.len())
-                .map(|i| member(seg, 0, i).map(latin1))
-                .collect::<Result<_, _>>()?,
-            polling_id: binary(seg, 1)?,
-            max_entries: optional_scalar(seg, 2)?
-                .map(|v| {
-                    u16::try_from(number(v)?)
-                        .map_err(|_| WriteError::InvalidField("maximum entries"))
-                })
-                .transpose()?,
-            continuation: optional_scalar(seg, 3)?.map(latin1),
+impl DecodePayload for Hkvpp1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 4)?;
+            let reports = group(seg, 0, 1, 99)?;
+            Ok(Self {
+                report_descriptors: (0..reports.0.len())
+                    .map(|i| member(seg, 0, i).map(latin1))
+                    .collect::<Result<_, _>>()?,
+                polling_id: binary(seg, 1)?,
+                max_entries: optional_scalar(seg, 2)?
+                    .map(|v| {
+                        u16::try_from(number(v)?)
+                            .map_err(|_| WriteError::InvalidField("maximum entries"))
+                    })
+                    .transpose()?,
+                continuation: optional_scalar(seg, 3)?.map(latin1),
+            })
         })
     }
 }
 
 /// Confirms the verification result for the accompanying payment order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hkvpa {
+pub struct Hkvpa1 {
     /// Identifier from the corresponding bank result.
     pub vop_id: Vec<u8>,
 }
 
-impl SegmentPayload for Hkvpa {
+impl SegmentPayload for Hkvpa1 {
     const TYPE: &'static str = "HKVPA";
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -161,20 +165,24 @@ impl SegmentPayload for Hkvpa {
     }
 }
 
-impl DecodePayload for Hkvpa {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 1)?;
-        Ok(Self {
-            vop_id: binary(seg, 0)?.ok_or(WriteError::InvalidField("VOP ID"))?,
+impl DecodePayload for Hkvpa1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 1)?;
+            Ok(Self {
+                vop_id: binary(seg, 0)?.ok_or(WriteError::InvalidField("VOP ID"))?,
+            })
         })
     }
 }
 
 /// Opts out of verification for an eligible batch payment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Hkvoo;
+pub struct Hkvoo1;
 
-impl SegmentPayload for Hkvoo {
+impl SegmentPayload for Hkvoo1 {
     const TYPE: &'static str = "HKVOO";
     const VERSION: u16 = 1;
     fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -182,23 +190,27 @@ impl SegmentPayload for Hkvoo {
     }
 }
 
-impl DecodePayload for Hkvoo {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 0)?;
-        Ok(Self)
+impl DecodePayload for Hkvoo1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 0)?;
+            Ok(Self)
+        })
     }
 }
 
 /// Acknowledges an opt-out request.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hivoo {
+pub struct Hivoo1 {
     /// Identifier bound to the original payment order.
     pub vop_id: Vec<u8>,
     /// Bank disclosure for the user authorizing the opt-out.
     pub disclosure: Option<String>,
 }
 
-impl SegmentPayload for Hivoo {
+impl SegmentPayload for Hivoo1 {
     const TYPE: &'static str = "HIVOO";
     const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -210,12 +222,16 @@ impl SegmentPayload for Hivoo {
     }
 }
 
-impl DecodePayload for Hivoo {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 2)?;
-        Ok(Self {
-            vop_id: binary(seg, 0)?.ok_or(WriteError::InvalidField("VOP ID"))?,
-            disclosure: optional_scalar(seg, 1)?.map(latin1),
+impl DecodePayload for Hivoo1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 2)?;
+            Ok(Self {
+                vop_id: binary(seg, 0)?.ok_or(WriteError::InvalidField("VOP ID"))?,
+                disclosure: optional_scalar(seg, 1)?.map(latin1),
+            })
         })
     }
 }

@@ -119,7 +119,8 @@ def generate(check):
     """Emit macro invocations carrying the version-specific types and field order."""
     out = [
         "//! Generated bank parameter bodies. Regenerate with `tools/catalog/generate.py`.",
-        "use super::bpd::{CommonParameters, parameter_types};",
+        "use super::bpd::parameter_types;",
+        "use crate::field::job::JobParameters;",
         "parameter_types! {",
     ]
     seen = set()
@@ -130,7 +131,7 @@ def generate(check):
         assert (key, version) not in seen
         seen.add((key, version))
         out.append(
-            f'    {key.title()}V{version}, "{key}", {version}, {{'
+            f'    {key.title()}{version}, "{key}", {version}, {{'
             + ", ".join(fields)
             + "};"
         )

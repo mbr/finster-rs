@@ -1,11 +1,15 @@
 //! Independent HIKIF wire fixtures from FinTS Messages C.2.2 and dictionary D.
 
 use finster::{
-    business::kif::{
-        Body,
-        codes::{Authority, Delivery, Frequency, InterestMethod, Reinvestment, Role},
+    business::{
+        encode,
+        kif::{
+            Hikif4, Hikif5, Hikif6, Hikif7,
+            codes::{Authority, Delivery, Frequency, InterestMethod, Reinvestment, Role},
+        },
     },
     parse_message,
+    segments::{DecodePayload, SegmentPayload},
     wire::ParsedSegment,
 };
 
@@ -35,20 +39,24 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Checks both semantic decoding and the complete canonical wire representation.
-fn check(version: u16, kind: u8, fields: &[(usize, &str)], purpose: Option<&str>) -> Body {
-    let wire = fixture(version, kind, fields);
-    let body = Body::decode(&segment(&wire)).expect("valid account information");
-    assert_eq!((body.version, body.account_type), (version, kind));
-    assert_eq!(body.holder, "A+B:C?D'E@F");
-    assert_eq!(body.purpose.as_deref(), purpose);
-    assert_eq!(body.encode(8, Some(3)).expect("encode response"), wire);
-    body
+macro_rules! check {
+    ($ty:ty, $kind:expr, $fields:expr, $purpose:expr $(,)?) => {{
+        let wire = fixture(<$ty>::VERSION, $kind, $fields);
+        let body = segment(&wire)
+            .decode_as::<$ty>()
+            .expect("valid account information");
+        assert_eq!(body.contract.account_type, $kind);
+        assert_eq!(body.contract.holder, "A+B:C?D'E@F");
+        assert_eq!(body.contract.purpose.as_deref(), $purpose);
+        assert_eq!(encode(&body, 8, Some(3)).expect("encode response"), wire);
+        body
+    }};
 }
 
 /// Rejects a well-framed segment at the typed boundary.
-fn reject(wire: &[u8]) {
+fn reject<T: DecodePayload>(wire: &[u8]) {
     assert!(
-        Body::decode(&segment(wire)).is_err(),
+        segment(wire).decode_as::<T>().is_err(),
         "accepted {}",
         String::from_utf8_lossy(wire)
     );
@@ -57,10 +65,10 @@ fn reject(wire: &[u8]) {
 /// Version four has three independent rates, a credit line, and nine fixed slots.
 #[test]
 fn legacy_rates_and_fixed_authorizations() {
-    check(4, 1, &[(26, "")], None);
-    reject(&fixture(4, 1, &[(25, "")]));
-    let body = check(
-        4,
+    check!(Hikif4, 1, &[(26, "")], None);
+    reject::<Hikif4>(&fixture(4, 1, &[(25, "")]));
+    let report = check!(
+        Hikif4,
         99,
         &[
             (9, "4,5"),
@@ -78,6 +86,7 @@ fn legacy_rates_and_fixed_authorizations() {
         ],
         Some("Loan"),
     );
+    let body = report.contract;
     assert_eq!(body.delivery, Some(Delivery::NoStatement));
     assert_eq!(body.frequency, Some(Frequency::Annual));
     let signer = body.signatories[0].as_ref().expect("Ann");
@@ -90,40 +99,45 @@ fn legacy_rates_and_fixed_authorizations() {
 /// Terminal repeats do not need padding; a following scalar starts after slot nine.
 #[test]
 fn authorization_boundaries() {
-    for version in 5..=7 {
-        check(version, 1, &[], None);
-        check(version, 1, &[(17, "First"), (18, "Second")], None);
-        check(
-            version,
-            1,
-            &[(17, "First"), (26, "Rent?+bills"), (27, "20240229:235959")],
-            Some("Rent+bills"),
-        );
-        let fields = (17..=25).map(|i| (i, "Signer")).collect::<Vec<_>>();
-        check(version, 1, &fields, None);
-        let mut too_many = fields;
-        too_many.push((26, "Tenth::2:1"));
-        reject(&fixture(version, 1, &too_many));
-        let mut edited = check(version, 1, &[(17, "First"), (26, "Bills")], Some("Bills"));
-        edited.purpose = None;
-        assert_eq!(
-            edited.encode(8, Some(3)).expect("remove purpose"),
-            fixture(version, 1, &[(17, "First")])
-        );
+    macro_rules! verify {
+        ($ty:ty) => {{
+            let version = <$ty>::VERSION;
+            check!($ty, 1, &[], None);
+            check!($ty, 1, &[(17, "First"), (18, "Second")], None);
+            check!(
+                $ty,
+                1,
+                &[(17, "First"), (26, "Rent?+bills"), (27, "20240229:235959")],
+                Some("Rent+bills"),
+            );
+            let fields = (17..=25).map(|i| (i, "Signer")).collect::<Vec<_>>();
+            check!($ty, 1, &fields, None);
+            let mut too_many = fields;
+            too_many.push((26, "Tenth::2:1"));
+            reject::<$ty>(&fixture(version, 1, &too_many));
+            let mut edited = check!($ty, 1, &[(17, "First"), (26, "Bills")], Some("Bills"));
+            edited.contract.purpose = None;
+            assert_eq!(
+                encode(&edited, 8, Some(3)).expect("remove purpose"),
+                fixture(version, 1, &[(17, "First")])
+            );
+        }};
     }
+    verify!(Hikif5);
+    verify!(Hikif6);
+    verify!(Hikif7);
 }
 
 /// Later rate lists contain flattened records; a scalar rate is used in version five.
 #[test]
 fn rate_layout_changes() {
-    let deposit = check(
-        5,
+    let report = check!(
+        Hikif5,
         20,
         &[(10, "1,75"), (29, "100,:EUR:20240101:20241231:1,75:A:2")],
         None,
-    )
-    .term_deposit
-    .expect("term deposit");
+    );
+    let deposit = report.contract.term_deposit.expect("term deposit");
     assert_eq!(
         (deposit.interest_method, deposit.reinvestment),
         (
@@ -132,8 +146,8 @@ fn rate_layout_changes() {
         )
     );
     let bonus_rates = "1:1:0,:EUR:1,5:2:3:500,:EUR:2,";
-    check(
-        6,
+    check!(
+        Hikif6,
         10,
         &[
             (9, "2:100,:EUR:5,:3,:2,"),
@@ -143,20 +157,20 @@ fn rate_layout_changes() {
         ],
         None,
     );
-    reject(&fixture(6, 1, &[(11, "1:500,:EUR")]));
-    reject(&fixture(5, 10, &[(10, bonus_rates)]));
-    reject(&fixture(6, 10, &[(10, "3:1:0,:EUR:1,5")]));
+    reject::<Hikif6>(&fixture(6, 1, &[(11, "1:500,:EUR")]));
+    reject::<Hikif5>(&fixture(5, 10, &[(10, bonus_rates)]));
+    reject::<Hikif6>(&fixture(6, 10, &[(10, "3:1:0,:EUR:1,5")]));
     let info = "x".repeat(2049);
-    reject(&fixture(5, 1, &[(16, &info)]));
-    check(6, 1, &[(16, &info)], None);
+    reject::<Hikif5>(&fixture(5, 1, &[(16, &info)]));
+    check!(Hikif6, 1, &[(16, &info)], None);
 }
 
 /// Fee groups repeat at segment level and contain repeated amount-or-count fees.
 #[test]
 fn fees_and_savings_extensions() {
     let savings = "20240101:::::::::::::Early:10,:EUR";
-    check(
-        7,
+    check!(
+        Hikif7,
         19,
         &[
             (28, savings),
@@ -165,9 +179,9 @@ fn fees_and_savings_extensions() {
         ],
         None,
     );
-    reject(&fixture(6, 19, &[(28, savings)]));
-    reject(&fixture(6, 19, &[(31, "Other:Visit:::1")]));
-    reject(&fixture(7, 19, &[(32, "Other:Visit:::1")]));
+    reject::<Hikif6>(&fixture(6, 19, &[(28, savings)]));
+    reject::<Hikif6>(&fixture(6, 19, &[(31, "Other:Visit:::1")]));
+    reject::<Hikif7>(&fixture(7, 19, &[(32, "Other:Visit:::1")]));
     for fee in [
         "Other",
         "Other:Call",
@@ -175,7 +189,7 @@ fn fees_and_savings_extensions() {
         "Other:Call:2,:EUR:3",
         "Other:Call::EUR:3",
     ] {
-        reject(&fixture(7, 1, &[(31, fee)]));
+        reject::<Hikif7>(&fixture(7, 1, &[(31, fee)]));
     }
 }
 
@@ -187,10 +201,10 @@ fn account_type_conditions() {
         (29, 29, 30, "100,:EUR"),
         (30, 49, 50, "100,:EUR"),
     ] {
-        let mut body = check(7, valid, &[(field, group)], None);
-        body.account_type = invalid;
-        assert!(body.encode(8, Some(3)).is_err());
-        reject(&fixture(7, invalid, &[(field, group)]));
+        let mut body = check!(Hikif7, valid, &[(field, group)], None);
+        body.contract.account_type = invalid;
+        assert!(encode(&body, 8, Some(3)).is_err());
+        reject::<Hikif7>(&fixture(7, invalid, &[(field, group)]));
     }
 }
 
@@ -206,18 +220,21 @@ fn invalid_fields_and_headers() {
         (17, "Ann::@1@2"),
         (27, "20240229:256100"),
     ] {
-        reject(&fixture(6, 1, &[(field, value)]));
+        reject::<Hikif6>(&fixture(6, 1, &[(field, value)]));
     }
     for header in ["HKKIF:8:6:3", "HIKIF:8:8:3", "HIKIF:8:6"] {
-        reject(&fixture(6, 1, &[(1, header)]));
+        reject::<Hikif6>(&fixture(6, 1, &[(1, header)]));
     }
-    let mut body = check(5, 1, &[], None);
+    let mut body = check!(Hikif5, 1, &[], None);
     for (number, reference) in [(0, Some(3)), (8, None), (8, Some(1000))] {
-        assert!(body.encode(number, reference).is_err());
+        assert!(encode(&body, number, reference).is_err());
     }
-    body.purpose = Some("A+B".into());
+    let seg = segment(&fixture(5, 1, &[]));
+    assert!(seg.decode_as::<Hikif5>().is_ok());
+    assert!(seg.decode_as::<Hikif4>().is_err());
+    body.contract.purpose = Some("A+B".into());
     assert_eq!(
-        body.encode(9, Some(4)).expect("edit response"),
+        encode(&body, 9, Some(4)).expect("edit response"),
         fixture(5, 1, &[(1, "HIKIF:9:5:4"), (26, "A?+B")])
     );
 }

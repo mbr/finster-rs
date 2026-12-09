@@ -7,7 +7,7 @@ use crate::{
     security::{SecurityError, groups, shape, tan::Account, text},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
@@ -22,7 +22,7 @@ pub enum Class {
 
 impl Class {
     /// Reads the restricted v4 class used in connection orders.
-    fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
+    pub(super) fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
         match scalar(s, 0, 1)?.as_str() {
             "M" => Ok(Self::Mobile),
             "B" => Ok(Self::Bilateral),
@@ -30,7 +30,7 @@ impl Class {
         }
     }
     /// Returns the single-byte class code.
-    fn code(self) -> &'static [u8] {
+    pub(super) fn code(self) -> &'static [u8] {
         match self {
             Self::Mobile => b"M",
             Self::Bilateral => b"B",
@@ -65,7 +65,7 @@ impl Connection {
         Ok(())
     }
     /// Reads the common fields, skipping the old name in change orders.
-    fn decode(s: &ParsedSegment, name: usize) -> Result<Self, SecurityError> {
+    pub(super) fn decode(s: &ParsedSegment, name: usize) -> Result<Self, SecurityError> {
         groups(s, name + 1, name + 3)?;
         let class = Class::decode(s)?;
         let phone = optional(s, 1, 35)?;
@@ -86,7 +86,7 @@ impl Connection {
         })
     }
     /// Writes a connection in registration order or with an inserted old name.
-    fn write(
+    pub(super) fn write(
         &self,
         s: &mut SegmentWriter<'_>,
         old: Option<&Secret<String>>,
@@ -136,134 +136,42 @@ pub enum Action {
     Delete,
 }
 
-/// A customer order in C.3.4.
-#[derive(Debug)]
-pub enum Order {
-    /// Register a connection, optionally under the alternate SMS billing ID.
-    Register {
-        /// Select `HKMTS` rather than `HKMTR`.
-        alternate: bool,
-        /// Registration details.
-        connection: Connection,
-    },
-    /// Change the connection identified by the old name.
-    Change {
-        /// Select `HKMTB` rather than `HKMTA`.
-        alternate: bool,
-        /// Name of the existing connection.
-        old: Secret<String>,
-        /// Replacement details.
-        connection: Connection,
-    },
-    /// Activate a previously registered medium.
-    Activate {
-        /// Class of medium to activate.
-        class: Class,
-        /// Registered medium name.
-        name: Secret<String>,
-        /// Activation code supplied by the bank.
-        code: Secret<String>,
-    },
-    /// Deactivate or delete a medium.
-    Remove(Target, Action),
-}
-
-impl Order {
-    /// Reads only the explicit customer identifiers and versions in C.3.4.
+impl Target {
+    /// Reads the class and its matching identifier.
     pub(super) fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
-        let order = match (s.seg_type(), s.version()) {
-            (kind @ ("HKMTR" | "HKMTS"), 3) => Self::Register {
-                alternate: kind == "HKMTS",
-                connection: Connection::decode(s, 2)?,
+        Ok(
+            match (
+                scalar(s, 0, 1)?.as_str(),
+                optional(s, 1, 20)?,
+                optional(s, 2, 32)?,
+            ) {
+                ("A", None, None) => Target::All,
+                ("G", None, None) => Target::Generator,
+                ("S", None, None) => Target::Secoder,
+                ("L", Some(list), None) => Target::List(list),
+                ("M", None, Some(name)) => Target::Named(Class::Mobile, name),
+                ("B", None, Some(name)) => Target::Named(Class::Bilateral, name),
+                _ => return Err(SecurityError::Field("medium target")),
             },
-            (kind @ ("HKMTA" | "HKMTB"), 3) => Self::Change {
-                alternate: kind == "HKMTB",
-                connection: Connection::decode(s, 3)?,
-                old: Secret::new(scalar(s, 2, 32)?),
-            },
-            ("HKMTF", 3) => {
-                groups(s, 3, 3)?;
-                Self::Activate {
-                    class: Class::decode(s)?,
-                    name: Secret::new(scalar(s, 1, 32)?),
-                    code: Secret::new(scalar(s, 2, 64)?),
-                }
-            }
-            ("HKTML", 2) => {
-                groups(s, 4, 4)?;
-                let target = match (
-                    scalar(s, 0, 1)?.as_str(),
-                    optional(s, 1, 20)?,
-                    optional(s, 2, 32)?,
-                ) {
-                    ("A", None, None) => Target::All,
-                    ("G", None, None) => Target::Generator,
-                    ("S", None, None) => Target::Secoder,
-                    ("L", Some(list), None) => Target::List(list),
-                    ("M", None, Some(name)) => Target::Named(Class::Mobile, name),
-                    ("B", None, Some(name)) => Target::Named(Class::Bilateral, name),
-                    _ => return Err(SecurityError::Field("medium target")),
-                };
-                let action = match scalar(s, 3, 1)?.as_str() {
-                    "D" => Action::Deactivate,
-                    "L" => Action::Delete,
-                    _ => return Err(SecurityError::Field("medium action")),
-                };
-                Self::Remove(target, action)
-            }
-            _ => return Err(SecurityError::Unsupported),
-        };
-        if s.reference().is_some() {
-            return Err(SecurityError::Field("customer reference"));
-        }
-        Ok(order)
+        )
     }
-    /// Appends a complete customer order, rolling back on invalid input.
-    pub(super) fn write(
-        &self,
-        out: &mut MessageWriter<'_>,
-        number: u16,
-    ) -> Result<(), SecurityError> {
-        let (kind, version) = match self {
-            Self::Register { alternate, .. } => (if *alternate { "HKMTS" } else { "HKMTR" }, 3),
-            Self::Change { alternate, .. } => (if *alternate { "HKMTB" } else { "HKMTA" }, 3),
-            Self::Activate { .. } => ("HKMTF", 3),
-            Self::Remove(..) => ("HKTML", 2),
+    /// Emits the target class and its positional identifier fields.
+    pub(super) fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        let (class, list, name) = match self {
+            Target::All => (b"A".as_slice(), None, None),
+            Target::List(l) => (b"L".as_slice(), Some(l), None),
+            Target::Generator => (b"G".as_slice(), None, None),
+            Target::Secoder => (b"S".as_slice(), None, None),
+            Target::Named(c, n) => (c.code(), None, Some(n)),
         };
-        out.append_segment(kind, number, version, |s| match self {
-            Self::Register { connection, .. } => connection.write(s, None),
-            Self::Change {
-                old, connection, ..
-            } => connection.write(s, Some(old)),
-            Self::Activate { class, name, code } => {
-                s.deg().de(class.code());
-                field(s, Some(name), 32)?;
-                field(s, Some(code), 64)
-            }
-            Self::Remove(target, action) => {
-                let (class, list, name) = match target {
-                    Target::All => (b"A".as_slice(), None, None),
-                    Target::List(l) => (b"L".as_slice(), Some(l), None),
-                    Target::Generator => (b"G".as_slice(), None, None),
-                    Target::Secoder => (b"S".as_slice(), None, None),
-                    Target::Named(c, n) => (c.code(), None, Some(n)),
-                };
-                s.deg().de(class);
-                field(s, list, 20)?;
-                field(s, name, 32)?;
-                s.deg().de(match action {
-                    Action::Deactivate => b"D".as_slice(),
-                    Action::Delete => b"L".as_slice(),
-                });
-                Ok(())
-            }
-        })?;
-        Ok(())
+        s.deg().de(class);
+        field(s, list, 20)?;
+        field(s, name, 32)
     }
 }
 
 /// Reads a required scalar group.
-fn scalar(s: &ParsedSegment, g: usize, max: usize) -> Result<String, SecurityError> {
+pub(super) fn scalar(s: &ParsedSegment, g: usize, max: usize) -> Result<String, SecurityError> {
     shape(s, g, 1, 1)?;
     text(s, g, 0, max)
 }
@@ -301,7 +209,7 @@ fn check_phone(class: Class, value: Option<&Secret<String>>) -> Result<(), Write
 }
 
 /// Writes a secret text scalar or its empty positional placeholder.
-fn field(
+pub(super) fn field(
     s: &mut SegmentWriter<'_>,
     value: Option<&Secret<String>>,
     max: usize,

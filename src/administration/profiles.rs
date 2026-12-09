@@ -3,9 +3,12 @@
 //! These describe available methods, not a choice of security envelope or a
 //! compression implementation. The reference identifies the customer's `HKVVB`.
 
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WriteError},
+use crate::{
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{MessageWriter, SegmentWriter, WriteError},
+    },
 };
 
 /// One method and its supported versions, in transmission order.
@@ -106,14 +109,6 @@ fn number(bytes: &[u8]) -> Result<u16, WriteError> {
     Ok(bytes.iter().fold(0, |n, b| n * 10 + u16::from(b - b'0')))
 }
 
-/// Selects the response schema and requires its customer segment reference.
-fn reference(seg: &ParsedSegment, kind: &str, version: u16) -> Result<u16, WriteError> {
-    if seg.seg_type() != kind || seg.version() != version {
-        return Err(WriteError::InvalidHeader);
-    }
-    seg.reference().ok_or(WriteError::InvalidHeader)
-}
-
 /// Reads nonempty repeated method groups without accepting binary-framed text.
 fn offers<M>(
     seg: &ParsedSegment,
@@ -156,7 +151,7 @@ fn validate<M>(list: &[Supported<M>], valid: impl Fn(&M, u16) -> bool) -> Result
 
 /// Security methods advertised by `HISHV:3`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hishv {
+pub struct Hishv3 {
     /// Customer segment to which this response applies.
     pub reference: u16,
     /// Whether mixing security methods is permitted.
@@ -165,7 +160,7 @@ pub struct Hishv {
     pub methods: Vec<Supported<SecurityMethod>>,
 }
 
-impl Hishv {
+impl Hishv3 {
     /// Checks the version-three field limits and mixing indicator.
     fn validate(&self) -> Result<(), WriteError> {
         validate(&self.methods, |_, v| (1..=10).contains(&v))?;
@@ -179,10 +174,13 @@ impl Hishv {
         }
         Ok(())
     }
+}
 
-    /// Decodes a complete security-methods response.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        let reference = reference(seg, "HISHV", 3)?;
+impl DecodePayload for Hishv3 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        let reference = seg.reference().ok_or(WriteError::InvalidHeader)?;
         let mixing_allowed = match (seg.de(0, 0), seg.de(0, 1), seg.is_binary(0, 0)) {
             (Some(b"J"), None, false) => true,
             (Some(b"N"), None, false) => false,
@@ -196,11 +194,27 @@ impl Hishv {
         response.validate()?;
         Ok(response)
     }
+}
 
+impl Hishv3 {
     /// Writes a validated, referenced bank segment.
     pub fn encode(&self, out: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
+        out.append_with_reference(
+            Self::TYPE,
+            number,
+            Self::VERSION,
+            Some(self.reference),
+            |seg| self.write(seg),
+        )
+    }
+}
+
+impl SegmentPayload for Hishv3 {
+    const TYPE: &'static str = "HISHV";
+    const VERSION: u16 = 3;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.validate()?;
-        let mut seg = out.segment_with_reference("HISHV", number, 3, self.reference)?;
         seg.deg().de(if self.mixing_allowed {
             b"J".as_slice()
         } else {
@@ -219,14 +233,14 @@ impl Hishv {
 
 /// Compression methods advertised by `HIKPV:1`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hikpv {
+pub struct Hikpv1 {
     /// Customer segment to which this response applies.
     pub reference: u16,
     /// Supported functions and versions.
     pub methods: Vec<Supported<CompressionMethod>>,
 }
 
-impl Hikpv {
+impl Hikpv1 {
     /// Checks method versions and the mandatory deflate offer (Formals D.5).
     fn validate(&self) -> Result<(), WriteError> {
         validate(&self.methods, |method, version| match method {
@@ -246,21 +260,40 @@ impl Hikpv {
         }
         Ok(())
     }
+}
 
-    /// Decodes a complete compression-methods response.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, WriteError> {
+impl DecodePayload for Hikpv1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
         let response = Self {
-            reference: reference(seg, "HIKPV", 1)?,
+            reference: seg.reference().ok_or(WriteError::InvalidHeader)?,
             methods: offers(seg, 0, CompressionMethod::decode)?,
         };
         response.validate()?;
         Ok(response)
     }
+}
 
+impl Hikpv1 {
     /// Writes a validated, referenced bank segment.
     pub fn encode(&self, out: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
+        out.append_with_reference(
+            Self::TYPE,
+            number,
+            Self::VERSION,
+            Some(self.reference),
+            |seg| self.write(seg),
+        )
+    }
+}
+
+impl SegmentPayload for Hikpv1 {
+    const TYPE: &'static str = "HIKPV";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.validate()?;
-        let mut seg = out.segment_with_reference("HIKPV", number, 1, self.reference)?;
         for m in &self.methods {
             let mut group = seg.deg();
             group.de(m.method as u16);

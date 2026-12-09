@@ -7,23 +7,14 @@
 use jiff::civil::{Date, Time};
 
 use crate::{
-    business::{Error, check_header, reject_binary},
+    business::{Error, reject_binary},
     field::{Amount, BankId, Bic, CurrencyCode, Iban, NationalAccount, job::JobParameters},
-    wire::{ParsedSegment, RawDe, RawDeg, RawSegment, writer::WireText},
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment, RawDe, RawDeg,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
-
-/// Supported balance enquiry layouts.
-pub const LAYOUTS: &[(&str, u16)] = &[
-    ("HKSAL", 6),
-    ("HKSAL", 7),
-    ("HKSAL", 8),
-    ("HISAL", 6),
-    ("HISAL", 7),
-    ("HISAL", 8),
-    ("HISALS", 6),
-    ("HISALS", 7),
-    ("HISALS", 8),
-];
 
 /// An account's international identifiers.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,36 +39,6 @@ pub enum Account {
         /// Domestic identifiers.
         national: NationalAccount,
     },
-}
-
-/// Account and wire layout of a balance enquiry or report.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum BalanceAccount {
-    /// Domestic layout.
-    V6(NationalAccount),
-    /// Version seven `kti` layout.
-    V7(Account),
-    /// Version eight `kti` layout.
-    V8(Account),
-}
-
-impl BalanceAccount {
-    /// Returns the segment version selected by this layout.
-    pub fn version(&self) -> u16 {
-        match self {
-            Self::V6(_) => 6,
-            Self::V7(_) => 7,
-            Self::V8(_) => 8,
-        }
-    }
-
-    /// Writes identifiers at the offsets defined by this layout.
-    fn encode(&self) -> Result<RawDeg, Error> {
-        match self {
-            Self::V6(n) => raw(national_fields(n)),
-            Self::V7(a) | Self::V8(a) => a.encode_kti(),
-        }
-    }
 }
 
 /// Local date and optional time (`tsp`).
@@ -111,9 +72,7 @@ pub struct Balance {
 
 /// Balance information for one account.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Response {
-    /// Account being reported.
-    pub account: BalanceAccount,
+pub struct Report {
     /// Institution's product name.
     pub product: String,
     /// Account currency, shared by every reported amount.
@@ -134,38 +93,6 @@ pub struct Response {
     pub posted: Option<Timestamp>,
     /// Due date for card accounts.
     pub due: Option<Date>,
-    /// Amount subject to attachment at month change (version 8).
-    pub attachable: Option<Amount>,
-}
-
-/// Typed bodies of the balance enquiry family.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Sal {
-    /// Customer enquiry (`HKSAL`).
-    Request {
-        /// Customer account and layout, including when requesting all accounts.
-        account: BalanceAccount,
-        /// Request balances for all accounts.
-        all_accounts: bool,
-        /// Maximum entries per reply.
-        max_entries: Option<u16>,
-        /// Bank's continuation token.
-        continuation: Option<String>,
-    },
-    /// Single account report (`HISAL`).
-    Response {
-        /// Reported account details and amounts.
-        data: Box<Response>,
-    },
-    /// Bank parameters (`HISALS`).
-    Parameters {
-        /// Segment version.
-        version: u16,
-        /// Per-job bank parameters.
-        job: JobParameters,
-        /// Whether an entry count may be specified (version 8 only).
-        entry_count_allowed: Option<bool>,
-    },
 }
 
 /// Unescaped, positional text fields of one group.
@@ -347,11 +274,10 @@ impl Account {
 
     /// Writes and validates an international account group.
     pub(crate) fn encode_kti(&self) -> Result<RawDeg, Error> {
-        let group = raw(self.kti_fields())?;
-        if &Group::from_fields(&group.0, 6)?.kti()? != self {
-            return Err(Error::Invalid("unrepresentable account"));
+        if let Some(n) = self.national() {
+            validate_national(n)?;
         }
-        Ok(group)
+        raw(self.kti_fields())
     }
 }
 
@@ -386,89 +312,6 @@ fn flag(s: &str) -> Result<bool, Error> {
     }
 }
 
-impl Sal {
-    /// Decodes a supported balance segment and validates its local constraints.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        let version = seg.version();
-        if !LAYOUTS.contains(&(seg.seg_type(), version)) {
-            return Err(Error::Unsupported);
-        }
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
-        reject_binary(seg)?;
-        let group = |i, n| Group::read(seg, i, n);
-        let account = || match version {
-            6 => group(0, 4)?.national(0).map(BalanceAccount::V6),
-            7 => Account::decode_kti(seg, 0).map(BalanceAccount::V7),
-            8 => Account::decode_kti(seg, 0).map(BalanceAccount::V8),
-            _ => Err(Error::Unsupported),
-        };
-        let body = match seg.seg_type() {
-            "HKSAL" => {
-                if seg.deg(4).is_some() {
-                    return Err(Error::Invalid("HKSAL width"));
-                }
-                Self::Request {
-                    account: account()?,
-                    all_accounts: flag(group(1, 1)?.req(0, 1)?)?,
-                    max_entries: group(2, 1)?
-                        .opt(0, 4)?
-                        .map(|s| num(s, 1, 9999))
-                        .transpose()?,
-                    continuation: group(3, 1)?.opt(0, 35)?.map(str::to_owned),
-                }
-            }
-            "HISALS" => {
-                if seg.deg(if version == 8 { 4 } else { 3 }).is_some() {
-                    return Err(Error::Invalid("HISALS width"));
-                }
-                Self::Parameters {
-                    version,
-                    job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
-                    entry_count_allowed: if version == 8 {
-                        Some(flag(group(3, 1)?.req(0, 1)?)?)
-                    } else {
-                        None
-                    },
-                }
-            }
-            "HISAL" => {
-                if seg.deg(if version == 8 { 12 } else { 11 }).is_some() {
-                    return Err(Error::Invalid("HISAL width"));
-                }
-                let currency = group(2, 1)?.req(0, 3)?.parse()?;
-                let amount = |i| group(i, 2)?.optional(|g| g.amount(0, currency));
-                let available: Option<Amount> = amount(6)?;
-                let overdraft = amount(8)?;
-                if overdraft.is_some()
-                    && !available
-                        .as_ref()
-                        .is_some_and(|a| a.value.coefficient() == 0)
-                {
-                    return Err(Error::Invalid("SAL overdraft with available funds"));
-                }
-                Self::Response {
-                    data: Box::new(Response {
-                        account: account()?,
-                        product: group(1, 1)?.req(0, 30)?.into(),
-                        booked: group(3, 5)?.balance(currency)?,
-                        pending: group(4, 5)?.optional(|g| g.balance(currency))?,
-                        credit_line: amount(5)?,
-                        available,
-                        used: amount(7)?,
-                        overdraft,
-                        posted: group(9, 2)?.optional(|g| g.stamp(0))?,
-                        due: group(10, 1)?.opt(0, 8)?.map(date).transpose()?,
-                        attachable: amount(11)?,
-                        currency,
-                    }),
-                }
-            }
-            _ => return Err(Error::Unsupported),
-        };
-        Ok(body)
-    }
-}
-
 /// Converts positional strings to a raw group, shortening only its tail.
 fn raw(fields: impl IntoIterator<Item = String>) -> Result<RawDeg, Error> {
     let mut group = Vec::new();
@@ -487,15 +330,25 @@ fn raw(fields: impl IntoIterator<Item = String>) -> Result<RawDeg, Error> {
     }
     Ok(RawDeg(group))
 }
+/// Encodes an unsigned calendar date.
+fn date_field(date: Date) -> Result<String, Error> {
+    if date.year() < 0 {
+        return Err(Error::Invalid("SAL date"));
+    }
+    Ok(date.strftime("%Y%m%d").to_string())
+}
 /// Writes a local stamp to adjacent fields.
-fn stamp_fields(stamp: &Timestamp) -> [String; 2] {
-    [
-        stamp.date.strftime("%Y%m%d").to_string(),
+fn stamp_fields(stamp: &Timestamp) -> Result<[String; 2], Error> {
+    if stamp.time.is_some_and(|t| t.subsec_nanosecond() != 0) {
+        return Err(Error::Invalid("SAL time"));
+    }
+    Ok([
+        date_field(stamp.date)?,
         stamp
             .time
             .map(|t| t.strftime("%H%M%S").to_string())
             .unwrap_or_default(),
-    ]
+    ])
 }
 /// Writes a signed balance group.
 fn balance_group(b: &Balance) -> Result<RawDeg, Error> {
@@ -509,7 +362,7 @@ fn balance_group(b: &Balance) -> Result<RawDeg, Error> {
         b.amount.currency.to_string(),
     ]
     .into_iter()
-    .chain(stamp_fields(&b.as_of)))
+    .chain(stamp_fields(&b.as_of)?))
 }
 /// Writes the domestic fields shared by `ktv` and `kti`.
 fn national_fields(n: &NationalAccount) -> [String; 4] {
@@ -532,78 +385,305 @@ fn yn(b: bool) -> String {
     if b { "J" } else { "N" }.into()
 }
 
-impl Sal {
-    /// Encodes a canonical shortened segment using the supplied header numbers.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<RawSegment, Error> {
-        let (id, version) = match self {
-            Self::Request { account, .. } => ("HKSAL", account.version()),
-            Self::Response { data } => ("HISAL", data.account.version()),
-            Self::Parameters { version, .. } => ("HISALS", *version),
-        };
-        if !LAYOUTS.contains(&(id, version)) {
-            return Err(Error::Unsupported);
-        }
-        let mut groups = vec![raw([
-            id.into(),
-            number.to_string(),
-            version.to_string(),
-            reference.map(|n| n.to_string()).unwrap_or_default(),
-        ])?];
-        match self {
-            Self::Request {
-                account,
-                all_accounts,
-                max_entries,
-                continuation,
-                ..
-            } => groups.extend([
-                account.encode()?,
-                raw([yn(*all_accounts)])?,
-                raw(max_entries.map(|n| n.to_string()))?,
-                raw(continuation.iter().cloned())?,
-            ]),
-            Self::Parameters {
-                job,
-                entry_count_allowed,
-                ..
-            } => {
-                groups.extend(job.raw_groups());
-                groups.push(raw(entry_count_allowed.map(yn))?);
-            }
-            Self::Response { data: d, .. } => groups.extend([
-                d.account.encode()?,
-                raw([d.product.clone()])?,
-                raw([d.currency.to_string()])?,
-                balance_group(&d.booked)?,
-                d.pending
-                    .as_ref()
-                    .map(balance_group)
-                    .transpose()?
-                    .unwrap_or_default(),
-                amount_group(d.credit_line.as_ref())?,
-                amount_group(d.available.as_ref())?,
-                amount_group(d.used.as_ref())?,
-                amount_group(d.overdraft.as_ref())?,
-                d.posted
-                    .as_ref()
-                    .map(|s| raw(stamp_fields(s)))
-                    .transpose()?
-                    .unwrap_or_default(),
-                raw(d.due.map(|s| s.strftime("%Y%m%d").to_string()))?,
-                amount_group(d.attachable.as_ref())?,
-            ]),
-        }
-        while groups.last().is_some_and(|g| g.0.is_empty()) {
-            groups.pop();
-        }
-        let raw = RawSegment(groups);
-        // Use the same schema check in both directions. Equality also rejects
-        // values that would silently disappear during shortening or formatting.
-        let parsed =
-            ParsedSegment::from_raw(raw.clone()).map_err(|_| Error::Invalid("SAL header"))?;
-        if &Self::decode(&parsed)? != self {
-            return Err(Error::Invalid("unrepresentable SAL value"));
-        }
-        Ok(raw)
+/// Validates text framing and the maximum group count.
+fn check(seg: &ParsedSegment, width: usize) -> Result<(), Error> {
+    reject_binary(seg)?;
+    if seg.deg(width).is_some() {
+        return Err(Error::Invalid("SAL width"));
+    }
+    Ok(())
+}
+
+/// Encodes and decodes the account group fixed by a segment layout.
+trait AccountGroup: Sized {
+    /// Reads the first group.
+    fn read(seg: &ParsedSegment) -> Result<Self, Error>;
+    /// Validates and stages the account fields.
+    fn group(&self) -> Result<RawDeg, Error>;
+}
+impl AccountGroup for NationalAccount {
+    fn read(seg: &ParsedSegment) -> Result<Self, Error> {
+        Group::read(seg, 0, 4)?.national(0)
+    }
+    fn group(&self) -> Result<RawDeg, Error> {
+        validate_national(self)?;
+        raw(national_fields(self))
     }
 }
+impl AccountGroup for Account {
+    fn read(seg: &ParsedSegment) -> Result<Self, Error> {
+        Self::decode_kti(seg, 0)
+    }
+    fn group(&self) -> Result<RawDeg, Error> {
+        self.encode_kti()
+    }
+}
+
+/// Checks that a supplied text value survives canonical wire shortening.
+fn validate_text(s: &str, max: usize) -> Result<(), Error> {
+    if s.is_empty()
+        || s.trim_matches(' ') != s
+        || s.chars().count() > max
+        || WireText::an(s).is_err()
+    {
+        return Err(Error::Invalid("SAL text"));
+    }
+    Ok(())
+}
+/// Checks the widths, repertoire and country-specific institution profile.
+fn validate_national(n: &NationalAccount) -> Result<(), Error> {
+    validate_text(&n.number, 30)?;
+    if let Some(s) = &n.subaccount {
+        validate_text(s, 30)?;
+    }
+    if let Some(s) = &n.bank.code {
+        validate_text(s, 30)?;
+    }
+    super::institution::validate(&n.bank)
+}
+/// Shortens trailing omitted groups and writes the validated text body.
+fn write_groups(w: &mut SegmentWriter, groups: &[RawDeg]) -> Result<(), WriteError> {
+    let end = groups
+        .iter()
+        .rposition(|g| !g.0.is_empty())
+        .map_or(0, |i| i + 1);
+    w.write_raw_body(&groups[..end])
+}
+/// Maps a failed SAL field validation to a writer error.
+fn write_error(e: Error) -> WriteError {
+    match e {
+        Error::Invalid(s) => WriteError::InvalidField(s),
+        _ => WriteError::InvalidField("SAL field"),
+    }
+}
+
+/// Defines an enquiry with its layout-specific account group.
+macro_rules! enquiry {
+    ($name:ident,$v:literal,$account:ty) => {
+        /// Requests balance information for the given account or all accounts.
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name {
+            /// Identifiers of the customer account.
+            pub account: $account,
+            /// Requests balances for all accounts.
+            pub all_accounts: bool,
+            /// Maximum entries per reply.
+            pub max_entries: Option<u16>,
+            /// Bank's continuation token.
+            pub continuation: Option<String>,
+        }
+        impl DecodePayload for $name {
+            type Error = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                super::check_reference::<Self>(seg)?;
+                check(seg, 4)?;
+                Ok(Self {
+                    account: <$account>::read(seg)?,
+                    all_accounts: flag(Group::read(seg, 1, 1)?.req(0, 1)?)?,
+                    max_entries: Group::read(seg, 2, 1)?
+                        .opt(0, 4)?
+                        .map(|s| num(s, 1, 9999))
+                        .transpose()?,
+                    continuation: Group::read(seg, 3, 1)?.opt(0, 35)?.map(str::to_owned),
+                })
+            }
+        }
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HKSAL";
+            const VERSION: u16 = $v;
+            fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
+                if self.max_entries.is_some_and(|n| !(1..=9999).contains(&n)) {
+                    return Err(WriteError::InvalidField("SAL max entries"));
+                }
+                if let Some(s) = &self.continuation {
+                    validate_text(s, 35).map_err(write_error)?;
+                }
+                write_groups(
+                    w,
+                    &[
+                        self.account.group().map_err(write_error)?,
+                        raw([yn(self.all_accounts)]).map_err(write_error)?,
+                        raw(self.max_entries.map(|n| n.to_string())).map_err(write_error)?,
+                        raw(self.continuation.iter().cloned()).map_err(write_error)?,
+                    ],
+                )
+            }
+        }
+    };
+}
+enquiry!(Hksal6, 6, NationalAccount);
+enquiry!(Hksal7, 7, Account);
+enquiry!(Hksal8, 8, Account);
+
+impl Report {
+    /// Reads account-independent fields shared by balance reports.
+    fn read(seg: &ParsedSegment) -> Result<Self, Error> {
+        let group = |i, n| Group::read(seg, i, n);
+        let currency = group(2, 1)?.req(0, 3)?.parse()?;
+        let amount = |i| group(i, 2)?.optional(|g| g.amount(0, currency));
+        let report = Self {
+            product: group(1, 1)?.req(0, 30)?.into(),
+            currency,
+            booked: group(3, 5)?.balance(currency)?,
+            pending: group(4, 5)?.optional(|g| g.balance(currency))?,
+            credit_line: amount(5)?,
+            available: amount(6)?,
+            used: amount(7)?,
+            overdraft: amount(8)?,
+            posted: group(9, 2)?.optional(|g| g.stamp(0))?,
+            due: group(10, 1)?.opt(0, 8)?.map(date).transpose()?,
+        };
+        report.check_overdraft()?;
+        Ok(report)
+    }
+    /// An overdraft can be reported only with zero available funds.
+    fn check_overdraft(&self) -> Result<(), Error> {
+        if self.overdraft.is_some()
+            && !self
+                .available
+                .as_ref()
+                .is_some_and(|a| a.value.coefficient() == 0)
+        {
+            return Err(Error::Invalid("SAL overdraft with available funds"));
+        }
+        Ok(())
+    }
+    /// Validates and stages report fields without a segment header.
+    fn groups(&self, account: RawDeg, attachable: Option<&Amount>) -> Result<Vec<RawDeg>, Error> {
+        validate_text(&self.product, 30)?;
+        self.check_overdraft()?;
+        for a in [
+            Some(&self.booked.amount),
+            self.pending.as_ref().map(|b| &b.amount),
+            self.credit_line.as_ref(),
+            self.available.as_ref(),
+            self.used.as_ref(),
+            self.overdraft.as_ref(),
+            attachable,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if a.currency != self.currency {
+                return Err(Error::Invalid("SAL currency mismatch"));
+            }
+        }
+        Ok(vec![
+            account,
+            raw([self.product.clone()])?,
+            raw([self.currency.to_string()])?,
+            balance_group(&self.booked)?,
+            self.pending
+                .as_ref()
+                .map(balance_group)
+                .transpose()?
+                .unwrap_or_default(),
+            amount_group(self.credit_line.as_ref())?,
+            amount_group(self.available.as_ref())?,
+            amount_group(self.used.as_ref())?,
+            amount_group(self.overdraft.as_ref())?,
+            self.posted
+                .as_ref()
+                .map(|s| raw(stamp_fields(s)?))
+                .transpose()?
+                .unwrap_or_default(),
+            raw(self.due.map(date_field).transpose()?)?,
+            amount_group(attachable)?,
+        ])
+    }
+}
+
+/// Defines a report with only the fields supported by its layout.
+macro_rules! report {
+    (@attachment $s:ident) => { None };
+    (@attachment $s:ident $field:ident) => { $s.$field.as_ref() };
+    ($name:ident, $v:literal, $account:ty, $width:literal $(, $attachable:ident)?) => {
+        /// Reports balances for a single account.
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name {
+            /// Reported account.
+            pub account: $account,
+            /// Amounts, product and reporting timestamps.
+            pub report: Report,
+            $(
+                /// Amount subject to attachment at month change.
+                pub $attachable: Option<Amount>,
+            )?
+        }
+
+        impl DecodePayload for $name {
+            type Error = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                super::check_reference::<Self>(seg)?;
+                check(seg, $width)?;
+                let report = Report::read(seg)?;
+                Ok(Self {
+                    account: <$account>::read(seg)?,
+                    $($attachable: Group::read(seg, 11, 2)?
+                        .optional(|g| g.amount(0, report.currency))?,)?
+                    report,
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HISAL";
+            const VERSION: u16 = $v;
+
+            fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
+                let account = self.account.group().map_err(write_error)?;
+                let attachable = report!(@attachment self $($attachable)?);
+                let groups = self.report.groups(account, attachable).map_err(write_error)?;
+                write_groups(w, &groups)
+            }
+        }
+    };
+}
+report!(Hisal6, 6, NationalAccount, 11);
+report!(Hisal7, 7, Account, 11);
+report!(Hisal8, 8, Account, 12, attachable);
+
+/// Defines bank parameters with their layout-specific permission fields.
+macro_rules! parameters {
+    ($name:ident, $v:literal, $width:literal $(, $allowed:ident)?) => {
+        /// Describes the bank's balance enquiry parameters.
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name {
+            /// Per-job bank parameters.
+            pub job: JobParameters,
+            $(
+                /// Whether an entry count may be specified.
+                pub $allowed: bool,
+            )?
+        }
+
+        impl DecodePayload for $name {
+            type Error = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                super::check_reference::<Self>(seg)?;
+                check(seg, $width)?;
+                Ok(Self {
+                    job: JobParameters::read(seg).map_err(|_| Error::Invalid("job parameters"))?,
+                    $($allowed: flag(Group::read(seg, 3, 1)?.req(0, 1)?)?,)?
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HISALS";
+            const VERSION: u16 = $v;
+
+            fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
+                self.job.write(w);
+                $(w.deg().de(if self.$allowed { b"J".as_slice() } else { b"N".as_slice() });)?
+                Ok(())
+            }
+        }
+    };
+}
+parameters!(Hisals6, 6, 3);
+parameters!(Hisals7, 7, 3);
+parameters!(Hisals8, 8, 4, entry_count_allowed);

@@ -2,12 +2,15 @@
 
 use std::collections::HashMap;
 
-use super::super::{SecurityError, groups, read_job, shape, text};
+use super::{
+    super::{SecurityError, groups, read_job, shape, text},
+    Hiazss1, Hiviss1, check_reference,
+};
 use crate::{
-    field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, WireText},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
@@ -15,27 +18,6 @@ use crate::{
 const AZS_FIRST: usize = 12;
 /// The enclosing version-one DEG restricts the larger standalone DE to 4 KiB.
 const RULE_LIMIT: usize = 4096;
-
-/// Secoder BPD. Compound `an` fields retain their semicolon syntax and order.
-#[derive(Clone, Eq, PartialEq)]
-pub enum Parameters {
-    /// Alternative security procedures offered for particular orders.
-    Hiazss {
-        /// Bank limits for the parameterized transaction.
-        header: JobParameters,
-        /// One compound transaction/version record per DE.
-        transactions: Vec<String>,
-    },
-    /// Display metadata and the transaction-specific bindings that use it.
-    Hiviss {
-        /// Bank limits for the parameterized transaction.
-        header: JobParameters,
-        /// Ordered display datasets; two datasets may share an index.
-        display_table: String,
-        /// Ordered visualization instructions, one compound DE per transaction.
-        rules: Vec<String>,
-    },
-}
 
 /// Checks a nested canonical `num` without treating codes as integers.
 fn num(s: &str, digits: usize) -> bool {
@@ -139,127 +121,127 @@ fn check_rule(s: &str, indices: &HashMap<&str, (usize, usize)>) -> Result<(), Se
 }
 
 /// Checks a complete compound DE before splitting it or opening a segment.
-fn field(s: &str, max: usize) -> Result<WireText<'_>, SecurityError> {
+fn field(s: &str, max: usize) -> Result<WireText<'_>, WriteError> {
     if s.trim_matches(' ') != s {
-        return Err(SecurityError::Field("Secoder parameter whitespace"));
+        return Err(WriteError::InvalidField("Secoder parameter whitespace"));
     }
-    Ok(WireText::an_required(s, max, "Secoder parameter")?)
+    WireText::an_required(s, max, "Secoder parameter")
 }
 
-impl Parameters {
-    /// Decodes a bank's referenced v1 AZS or visualization parameters.
-    pub fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
-        if s.version() != 1 || !matches!(s.seg_type(), "HIAZSS" | "HIVISS") {
-            return Err(SecurityError::Unsupported);
-        }
-        if s.reference().is_none() {
-            return Err(SecurityError::Field("segment reference"));
-        }
+impl DecodePayload for Hiazss1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference(s, true)?;
         groups(s, 4, 4)?;
         let header = read_job(s)?;
         let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
-        if s.seg_type() == "HIAZSS" {
-            shape(s, 3, AZS_FIRST + 1, usize::MAX)?;
-            if text(s, 3, 0, 1)? != "1"
-                || text(s, 3, 1, 1)? != "N"
-                || (2..AZS_FIRST).any(|i| s.is_binary(3, i) || s.de(3, i) != Some(&[]))
-            {
-                return Err(SecurityError::Field("AZS fillers"));
-            }
-            let transactions = (AZS_FIRST..group.0.len())
-                .map(|i| {
-                    let record = text(s, 3, i, 512)?;
-                    check_permission(&record)?;
-                    Ok(record)
-                })
-                .collect::<Result<_, SecurityError>>()?;
-            Ok(Self::Hiazss {
-                header,
-                transactions,
-            })
-        } else {
-            shape(s, 3, 2, usize::MAX)?;
-            let display_table = text(s, 3, 0, 16384)?;
-            let indices = display_indices(&display_table)?;
-            let rules = (1..group.0.len())
-                .map(|i| {
-                    let rule = text(s, 3, i, RULE_LIMIT)?;
-                    check_rule(&rule, &indices)?;
-                    Ok(rule)
-                })
-                .collect::<Result<_, SecurityError>>()?;
-            Ok(Self::Hiviss {
-                header,
-                display_table,
-                rules,
-            })
+        shape(s, 3, AZS_FIRST + 1, usize::MAX)?;
+        if text(s, 3, 0, 1)? != "1"
+            || text(s, 3, 1, 1)? != "N"
+            || (2..AZS_FIRST).any(|i| s.is_binary(3, i) || s.de(3, i) != Some(&[]))
+        {
+            return Err(SecurityError::Field("AZS fillers"));
         }
+        let transactions = (AZS_FIRST..group.0.len())
+            .map(|i| {
+                let record = text(s, 3, i, 512)?;
+                check_permission(&record)?;
+                Ok(record)
+            })
+            .collect::<Result<_, SecurityError>>()?;
+        Ok(Self {
+            header,
+            transactions,
+        })
     }
+}
 
-    /// Writes a referenced parameter segment after validating its entire body.
-    pub fn write(
-        &self,
-        w: &mut MessageWriter<'_>,
-        seq: u16,
-        reference: Option<u16>,
-    ) -> Result<(), SecurityError> {
-        let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
+impl DecodePayload for Hiviss1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference(s, true)?;
+        groups(s, 4, 4)?;
+        let header = read_job(s)?;
+        let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
+        shape(s, 3, 2, usize::MAX)?;
+        let display_table = text(s, 3, 0, 16384)?;
+        let indices = display_indices(&display_table)?;
+        let rules = (1..group.0.len())
+            .map(|i| {
+                let rule = text(s, 3, i, RULE_LIMIT)?;
+                check_rule(&rule, &indices)?;
+                Ok(rule)
+            })
+            .collect::<Result<_, SecurityError>>()?;
+        Ok(Self {
+            header,
+            display_table,
+            rules,
+        })
+    }
+}
+
+impl SegmentPayload for Hiazss1 {
+    const TYPE: &'static str = "HIAZSS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        if self.transactions.is_empty() {
+            return Err(WriteError::InvalidField("AZS transactions"));
+        }
         let mut fields = Vec::new();
-        let (kind, header) = match self {
-            Self::Hiazss {
-                header,
-                transactions,
-            } => {
-                if transactions.is_empty() {
-                    return Err(SecurityError::Field("AZS transactions"));
-                }
-                for record in transactions {
-                    fields.push(field(record, 512)?);
-                    check_permission(record)?;
-                }
-                ("HIAZSS", header)
-            }
-            Self::Hiviss {
-                header,
-                display_table,
-                rules,
-            } => {
-                if rules.is_empty() {
-                    return Err(SecurityError::Field("Secoder rules"));
-                }
-                fields.push(field(display_table, 16384)?);
-                let indices = display_indices(display_table)?;
-                for rule in rules {
-                    fields.push(field(rule, RULE_LIMIT)?);
-                    check_rule(rule, &indices)?;
-                }
-                ("HIVISS", header)
-            }
-        };
-        w.append_with_reference(kind, seq, 1, Some(reference), |seg| {
-            header.write(seg);
-            let mut deg = seg.deg();
-            if matches!(self, Self::Hiazss { .. }) {
-                deg.de(1u16).de(b"N".as_slice());
-                for _ in 2..AZS_FIRST {
-                    deg.de(b"".as_slice());
-                }
-            }
-            for f in fields {
-                deg.de(f);
-            }
-            Ok(())
-        })?;
+        for record in &self.transactions {
+            check_permission(record)?;
+            fields.push(field(record, 512)?);
+        }
+        self.header.write(seg);
+        let mut deg = seg.deg();
+        deg.de(1u16).de(b"N".as_slice());
+        for _ in 2..AZS_FIRST {
+            deg.de(b"".as_slice());
+        }
+        for record in fields {
+            deg.de(record);
+        }
+        Ok(())
+    }
+}
+
+impl SegmentPayload for Hiviss1 {
+    const TYPE: &'static str = "HIVISS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        if self.rules.is_empty() {
+            return Err(WriteError::InvalidField("Secoder rules"));
+        }
+        let table = field(&self.display_table, 16384)?;
+        let indices = display_indices(&self.display_table)?;
+        let mut fields = Vec::new();
+        for rule in &self.rules {
+            check_rule(rule, &indices)?;
+            fields.push(field(rule, RULE_LIMIT)?);
+        }
+        self.header.write(seg);
+        let mut deg = seg.deg();
+        deg.de(table);
+        for rule in fields {
+            deg.de(rule);
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Parameters;
+    use super::{Hiazss1, Hiviss1};
     use crate::{
         field::job::{JobParameters, SecurityClass},
         parse_message,
+        security::SecurityError,
+        segments::{DecodePayload, SegmentPayload},
         wire::writer::MessageWriter,
     };
 
@@ -268,11 +250,11 @@ mod tests {
     fn parameter_fixtures() {
         let header = JobParameters::new(99, 1, SecurityClass::CertifiedNonRepudiation)
             .expect("valid limits");
-        let azs = Parameters::Hiazss {
+        let azs = Hiazss1 {
             header,
             transactions: vec!["HKUEB;0;0;1;811".into(), "HKIDN;2;0;1".into()],
         };
-        let vis = Parameters::Hiviss {
+        let vis = Hiviss1 {
             header,
             display_table: "1;;;Empf\u{e4}nger:;;;;1;R;16;#;0;01;DF".into(),
             rules: vec!["HKUEB;0;N;811;1;1;3,1".into()],
@@ -280,29 +262,38 @@ mod tests {
         let azs_wire = b"HIAZSS:3:1:2+99+1+4+1:N:::::::::::HKUEB;0;0;1;811:HKIDN;2;0;1'";
         let vis_wire =
             b"HIVISS:3:1:2+99+1+4+1;;;Empf\xe4nger?:;;;;1;R;16;#;0;01;DF:HKUEB;0;N;811;1;1;3,1'";
-        for (wire, value) in [(azs_wire.as_slice(), azs), (vis_wire.as_slice(), vis)] {
-            let parsed = parse_message(wire).expect("wire fixture");
-            assert!(Parameters::decode(&parsed[0]).expect("parameters") == value);
-            let mut out = Vec::new();
-            value
-                .write(&mut MessageWriter::new(&mut out), 3, Some(2))
-                .expect("write");
-            assert_eq!(out, wire);
-        }
+        fixture(azs_wire, azs);
+        fixture(vis_wire, vis);
+    }
+
+    /// Checks the typed fields and exact bank segment encoding.
+    fn fixture<T: DecodePayload<Error = SecurityError> + PartialEq>(wire: &[u8], value: T) {
+        let parsed = parse_message(wire).expect("wire fixture");
+        assert!(parsed[0].decode_as::<T>().expect("parameters") == value);
+        let mut out = Vec::new();
+        value
+            .write(
+                &mut MessageWriter::new(&mut out)
+                    .segment_with_reference(T::TYPE, 3, T::VERSION, 2)
+                    .expect("header"),
+            )
+            .expect("write");
+        assert_eq!(out, wire);
     }
 
     /// Invalid public values must not leave a partial bank response on the wire.
     #[test]
     fn invalid_rule_leaves_output_untouched() {
-        let value = Parameters::Hiviss {
+        let value = Hiviss1 {
             header: JobParameters::new(1, 0, SecurityClass::NoService).expect("valid limits"),
             display_table: "1;;;Label".into(),
             rules: vec!["HKUEB;1;N;811;1".into(), "HKUEB;1;N;811;2".into()],
         };
         let mut out = b"prefix".to_vec();
         assert!(
-            value
-                .write(&mut MessageWriter::new(&mut out), 3, Some(1))
+            MessageWriter::new(&mut out)
+                .append_with_reference(Hiviss1::TYPE, 3, Hiviss1::VERSION, Some(1), |s| value
+                    .write(s))
                 .is_err()
         );
         assert_eq!(out, b"prefix");
@@ -323,7 +314,11 @@ mod tests {
             "HIVISS:1:1+1+1+1+1:HKUEB;0;N;0;1",
         ] {
             let parsed = parse_message(format!("{wire}'").as_bytes()).expect("valid wire");
-            assert!(Parameters::decode(&parsed[0]).is_err(), "{wire}");
+            assert!(
+                parsed[0].decode_as::<Hiazss1>().is_err()
+                    && parsed[0].decode_as::<Hiviss1>().is_err(),
+                "{wire}"
+            );
         }
     }
 }

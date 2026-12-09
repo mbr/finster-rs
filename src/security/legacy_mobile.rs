@@ -4,18 +4,16 @@
 use sec::Secret;
 
 use super::{SecurityError, groups, read_job, shape, tan::Account, text};
-use crate::{field::job::JobParameters, wire::ParsedSegment};
+use crate::{
+    field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{SegmentWriter, WriteError},
+    },
+};
 
 mod encode;
-
-/// Archived segment layout.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Version {
-    /// Original layout.
-    V1 = 1,
-    /// Extended activation code and contact consent.
-    V2 = 2,
-}
 
 /// Medium selected for deactivation or deletion.
 #[derive(Debug)]
@@ -37,104 +35,102 @@ pub enum Action {
     Delete,
 }
 
-/// Position-dependent fields shared by registration and change orders.
+/// Original mobile connection options.
 #[derive(Debug, Default)]
-pub struct Options {
+pub struct Options1 {
     /// Account to charge for messages.
     pub debit_account: Option<Account>,
-    /// Decision on bank contact (version two only).
+}
+
+/// Mobile connection options with a contact decision.
+#[derive(Debug, Default)]
+pub struct Options2 {
+    /// Account to charge for messages.
+    pub debit_account: Option<Account>,
+    /// Decision on bank contact.
     pub consent: Option<bool>,
 }
 
-/// Requirements specific to mobile connection orders.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Requirements {
-    /// Whether an SMS debit account is required.
-    pub debit_account_required: bool,
-    /// Whether contact consent is supported (present only in version two).
-    pub consent_supported: Option<bool>,
+impl Options1 {
+    /// Checks the bank's debit account requirement.
+    pub fn check_requirements(&self, debit_account_required: bool) -> Result<(), SecurityError> {
+        check_account(&self.debit_account, debit_account_required)
+    }
+
+    /// Reads the optional trailing account.
+    fn read(s: &ParsedSegment, g: usize) -> Result<Self, SecurityError> {
+        groups(s, g, g + 1)?;
+        Ok(Self {
+            debit_account: Account::decode(s, g)?,
+        })
+    }
+
+    /// Writes the optional trailing account.
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        write_account(s, &self.debit_account, false)
+    }
 }
 
-impl Options {
-    /// Checks the conditional presence rules against the associated bank BPD.
-    pub fn check_requirements(&self, requirements: Requirements) -> Result<(), SecurityError> {
-        if requirements.debit_account_required && self.debit_account.is_none() {
-            return Err(SecurityError::Field("SMS debit account required"));
-        }
-        if requirements.consent_supported == Some(true) && self.consent.is_none() {
+impl Options2 {
+    /// Checks the bank's account and contact decision requirements.
+    pub fn check_requirements(
+        &self,
+        debit_account_required: bool,
+        consent_supported: bool,
+    ) -> Result<(), SecurityError> {
+        check_account(&self.debit_account, debit_account_required)?;
+        if consent_supported && self.consent.is_none() {
             return Err(SecurityError::Field("contact decision required"));
+        }
+        Ok(())
+    }
+
+    /// Reads position-dependent options after mandatory fields.
+    fn read(s: &ParsedSegment, g: usize) -> Result<Self, SecurityError> {
+        groups(s, g, g + 2)?;
+        let consent = if s.de(g + 1, 0).is_some() {
+            shape(s, g + 1, 1, 1)?;
+            Some(flag(s, g + 1, 0)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            debit_account: Account::decode(s, g)?,
+            consent,
+        })
+    }
+
+    /// Writes only the groups needed to preserve field positions.
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        write_account(s, &self.debit_account, self.consent.is_some())?;
+        if let Some(value) = self.consent {
+            s.deg().de(encode::flag(value));
         }
         Ok(())
     }
 }
 
-/// Operation-specific parameter group.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Parameters {
-    /// Registration conditions.
-    Register(Requirements),
-    /// Change conditions.
-    Change(Requirements),
-    /// No activation-specific fields.
-    Activate,
-    /// No removal-specific fields.
-    Remove,
+/// Checks whether a required account was supplied.
+fn check_account(account: &Option<Account>, required: bool) -> Result<(), SecurityError> {
+    if required && account.is_none() {
+        Err(SecurityError::Field("SMS debit account required"))
+    } else {
+        Ok(())
+    }
 }
 
-/// Segment body for a single mobile management operation.
-#[derive(Debug)]
-pub enum Body {
-    /// Register a connection.
-    Register {
-        /// Use the alternative charge arrangement (`HKMTS`).
-        alternate: bool,
-        /// National phone number.
-        phone: Secret<String>,
-        /// New medium name.
-        name: Secret<String>,
-        /// Account and consent.
-        options: Options,
-    },
-    /// Change a connection.
-    Change {
-        /// Use the alternative charge arrangement (`HKMTB`).
-        alternate: bool,
-        /// Replacement phone number.
-        phone: Option<Secret<String>>,
-        /// Current medium name.
-        old_name: Secret<String>,
-        /// Replacement medium name.
-        new_name: Secret<String>,
-        /// Account and consent.
-        options: Options,
-    },
-    /// Activate a registered connection.
-    Activate {
-        /// Medium to activate.
-        name: Secret<String>,
-        /// Bank-issued activation code.
-        code: Secret<String>,
-    },
-    /// Remove an active or available medium.
-    Remove(Target, Action),
-    /// Bank parameters referencing the `HKVVB` request.
-    Parameters {
-        /// Segment number of the `HKVVB` request in the customer message.
-        reference: u16,
-        /// Common order limits.
-        header: JobParameters,
-        /// Operation-specific parameters.
-        parameters: Parameters,
-    },
-}
-
-/// Versioned mobile management segment.
-#[derive(Debug)]
-pub struct Mobile {
-    /// Wire layout.
-    pub version: Version,
-    /// Typed operation.
-    pub body: Body,
+/// Writes the account or a positional placeholder.
+fn write_account(
+    s: &mut SegmentWriter<'_>,
+    account: &Option<Account>,
+    placeholder: bool,
+) -> Result<(), WriteError> {
+    if let Some(a) = account {
+        a.write(s).map_err(|_| WriteError::InvalidField("kti"))?;
+    } else if placeholder {
+        s.deg();
+    }
+    Ok(())
 }
 
 /// Checks the national number repertoire, including the printed separators.
@@ -143,6 +139,15 @@ fn phone_valid(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b' ' | b'/' | b'(' | b')'))
+}
+
+/// Reads the phone number at the start of an order.
+fn phone(s: &ParsedSegment) -> Result<Secret<String>, SecurityError> {
+    let value = secret(s, 0, 35)?;
+    if !phone_valid(value.reveal()) {
+        return Err(SecurityError::Field("phone"));
+    }
+    Ok(value)
 }
 
 /// Reads a scalar secret, rejecting composite groups.
@@ -160,117 +165,217 @@ fn flag(s: &ParsedSegment, g: usize, d: usize) -> Result<bool, SecurityError> {
     }
 }
 
-impl Version {
-    /// Returns the activation code length limit.
-    fn code_limit(self) -> usize {
-        if self == Self::V1 { 8 } else { 64 }
-    }
+/// Binds a typed body codec to its exact header.
+macro_rules! codec {
+    ($name:ident, $id:literal, $v:literal, $bpd:literal, |$s:ident| $read:block, |$this:ident, $out:ident| $write:block) => {
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body($s: &ParsedSegment) -> Result<Self, Self::Error> {
+                if $s.reference().is_some() != $bpd {
+                    let field = if $bpd { "HKVVB reference" } else { "order reference" };
+                    return Err(SecurityError::Field(field));
+                }
+                $read
+            }
+        }
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $v;
+            fn write(&$this, $out: &mut SegmentWriter<'_>) -> Result<(), WriteError> $write
+        }
+    };
 }
 
-/// Decodes the archived layouts without consulting bank or dialog state.
-pub fn decode(s: &ParsedSegment) -> Result<Mobile, SecurityError> {
-    let version = match s.version() {
-        1 => Version::V1,
-        2 => Version::V2,
-        _ => return Err(SecurityError::Unsupported),
-    };
-    let v2 = version == Version::V2;
-    let options = |g| -> Result<Options, SecurityError> {
-        groups(s, g, g + 1 + usize::from(v2))?;
-        let consent = if s.de(g + 1, 0).is_some() {
-            shape(s, g + 1, 1, 1)?;
-            Some(flag(s, g + 1, 0)?)
-        } else {
-            None
-        };
-        Ok(Options {
-            debit_account: Account::decode(s, g)?,
-            consent,
-        })
-    };
-    let phone = || {
-        let p = secret(s, 0, 35)?;
-        if !phone_valid(p.reveal()) {
-            return Err(SecurityError::Field("phone"));
+/// Defines a registration order with layout-specific options.
+macro_rules! register {
+    ($name:ident, $id:literal, $v:literal, $options:ident) => {
+        #[doc = concat!("Registers a mobile connection (", $id, ").")]
+        #[derive(Debug)]
+        pub struct $name {
+            /// National phone number.
+            pub phone: Secret<String>,
+            /// New medium name.
+            pub name: Secret<String>,
+            /// Optional connection settings.
+            pub options: $options,
         }
-        Ok(p)
-    };
-    let requirements = || -> Result<Requirements, SecurityError> {
-        groups(s, 4, 4)?;
-        let count = 1 + usize::from(v2);
-        shape(s, 3, count, count)?;
-        Ok(Requirements {
-            debit_account_required: flag(s, 3, 0)?,
-            consent_supported: if v2 { Some(flag(s, 3, 1)?) } else { None },
-        })
-    };
-    let body = match s.seg_type() {
-        "HKMTR" | "HKMTS" => Body::Register {
-            alternate: s.seg_type() == "HKMTS",
-            phone: phone()?,
-            name: secret(s, 1, 32)?,
-            options: options(2)?,
-        },
-        "HKMTA" | "HKMTB" => Body::Change {
-            alternate: s.seg_type() == "HKMTB",
-            phone: if s.de(0, 0).is_some() {
-                Some(phone()?)
-            } else {
-                None
+        codec!(
+            $name,
+            $id,
+            $v,
+            false,
+            |s| {
+                Ok(Self {
+                    phone: phone(s)?,
+                    name: secret(s, 1, 32)?,
+                    options: $options::read(s, 2)?,
+                })
             },
-            old_name: secret(s, 1, 32)?,
-            new_name: secret(s, 2, 32)?,
-            options: options(3)?,
-        },
-        "HKMTF" => {
-            groups(s, 2, 2)?;
-            Body::Activate {
-                name: secret(s, 0, 32)?,
-                code: secret(s, 1, version.code_limit())?,
+            |self, s| {
+                encode::phone(s, &self.phone)?;
+                encode::field(s, &self.name, 32)?;
+                self.options.write(s)
             }
-        }
-        "HKTML" if !v2 => {
-            groups(s, 4, 4)?;
-            shape(s, 0, 1, 1)?;
-            shape(s, 3, 1, 1)?;
-            let target = match text(s, 0, 0, 1)?.as_str() {
-                "L" if s.de(2, 0).is_none() => Target::List(secret(s, 1, 20)?),
-                "G" if s.de(1, 0).is_none() && s.de(2, 0).is_none() => Target::Generator,
-                "M" if s.de(1, 0).is_none() => Target::Mobile(secret(s, 2, 32)?),
-                _ => return Err(SecurityError::Field("medium selection")),
-            };
-            let action = match text(s, 3, 0, 1)?.as_str() {
-                "D" => Action::Deactivate,
-                "L" => Action::Delete,
-                _ => return Err(SecurityError::Field("action")),
-            };
-            Body::Remove(target, action)
-        }
-        kind => {
-            let parameters = match kind {
-                "HIMTRS" => Parameters::Register(requirements()?),
-                "HIMTAS" => Parameters::Change(requirements()?),
-                "HIMTFS" => {
-                    groups(s, 3, 3)?;
-                    Parameters::Activate
-                }
-                "HITMLS" if !v2 => {
-                    groups(s, 3, 3)?;
-                    Parameters::Remove
-                }
-                _ => return Err(SecurityError::Unsupported),
-            };
-            Body::Parameters {
-                reference: s
-                    .reference()
-                    .ok_or(SecurityError::Field("HKVVB reference"))?,
-                header: read_job(s)?,
-                parameters,
-            }
-        }
+        );
     };
-    if s.reference().is_some() && !matches!(body, Body::Parameters { .. }) {
-        return Err(SecurityError::Field("order reference"));
-    }
-    Ok(Mobile { version, body })
 }
+register!(Hkmtr1, "HKMTR", 1, Options1);
+register!(Hkmtr2, "HKMTR", 2, Options2);
+register!(Hkmts1, "HKMTS", 1, Options1);
+register!(Hkmts2, "HKMTS", 2, Options2);
+
+/// Defines a change order with layout-specific options.
+macro_rules! change {
+    ($name:ident, $id:literal, $v:literal, $options:ident) => {
+        #[doc = concat!("Changes a registered mobile connection (", $id, ").")]
+        #[derive(Debug)]
+        pub struct $name {
+            /// Replacement national phone number.
+            pub phone: Option<Secret<String>>,
+            /// Current medium name.
+            pub old_name: Secret<String>,
+            /// Replacement medium name.
+            pub new_name: Secret<String>,
+            /// Optional connection settings.
+            pub options: $options,
+        }
+        codec!(
+            $name,
+            $id,
+            $v,
+            false,
+            |s| {
+                Ok(Self {
+                    phone: s.de(0, 0).map(|_| phone(s)).transpose()?,
+                    old_name: secret(s, 1, 32)?,
+                    new_name: secret(s, 2, 32)?,
+                    options: $options::read(s, 3)?,
+                })
+            },
+            |self, s| {
+                if let Some(p) = &self.phone {
+                    encode::phone(s, p)?;
+                } else {
+                    s.deg();
+                }
+                encode::field(s, &self.old_name, 32)?;
+                encode::field(s, &self.new_name, 32)?;
+                self.options.write(s)
+            }
+        );
+    };
+}
+change!(Hkmta1, "HKMTA", 1, Options1);
+change!(Hkmta2, "HKMTA", 2, Options2);
+change!(Hkmtb1, "HKMTB", 1, Options1);
+change!(Hkmtb2, "HKMTB", 2, Options2);
+
+/// Defines an activation order with its code length limit.
+macro_rules! activate {
+    ($name:ident, $v:literal, $limit:literal) => {
+        /// Activates a registered mobile connection.
+        #[derive(Debug)]
+        pub struct $name {
+            /// Medium to activate.
+            pub name: Secret<String>,
+            /// Bank-issued activation code.
+            pub code: Secret<String>,
+        }
+        codec!(
+            $name,
+            "HKMTF",
+            $v,
+            false,
+            |s| {
+                groups(s, 2, 2)?;
+                Ok(Self {
+                    name: secret(s, 0, 32)?,
+                    code: secret(s, 1, $limit)?,
+                })
+            },
+            |self, s| {
+                encode::field(s, &self.name, 32)?;
+                encode::field(s, &self.code, $limit)
+            }
+        );
+    };
+}
+activate!(Hkmtf1, 1, 8);
+activate!(Hkmtf2, 2, 64);
+
+/// Removes an active or available medium.
+#[derive(Debug)]
+pub struct Hktml1 {
+    /// Selected medium.
+    pub target: Target,
+    /// Requested disposition.
+    pub action: Action,
+}
+codec!(
+    Hktml1,
+    "HKTML",
+    1,
+    false,
+    |s| {
+        groups(s, 4, 4)?;
+        shape(s, 0, 1, 1)?;
+        shape(s, 3, 1, 1)?;
+        let target = match text(s, 0, 0, 1)?.as_str() {
+            "L" if s.de(2, 0).is_none() => Target::List(secret(s, 1, 20)?),
+            "G" if s.de(1, 0).is_none() && s.de(2, 0).is_none() => Target::Generator,
+            "M" if s.de(1, 0).is_none() => Target::Mobile(secret(s, 2, 32)?),
+            _ => return Err(SecurityError::Field("medium selection")),
+        };
+        let action = match text(s, 3, 0, 1)?.as_str() {
+            "D" => Action::Deactivate,
+            "L" => Action::Delete,
+            _ => return Err(SecurityError::Field("action")),
+        };
+        Ok(Self { target, action })
+    },
+    |self, s| { encode::removal(s, &self.target, self.action) }
+);
+
+/// Defines bank parameters with a fixed set of boolean requirements.
+macro_rules! parameters {
+    ($name:ident, $id:literal, $v:literal $(, $index:literal => $field:ident: $doc:literal)*) => {
+        #[doc = concat!("Bank parameters for `", $id, "`.")]
+        #[derive(Debug)]
+        pub struct $name {
+            /// Common order limits.
+            pub header: JobParameters,
+            $(#[doc = $doc] pub $field: bool,)*
+        }
+        codec!($name, $id, $v, true, |s| {
+            let indices: &[usize] = &[$($index),*];
+            let count = indices.len();
+            let groups_required = if count == 0 { 3 } else { 4 };
+            groups(s, groups_required, groups_required)?;
+            if count > 0 {
+                shape(s, 3, count, count)?;
+            }
+            Ok(Self {
+                header: read_job(s)?,
+                $($field: flag(s, 3, $index)?,)*
+            })
+        }, |self, s| {
+            self.header.write(s);
+            let flags: &[bool] = &[$(self.$field),*];
+            if !flags.is_empty() {
+                let mut group = s.deg();
+                for &value in flags {
+                    group.de(encode::flag(value));
+                }
+            }
+            Ok(())
+        });
+    };
+}
+parameters!(Himtrs1, "HIMTRS", 1, 0 => debit_account_required: "Whether an SMS debit account is required.");
+parameters!(Himtrs2, "HIMTRS", 2, 0 => debit_account_required: "Whether an SMS debit account is required.", 1 => consent_supported: "Whether contact consent is supported.");
+parameters!(Himtas1, "HIMTAS", 1, 0 => debit_account_required: "Whether an SMS debit account is required.");
+parameters!(Himtas2, "HIMTAS", 2, 0 => debit_account_required: "Whether an SMS debit account is required.", 1 => consent_supported: "Whether contact consent is supported.");
+parameters!(Himtfs1, "HIMTFS", 1);
+parameters!(Himtfs2, "HIMTFS", 2);
+parameters!(Hitmls1, "HITMLS", 1);

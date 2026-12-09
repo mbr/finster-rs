@@ -257,6 +257,15 @@ impl<'a> SegmentWriter<'a> {
         }
     }
 
+    /// Appends validated text-only groups. Binary elements require `de_binary`.
+    pub(crate) fn write_raw_body(&mut self, body: &[super::RawDeg]) -> Result<(), WriteError> {
+        for group in body {
+            self.out.push(b'+');
+            group.write(self.out);
+        }
+        Ok(())
+    }
+
     /// Writes a complete DEG using a [`WriteDeg`] implementor.
     pub fn write_deg<T: WriteDeg>(&mut self, value: &T) -> Result<(), WriteError> {
         value.write_deg(&mut self.deg())

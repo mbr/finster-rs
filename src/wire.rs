@@ -18,6 +18,8 @@
 
 use thiserror::Error;
 
+use crate::segments::{DecodeError, DecodePayload};
+
 pub mod writer;
 
 /// Maximum allowed length for binary data in bytes (100 MB).
@@ -394,6 +396,31 @@ impl ParsedSegment {
             data,
             binary_fields,
         })
+    }
+
+    /// Decodes this segment as `T` without reparsing its bytes.
+    ///
+    /// The ID and version must match exactly. The decoder is selected by the
+    /// caller; unrelated and unknown segment types need not be decoded.
+    ///
+    /// ```
+    /// use finster::{administration::envelope::Hnhbs1, parse_message};
+    ///
+    /// let segments = parse_message(b"HNHBS:4:1+2'")?;
+    /// let trailer = segments[0].decode_as::<Hnhbs1>()?;
+    /// assert_eq!(trailer.message_number, 2);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn decode_as<T: DecodePayload>(&self) -> Result<T, DecodeError<T::Error>> {
+        if self.seg_type() != T::TYPE || self.version() != T::VERSION {
+            return Err(DecodeError::WrongLayout {
+                expected_id: T::TYPE,
+                expected_version: T::VERSION,
+                actual_id: self.seg_type.clone(),
+                actual_version: self.version(),
+            });
+        }
+        T::decode_body(self).map_err(DecodeError::Payload)
     }
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").

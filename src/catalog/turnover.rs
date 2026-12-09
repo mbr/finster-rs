@@ -7,7 +7,7 @@ use crate::{
     field::job::JobParameters,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment, RawDe,
-        writer::{MessageWriter, SegmentWriter, WireText},
+        writer::{SegmentWriter, WireText},
     },
 };
 
@@ -47,17 +47,6 @@ pub struct CamtReport {
     pub booked: Vec<Vec<u8>>,
     /// Pending statement document, if supplied.
     pub pending: Option<Vec<u8>>,
-}
-
-/// Represents a CAMT turnover report or a bank's advertised capabilities.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Turnover {
-    /// Parameters for retrieving a date range.
-    Hicazs1(CamtParameters),
-    /// Statements for a date range.
-    Hicaz1(CamtReport),
-    /// Statements added since the previous retrieval.
-    Hican1(CamtReport),
 }
 
 /// Reads the fields of a mandatory group.
@@ -132,7 +121,6 @@ impl CamtParameters {
 
     /// Reads the three scalar limits and the grouped date-range parameters.
     fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        super::required_reference(s.reference())?;
         let [days, limit, all, formats @ ..] = text_group(s, 3)? else {
             return Err(CatalogError);
         };
@@ -214,7 +202,6 @@ impl ReportAccount {
 impl CamtReport {
     /// Reads framed binary documents without interpreting their payloads.
     fn read(s: &ParsedSegment) -> Result<Self, CatalogError> {
-        super::required_reference(s.reference())?;
         let account = ReportAccount::read(s)?;
         let descriptor = text(scalar(s, 1)?, 256)?;
         let g = group(s, 2)?;
@@ -263,35 +250,9 @@ impl CamtReport {
     }
 }
 
-impl Turnover {
-    /// Decodes a verified layout; unknown identifiers and versions return `None`.
-    pub fn decode(s: &ParsedSegment) -> Result<Option<Self>, CatalogError> {
-        Ok(Some(match (s.seg_type(), s.version()) {
-            ("HICAZS", 1) => Self::Hicazs1(CamtParameters::read(s)?),
-            ("HICAZ", 1) => Self::Hicaz1(CamtReport::read(s)?),
-            ("HICAN", 1) => Self::Hican1(CamtReport::read(s)?),
-            _ => return Ok(None),
-        }))
-    }
-
-    /// Serializes one complete segment using the supplied number and reference.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, CatalogError> {
-        let reference = super::required_reference(reference)?;
-        let id = match self {
-            Self::Hicazs1(_) => "HICAZS",
-            Self::Hicaz1(_) => "HICAZ",
-            Self::Hican1(_) => "HICAN",
-        };
-        let mut out = Vec::new();
-        let mut w = MessageWriter::new(&mut out);
-        let mut s = w
-            .segment_with_reference(id, number, 1, reference)
-            .map_err(|_| CatalogError)?;
-        match self {
-            Self::Hicazs1(p) => p.write(&mut s)?,
-            Self::Hicaz1(r) | Self::Hican1(r) => r.write(&mut s)?,
-        };
-        drop(s);
-        Ok(out)
-    }
+super::layouts! {
+    reference = true;
+    Hicazs1, "HICAZS", 1, CamtParameters;
+    Hicaz1, "HICAZ", 1, CamtReport;
+    Hican1, "HICAN", 1, CamtReport;
 }

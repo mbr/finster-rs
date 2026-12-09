@@ -6,9 +6,14 @@ use std::fmt;
 
 use sec::Secret;
 
-use super::fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp};
+use super::{
+    Hnvsk3,
+    fields::{Certificate, Identification, KeyName, SecurityProfile, Timestamp},
+    header, policy,
+};
 use crate::{
     security::{SecurityError, binary, groups, shape, text},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -83,40 +88,19 @@ impl EncryptionAlgorithm {
     }
 }
 
-/// Describes how the enclosed message data is secured and compressed.
-#[derive(Clone, Eq, PartialEq)]
-pub struct EncryptionHeader {
-    /// Security profile for this envelope.
-    pub profile: SecurityProfile,
-    /// Security function code, including `998` for PIN/TAN plaintext.
-    pub function: String,
-    /// Role of the security supplier.
-    pub role: String,
-    /// Identification of the security party.
-    pub identification: Identification,
-    /// Time of the security operation.
-    pub timestamp: Timestamp,
-    /// Encryption algorithm and its transmitted parameters.
-    pub algorithm: EncryptionAlgorithm,
-    /// Identifies the encryption key.
-    pub key_name: KeyName,
-    /// Message compression function code.
-    pub compression: String,
-    /// Certificate supplied by the security party.
-    pub certificate: Option<Certificate>,
-}
-
-impl fmt::Debug for EncryptionHeader {
+impl fmt::Debug for Hnvsk3 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EncryptionHeader").finish_non_exhaustive()
+        f.debug_struct(Self::TYPE).finish_non_exhaustive()
     }
 }
 
-impl EncryptionHeader {
-    /// Reads an encryption header payload after segment version dispatch.
-    pub(super) fn decode(s: &ParsedSegment) -> Result<Self, SecurityError> {
+impl DecodePayload for Hnvsk3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        header(s, Some(998))?;
         groups(s, 8, 9)?;
-        Ok(Self {
+        let payload = Self {
             profile: SecurityProfile::decode(s, 0)?,
             function: single_code(s, 1)?,
             role: single_code(s, 2)?,
@@ -126,11 +110,18 @@ impl EncryptionHeader {
             key_name: KeyName::decode(s, 6)?,
             compression: single_code(s, 7)?,
             certificate: s.deg(8).map(|_| Certificate::decode(s, 8)).transpose()?,
-        })
+        };
+        policy::encryption(&payload)?;
+        Ok(payload)
     }
+}
 
-    /// Writes only the payload, omitting unused trailing optionals.
-    pub(super) fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+impl SegmentPayload for Hnvsk3 {
+    const TYPE: &'static str = "HNVSK";
+    const VERSION: u16 = 3;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        policy::encryption(self)?;
         self.profile.write(seg)?;
         seg.deg().de(code(&self.function)?);
         seg.deg().de(code(&self.role)?);
@@ -150,10 +141,11 @@ impl EncryptionHeader {
 mod tests {
     use sec::Secret;
 
-    use super::{EncryptionHeader, PARAMETER_LIMIT};
+    use super::{Hnvsk3, PARAMETER_LIMIT};
     use crate::{
         parse_message,
         security::SecurityError,
+        segments::{DecodeError, SegmentPayload},
         wire::writer::{MessageWriter, WriteError},
     };
 
@@ -164,13 +156,13 @@ mod tests {
     const RAH: &[u8] = b"HNVSK:998:3+RAH:7+4+4+1:@3@CID:2+1:20020610:102044+2:18:14:@3@+:':6:1+280:10020030:12345:V:7:2+6+3:@3@\0+''";
 
     /// Decodes one independently framed wire segment.
-    fn decode(bytes: &[u8]) -> Result<EncryptionHeader, SecurityError> {
+    fn decode(bytes: &[u8]) -> Result<Hnvsk3, DecodeError<SecurityError>> {
         let segments = parse_message(bytes).expect("valid FinTS framing");
-        EncryptionHeader::decode(&segments[0])
+        segments[0].decode_as()
     }
 
     /// Writes the payload under a fixture header.
-    fn encode(header: &EncryptionHeader) -> Result<Vec<u8>, WriteError> {
+    fn encode(header: &Hnvsk3) -> Result<Vec<u8>, WriteError> {
         let mut bytes = vec![];
         let mut message = MessageWriter::new(&mut bytes);
         header.write(&mut message.segment("HNVSK", 998, 3)?)?;

@@ -1,14 +1,6 @@
 //! Checks that unrelated codecs expose the same financial field types.
 
-use finster::{
-    business::{
-        Business,
-        sal::{BalanceAccount, Sal},
-    },
-    field::Amount,
-    schema::layouts::HkppdV1,
-    typed::{Body, parse_message},
-};
+use finster::{business::sal::Hisal6, field::Amount, parse_message, schema::layouts::Hkppd1};
 
 /// The `btg` in a prepaid top-up uses the same units as a booked balance.
 #[test]
@@ -18,19 +10,11 @@ fn compares_amounts_across_generated_and_handwritten_segments() {
           HISAL:4:6:3+123::280:10020030+Giro+EUR+C:10,25:EUR:20240531'",
     )
     .expect("valid segment bodies");
-    let Body::Schema(schema) = &segments[0].body else {
-        panic!("expected a generated top-up")
-    };
-    let top_up = schema.get::<HkppdV1>().expect("top-up v1");
+    let top_up = segments[0].decode_as::<Hkppd1>().expect("top-up v1");
     let prepaid: &Amount = &top_up.ladebetrag_prepaid;
-    let Body::Business(Business::Balance(Sal::Response { data, .. })) = &segments[1].body else {
-        panic!("expected a balance report")
-    };
-    let BalanceAccount::V6(domestic) = &data.account else {
-        panic!("expected a domestic account")
-    };
-    assert_eq!(domestic, &top_up.kontoverbindung_auftraggeber);
-    assert_eq!(prepaid, &data.booked.amount);
+    let data = segments[1].decode_as::<Hisal6>().expect("balance report");
+    assert_eq!(data.account, top_up.kontoverbindung_auftraggeber);
+    assert_eq!(prepaid, &data.report.booked.amount);
     assert_eq!(
         (prepaid.value.coefficient(), prepaid.value.scale()),
         (1025, 2)

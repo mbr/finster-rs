@@ -2,9 +2,9 @@
 
 use super::{an, binary, group, member, opt_member, write_binary};
 use crate::{
-    extensions::{DecodePayload, Expiry, end, latin1, optional_scalar},
+    extensions::{Expiry, end, latin1, optional_scalar, validated},
     field::Iban,
-    segments::SegmentPayload,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WriteError},
@@ -131,7 +131,7 @@ pub enum VerificationResult {
 
 /// Bank response to a verification request or continuation poll.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Hivpp {
+pub struct Hivpp1 {
     /// Identifier released on completion, for use in subsequent authorization.
     /// Report completeness across deliveries is a dialog-level condition.
     pub vop_id: Option<Vec<u8>>,
@@ -147,7 +147,7 @@ pub struct Hivpp {
     pub wait_seconds: Option<u8>,
 }
 
-impl SegmentPayload for Hivpp {
+impl SegmentPayload for Hivpp1 {
     const TYPE: &'static str = "HIVPP";
     const VERSION: u16 = 1;
 
@@ -205,118 +205,37 @@ impl SegmentPayload for Hivpp {
     }
 }
 
-impl DecodePayload for Hivpp {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 8)?;
-        let expiry = Expiry::read(seg, 1)?;
-        let has_single = seg.deg(5).is_some_and(|g| !g.0.is_empty());
-        let result = match (optional_scalar(seg, 3)?, binary(seg, 4)?, has_single) {
-            (Some(desc), Some(data), false) => Some(VerificationResult::Report {
-                descriptor: latin1(desc),
-                data,
-            }),
-            (None, None, true) => Some(VerificationResult::Single(SingleResult::read(seg)?)),
-            (None, None, false) => None,
-            _ => return Err(WriteError::InvalidField("VOP result representation")),
-        };
-        let wait_seconds = optional_scalar(seg, 7)?
-            .map(|v| match v {
-                [b] if b.is_ascii_digit() => Ok(b - b'0'),
-                _ => Err(WriteError::InvalidField("VOP polling delay")),
+impl DecodePayload for Hivpp1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 8)?;
+            let expiry = Expiry::read(seg, 1)?;
+            let has_single = seg.deg(5).is_some_and(|g| !g.0.is_empty());
+            let result = match (optional_scalar(seg, 3)?, binary(seg, 4)?, has_single) {
+                (Some(desc), Some(data), false) => Some(VerificationResult::Report {
+                    descriptor: latin1(desc),
+                    data,
+                }),
+                (None, None, true) => Some(VerificationResult::Single(SingleResult::read(seg)?)),
+                (None, None, false) => None,
+                _ => return Err(WriteError::InvalidField("VOP result representation")),
+            };
+            let wait_seconds = optional_scalar(seg, 7)?
+                .map(|v| match v {
+                    [b] if b.is_ascii_digit() => Ok(b - b'0'),
+                    _ => Err(WriteError::InvalidField("VOP polling delay")),
+                })
+                .transpose()?;
+            Ok(Self {
+                vop_id: binary(seg, 0)?,
+                expiry,
+                polling_id: binary(seg, 2)?,
+                result,
+                disclosure: optional_scalar(seg, 6)?.map(latin1),
+                wait_seconds,
             })
-            .transpose()?;
-        Ok(Self {
-            vop_id: binary(seg, 0)?,
-            expiry,
-            polling_id: binary(seg, 2)?,
-            result,
-            disclosure: optional_scalar(seg, 6)?.map(latin1),
-            wait_seconds,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Hivpp, ResultCode, VerificationResult};
-    use crate::{extensions::decode, segments::Segment, wire::writer::MessageWriter};
-
-    /// Compares the canonical output to an independently constructed fixture.
-    fn round_trip(wire: &[u8]) -> Hivpp {
-        let payload = decode::<Hivpp>(wire).expect("valid HIVPP fixture");
-        let mut bytes = Vec::new();
-        Segment::new(4, payload.clone())
-            .write_to(&mut MessageWriter::new(&mut bytes))
-            .expect("serializable fixture");
-        assert_eq!(bytes, wire);
-        payload
-    }
-
-    /// Covers the complete close-match response with binary and Latin-1 data.
-    #[test]
-    fn close_match_with_expiry_and_disclosure() {
-        let result = round_trip(b"HIVPP:4:1+@3@+\x00'+20280229:230105++++DE123::M\xfcller?+Co::RVMC+Confirm?: mismatch'");
-        assert_eq!(result.vop_id.as_deref(), Some(b"+\x00'".as_slice()));
-        let expiry = result.expiry.expect("expiration date and time");
-        assert_eq!(expiry.date.to_string(), "2028-02-29");
-        assert_eq!(
-            expiry.time.expect("expiration time").to_string(),
-            "23:01:05"
-        );
-        let Some(VerificationResult::Single(single)) = result.result else {
-            panic!("expected single transaction")
-        };
-        assert_eq!(single.code, ResultCode::CloseMatch);
-        assert_eq!(single.differing_name.as_deref(), Some("M\u{fc}ller+Co"));
-        assert_eq!(result.disclosure.as_deref(), Some("Confirm: mismatch"));
-    }
-
-    /// Distinguishes interim reports, pending responses and date-only expiry.
-    #[test]
-    fn report_delivery_and_omissions() {
-        let result = round_trip(b"HIVPP:4:1+++@1@p+pain.002+@4@'?:@+++0'");
-        assert_eq!(result.wait_seconds, Some(0));
-        assert_eq!(
-            result.result,
-            Some(VerificationResult::Report {
-                descriptor: "pain.002".into(),
-                data: b"'?:@".to_vec()
-            })
-        );
-        round_trip(b"HIVPP:4:1++++++DE123::::PDNG'");
-        let result = round_trip(b"HIVPP:4:1+@1@x+20250101++++DE123:::LEI:RVMC'");
-        assert_eq!(result.expiry.expect("date only").time, None);
-        round_trip(b"HIVPP:4:1+@1@x+++++DE123::::RVNA:timeout'");
-    }
-
-    /// Rejects inconsistent status details, wrong field framing and bad dates.
-    #[test]
-    fn invalid_bodies() {
-        for wire in [
-            "HIVPP:4:1+plain'",
-            "HIVPP:4:1+@0@'",
-            "HIVPP:4:1++20280101'",
-            "HIVPP:4:1+@1@x+20270229'",
-            "HIVPP:4:1+@1@x+20281231:125960'",
-            "HIVPP:4:1+@1@x+20281231:12345'",
-            "HIVPP:4:1+@1@x+20281231:@6@000000'",
-            "HIVPP:4:1++++pain.002'",
-            "HIVPP:4:1+++++@1@x'",
-            "HIVPP:4:1++++pain.002+text'",
-            "HIVPP:4:1++++pain.002+@1@x+DE::::PDNG'",
-            "HIVPP:4:1++++++DE::::PNDG'",
-            "HIVPP:4:1++++++DE::::RCVC'",
-            "HIVPP:4:1+@1@x+++++DE::::PDNG'",
-            "HIVPP:4:1+@1@x+++++DE::::RVMC'",
-            "HIVPP:4:1+@1@x+++++DE::N:ID:RVMC'",
-            "HIVPP:4:1+@1@x+++++DE::N::RCVC'",
-            "HIVPP:4:1+@1@x+++++DE::::RVNM:reason'",
-            "HIVPP:4:1++++++DE::::@4@PDNG'",
-            "HIVPP:4:1++++++DE::::PDNG::extra'",
-            "HIVPP:4:1++++++++01'",
-            "HIVPP:4:1++++++++1+'",
-        ] {
-            assert!(decode::<Hivpp>(wire.as_bytes()).is_err(), "accepted {wire}");
-        }
     }
 }

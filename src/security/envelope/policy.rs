@@ -2,9 +2,8 @@
 //! No BPD, signature, key material or dialog state is consulted.
 
 use super::{
-    encryption::EncryptionHeader,
+    Hnshk4, Hnvsk3,
     fields::{Identification, KeyType, SecurityProfile},
-    signature::SignatureHeader,
 };
 use crate::wire::writer::WriteError;
 
@@ -41,7 +40,7 @@ fn identity(
 }
 
 /// Checks signature roles, timestamp use and known profile-specific fields.
-pub(super) fn signature(h: &SignatureHeader) -> Result<(), WriteError> {
+pub(super) fn signature(h: &Hnshk4) -> Result<(), WriteError> {
     require(matches!(h.role.as_str(), "1" | "3" | "4"), "signature role")?;
     require(h.timestamp.kind == 1, "security timestamp")?;
     identity(&h.profile, &h.function, &h.identification)?;
@@ -81,7 +80,7 @@ pub(super) fn signature(h: &SignatureHeader) -> Result<(), WriteError> {
 }
 
 /// Checks encryption roles, timestamp use and known profile-specific fields.
-pub(super) fn encryption(h: &EncryptionHeader) -> Result<(), WriteError> {
+pub(super) fn encryption(h: &Hnvsk3) -> Result<(), WriteError> {
     require(matches!(h.role.as_str(), "1" | "4"), "encryption role")?;
     require(
         h.timestamp.kind == 1 && h.key_name.key_type == KeyType::Encryption,

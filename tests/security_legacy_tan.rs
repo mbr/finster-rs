@@ -4,180 +4,170 @@ use finster::{
     parse_message,
     security::{
         SecurityError,
-        legacy_tan::{self, LegacyTan},
+        legacy_tan::{
+            Hitan1, Hitan2, Hitan3, Hitan4, Hitan5, Hktan1, Hktan2, Hktan3, Hktan4, Hktan5,
+        },
     },
-    wire::writer::MessageWriter,
+    segments::{DecodeError, DecodePayload, Segment, SegmentPayload},
+    wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
 
-/// Parses one synthetic complete segment, retaining the original binary tags.
-fn decoded(bytes: &[u8]) -> Result<LegacyTan, SecurityError> {
-    let segments = parse_message(bytes).expect("valid wire fixture");
-    legacy_tan::decode(&segments[0])
+/// Parses one independent fixture.
+fn parse(bytes: &[u8]) -> ParsedSegment {
+    parse_message(bytes).expect("valid wire fixture").remove(0)
 }
 
-/// Checks that the archived fields occupy exactly their documented positions.
-#[test]
-fn archived_requests_match_independent_wire_layouts() {
-    let cases: &[&[u8]] = &[
-        b"HKTAN:7:1+1+@3@\x00'+++list+J+private?+info'",
-        b"HKTAN:7:1+3++ref'",
-        b"HKTAN:7:1+4'",
-        b"HKTAN:7:2+1+++list+J++12+alpha:bravo'",
-        b"HKTAN:7:3+2++private-ref++N+J+++reader'",
-        b"HKTAN:7:4+1++++N++DE02120300000000202051:BYLADEM1001+1+arg+reader'",
-        b"HKTAN:7:5+1+HKCCS+DE02120300000000202051:BYLADEM1001+@2@\x00\xff+private-ref+list+N++DE02120300000000202051:BYLADEM1001+1+x:y+reader'",
-    ];
-    for &bytes in cases {
-        let value = decoded(bytes).expect("archived request");
-        assert!(matches!(value, LegacyTan::Request(_)));
-        assert!(!format!("{value:?}").contains("private"));
-        let mut out = Vec::new();
-        value
-            .write_to(7, None, &mut MessageWriter::new(&mut out))
-            .expect("write request");
-        assert_eq!(out, bytes);
+/// Checks that decoding and writing preserve field positions and framing.
+fn round_trip<T: DecodePayload<Error = SecurityError> + std::fmt::Debug>(bytes: &[u8]) {
+    let s = parse(bytes);
+    let payload = s.decode_as::<T>().expect("valid payload");
+    assert!(!format!("{payload:?}").contains("private"));
+    let mut out = Vec::new();
+    let mut writer = MessageWriter::new(&mut out);
+    if let Some(reference) = s.reference() {
+        let mut segment = writer
+            .segment_with_reference(T::TYPE, s.seg_num(), T::VERSION, reference)
+            .expect("valid header");
+        payload.write(&mut segment).expect("valid fields");
+    } else {
+        Segment::new(s.seg_num(), payload)
+            .write_to(&mut writer)
+            .expect("valid request");
     }
+    assert_eq!(out, bytes);
 }
 
-/// Checks response-specific fields, including the shifted expiry group in v4.
+/// Checks wire round trips for each archived layout.
 #[test]
-fn archived_responses_match_independent_wire_layouts() {
-    let cases: &[&[u8]] = &[
-        b"HITAN:9:1:7+1+@1@'+ref+private challenge+20240229:235959+list+extra'",
-        b"HITAN:9:2:7+2++private-ref++++compare'",
-        b"HITAN:9:3:7+3++ref+private challenge++list++reader'",
+fn archived_layouts_match_independent_fixtures() {
+    round_trip::<Hktan1>(b"HKTAN:7:1+1+@3@\x00'+++list+J+private?+info'");
+    round_trip::<Hktan1>(b"HKTAN:7:1+3++ref'");
+    round_trip::<Hktan1>(b"HKTAN:7:1+4'");
+    round_trip::<Hktan2>(b"HKTAN:7:2+1+++list+J++12+alpha:bravo'");
+    round_trip::<Hktan3>(b"HKTAN:7:3+2++private-ref++N+J+++reader'");
+    round_trip::<Hktan4>(b"HKTAN:7:4+1++++N++DE02120300000000202051:BYLADEM1001+1+arg+reader'");
+    round_trip::<Hktan5>(b"HKTAN:7:5+1+HKCCS+DE02120300000000202051:BYLADEM1001+@2@\x00\xff+private-ref+list+N++DE02120300000000202051:BYLADEM1001+1+x:y+reader'");
+    round_trip::<Hitan1>(b"HITAN:9:1:7+1+@1@'+ref+private challenge+20240229:235959+list+extra'");
+    round_trip::<Hitan2>(b"HITAN:9:2:7+2++private-ref++++compare'");
+    round_trip::<Hitan3>(b"HITAN:9:3:7+3++ref+private challenge++list++reader'");
+    round_trip::<Hitan4>(
         b"HITAN:9:4:7+4++ref+private challenge+@4@\x00'+:+20240229:235959+list++reader'",
-        b"HITAN:9:5:7+2++private-ref+++20250101:010203+list+compare+reader'",
-    ];
-    for &bytes in cases {
-        let value = decoded(bytes).expect("archived response");
-        assert!(matches!(value, LegacyTan::Response(_)));
-        assert!(!format!("{value:?}").contains("private"));
-        let mut out = Vec::new();
-        value
-            .write_to(9, Some(7), &mut MessageWriter::new(&mut out))
-            .expect("write response");
-        assert_eq!(out, bytes);
+    );
+    round_trip::<Hitan5>(b"HITAN:9:5:7+2++private-ref+++20250101:010203+list+compare+reader'");
+}
+
+/// Requires a field error rather than a header identity mismatch.
+fn invalid<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) {
+    assert!(
+        matches!(
+            parse(bytes).decode_as::<T>(),
+            Err(DecodeError::Payload(SecurityError::Field(_)))
+        ),
+        "{bytes:?}"
+    );
+}
+
+/// Checks header references and the version-specific Latin-1 challenge bound.
+fn check_version<Request, Response>(limit: usize)
+where
+    Request: DecodePayload<Error = SecurityError>,
+    Response: DecodePayload<Error = SecurityError> + std::fmt::Debug,
+{
+    let version = Request::VERSION;
+    invalid::<Request>(format!("HKTAN:7:{version}:1+4'").as_bytes());
+    invalid::<Response>(format!("HITAN:9:{version}+2++order'").as_bytes());
+    let mut bytes = format!("HITAN:2:{version}:1+1+++").into_bytes();
+    bytes.extend(std::iter::repeat_n(0xe4, limit));
+    bytes.push(b'\'');
+    round_trip::<Response>(&bytes);
+    bytes.insert(bytes.len() - 1, 0xe4);
+    invalid::<Response>(&bytes);
+}
+
+/// Exercises the reference and challenge length checks for all archived versions.
+#[test]
+fn reference_and_challenge_limits_follow_the_segment_version() {
+    check_version::<Hktan1, Hitan1>(256);
+    check_version::<Hktan2, Hitan2>(999);
+    check_version::<Hktan3, Hitan3>(999);
+    check_version::<Hktan4, Hitan4>(2048);
+    check_version::<Hktan5, Hitan5>(2048);
+}
+
+/// Verifies concrete entry points reject the wrong header before reading fields.
+#[test]
+fn concrete_decoders_check_identifier_and_version() {
+    let request = parse(b"HKTAN:7:2+4'");
+    let response = parse(b"HITAN:8:1:7+1+++challenge'");
+    for segment in [request, response] {
+        assert!(matches!(
+            segment.decode_as::<Hktan1>(),
+            Err(DecodeError::WrongLayout { .. })
+        ));
+        assert!(matches!(
+            segment.decode_as::<Hitan2>(),
+            Err(DecodeError::WrongLayout { .. })
+        ));
     }
 }
 
-/// Checks the E.1 header-reference rule independently of the payload fields.
+/// Validates modified payloads on write.
 #[test]
-fn each_version_forbids_request_references_and_requires_response_references() {
-    for version in 1..=5 {
-        let request = decoded(format!("HKTAN:7:{version}+4'").as_bytes()).expect("valid request");
-        let response =
-            decoded(format!("HITAN:9:{version}:7+2++order'").as_bytes()).expect("valid response");
-        for invalid in [
-            format!("HKTAN:7:{version}:1+4'"),
-            format!("HITAN:9:{version}+2++order'"),
-        ] {
-            assert!(
-                matches!(decoded(invalid.as_bytes()), Err(SecurityError::Field(_))),
-                "{invalid}"
-            );
-        }
-        let mut bytes = b"prefix".to_vec();
-        for (payload, reference) in [(request, Some(1)), (response, None)] {
-            assert!(matches!(
-                payload.write_to(9, reference, &mut MessageWriter::new(&mut bytes)),
-                Err(SecurityError::Field(_))
-            ));
-            assert_eq!(bytes, b"prefix");
-        }
-    }
-}
-
-/// Measures challenge limits in Latin-1 bytes, not UTF-8 bytes.
-#[test]
-fn challenge_lengths_follow_the_segment_version() {
-    for (version, limit) in [(1, 256), (2, 999), (3, 999), (4, 2048), (5, 2048)] {
-        let mut bytes = format!("HITAN:2:{version}:1+1+++").into_bytes();
-        bytes.extend(std::iter::repeat_n(0xe4, limit));
-        bytes.push(b'\'');
-        let LegacyTan::Response(response) = decoded(&bytes).expect("challenge at limit") else {
-            panic!("expected HITAN")
-        };
-        assert_eq!(
-            response
-                .challenge
-                .expect("challenge")
-                .reveal()
-                .chars()
-                .count(),
-            limit
-        );
-        bytes.insert(bytes.len() - 1, 0xe4);
-        assert!(decoded(&bytes).is_err());
-    }
-}
-
-/// Validates new or modified payloads before appending any bytes.
-#[test]
-fn writer_rejects_fields_for_the_wrong_version() {
-    let mut request = decoded(b"HKTAN:3:3+2++private-ref++N+J+++reader'").expect("v3 request");
-    let LegacyTan::Request(r) = &mut request else {
-        panic!("expected HKTAN")
-    };
-    assert_eq!(r.cancel, Some(true));
+fn writer_rejects_fields_for_the_wrong_process() {
+    let mut request = parse(b"HKTAN:3:3+2++private-ref++N+J+++reader'")
+        .decode_as::<Hktan3>()
+        .expect("request");
+    assert_eq!(request.cancel, Some(true));
     assert_eq!(
-        r.order_reference.as_ref().expect("reference").reveal(),
+        request
+            .order_reference
+            .as_ref()
+            .expect("reference")
+            .reveal(),
         "private-ref"
     );
-    r.version = 2;
-    let mut response = decoded(b"HITAN:4:2:3+2++ref++++compare'").expect("v2 response");
-    let LegacyTan::Response(r) = &mut response else {
-        panic!("expected HITAN")
-    };
+    request.process = 3;
+    let mut response = parse(b"HITAN:4:2:3+2++ref++++compare'")
+        .decode_as::<Hitan2>()
+        .expect("response");
     assert_eq!(
-        r.ben.as_ref().expect("confirmation code").reveal(),
+        response.ben.as_ref().expect("confirmation code").reveal(),
         "compare"
     );
-    r.order_hash = Some(Secret::new(vec![0]));
-    let mut out = b"prefix".to_vec();
-    for (invalid, reference) in [(request, None), (response, Some(1))] {
-        assert!(
-            invalid
-                .write_to(3, reference, &mut MessageWriter::new(&mut out))
-                .is_err()
-        );
-        assert_eq!(out, b"prefix");
-    }
+    response.order_hash = Some(Secret::new(vec![0]));
+    let mut buf = b"prefix".to_vec();
+    assert!(
+        Segment::new(3, request)
+            .write_to(&mut MessageWriter::new(&mut buf))
+            .is_err()
+    );
+    assert_eq!(buf, b"prefix");
+    let mut writer = MessageWriter::new(&mut buf);
+    let mut segment = writer
+        .segment_with_reference(Hitan2::TYPE, 4, Hitan2::VERSION, 3)
+        .expect("valid header");
+    assert!(response.write(&mut segment).is_err());
 }
 
 /// Checks structural, version-specific and process-dependent exclusions.
 #[test]
 fn rejects_mismatched_archived_fields() {
-    let cases: &[&[u8]] = &[
-        b"HKTAN:1:1+1+private+++J'",             // Text in a binary slot.
-        b"HKTAN:1:1+1++ref++N'",                 // Reference forbidden only in v1 here.
-        b"HKTAN:1:1+3++ref++N'",                 // No further-TAN flag for process 3.
-        b"HKTAN:1:2+2++ref++N++1'",              // Class outside process 1.
-        b"HKTAN:1:2+2++ref++N+1'",               // Not a J/N value.
-        b"HKTAN:1:2+2++ref++N+++x+reader'",      // Extra group.
-        b"HKTAN:2:3:1+4'",                       // No header reference on a customer request.
-        b"HKTAN:1:3+@1@4'",                      // Code encoded as binary.
-        b"HKTAN:1:4+1++++N+++01'",               // Noncanonical num.
-        b"HKTAN:1:5+1+++++++N'",                 // Missing order type and misplaced flag.
-        b"HITAN:2:1:1+1+++challenge+++x:y'",     // Scalar width.
-        b"HITAN:2:2:1+1+++challenge+++compare'", // BEN not for process 1.
-        b"HITAN:2:3:1+2++'",                     // Missing mandatory reference.
-        b"HITAN:2:4:1+4++ref+challenge+@0@'",    // Empty framed binary.
-        b"HITAN:2:4:1+4++ref+challenge++20230229:123456'", // Invalid date.
-        b"HITAN:2:5:1+S++ref'",                  // Status polling is not an archived process.
-        b"HITAN:2:5:1+4++ref+challenge++20240101'", // Incomplete expiry.
-    ];
-    for &bytes in cases {
-        assert!(
-            matches!(
-                decoded(bytes),
-                Err(SecurityError::Field(_)) | Err(SecurityError::Write(_))
-            ),
-            "{bytes:?}"
-        );
-    }
-    for &bytes in &[&b"HKTAN:1:6+4'"[..], b"HITANS:1:5+1'"] {
-        assert!(matches!(decoded(bytes), Err(SecurityError::Unsupported)));
-    }
+    invalid::<Hktan1>(b"HKTAN:1:1+1+private+++J'");
+    invalid::<Hktan1>(b"HKTAN:1:1+1++ref++N'");
+    invalid::<Hktan1>(b"HKTAN:1:1+3++ref++N'");
+    invalid::<Hktan2>(b"HKTAN:1:2+2++ref++N++1'");
+    invalid::<Hktan2>(b"HKTAN:1:2+2++ref++N+1'");
+    invalid::<Hktan2>(b"HKTAN:1:2+2++ref++N+++x+reader'");
+    invalid::<Hktan3>(b"HKTAN:2:3:1+4'");
+    invalid::<Hktan3>(b"HKTAN:1:3+@1@4'");
+    invalid::<Hktan4>(b"HKTAN:1:4+1++++N+++01'");
+    invalid::<Hktan5>(b"HKTAN:1:5+1+++++++N'");
+    invalid::<Hitan1>(b"HITAN:2:1:1+1+++challenge+++x:y'");
+    invalid::<Hitan2>(b"HITAN:2:2:1+1+++challenge+++compare'");
+    invalid::<Hitan3>(b"HITAN:2:3:1+2++'");
+    invalid::<Hitan4>(b"HITAN:2:4:1+4++ref+challenge+@0@'");
+    invalid::<Hitan4>(b"HITAN:2:4:1+4++ref+challenge++20230229:123456'");
+    invalid::<Hitan5>(b"HITAN:2:5:1+S++ref'");
+    invalid::<Hitan5>(b"HITAN:2:5:1+4++ref+challenge++20240101'");
 }

@@ -7,39 +7,16 @@ use jiff::civil::{Date, Time};
 use sec::Secret;
 
 use super::{SecurityError, binary, groups, number, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText},
+use crate::{
+    field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
 
 pub mod policy;
-
-/// Represents a decoded HBCI administrative or parameter segment.
-#[derive(Clone, Debug)]
-pub enum Hbci {
-    /// A public-key distribution or revocation operation.
-    Key(KeyManagement),
-    /// Bank certificate-processing requirements.
-    Policy(policy::CertificatePolicy),
-}
-
-/// Dispatches a transmitted segment by identifier and version.
-pub fn decode(s: &ParsedSegment) -> Result<Hbci, SecurityError> {
-    match (s.seg_type(), s.version()) {
-        ("HICERS", 1) => policy::decode(s).map(Hbci::Policy),
-        _ => decode_key(s).map(Hbci::Key),
-    }
-}
-
-impl Hbci {
-    /// Writes the segment, including its original header metadata.
-    pub fn write_to(&self, w: &mut MessageWriter<'_>) -> Result<(), SecurityError> {
-        match self {
-            Self::Key(k) => k.write_to(w),
-            Self::Policy(p) => p.write_to(w),
-        }
-    }
-}
 
 /// Identifies a German bank's or customer's key.
 #[derive(Clone, Debug)]
@@ -94,59 +71,84 @@ pub struct RevocationTime {
     pub time: Option<Time>,
 }
 
-/// Selects a version 3 key-management segment and its specific fields.
+/// Certificate-control parameters from the bank parameter data.
 #[derive(Clone, Debug)]
-pub enum Operation {
-    /// Requests the institute's key (HKISA).
-    Request {
-        /// RAH profile version.
-        profile: u16,
-    },
-    /// Announces a replacement customer key (HKSAK).
-    Change {
-        /// RAH profile version.
-        profile: u16,
-        /// New public key.
-        key: PublicKey,
-    },
-    /// Returns the institute's key (HIISA).
-    Deliver {
-        /// Request correlation.
-        reply: Reply,
-        /// Institute key.
-        key: PublicKey,
-    },
-    /// Revokes the customer's signing key (HKSSP).
-    Revoke {
-        /// RAH profile version.
-        profile: u16,
-        /// Reason code.
-        reason: u16,
-        /// Effective revocation timestamp.
-        effective: Option<RevocationTime>,
-    },
-    /// Confirms revocation (HISSP).
-    Confirm {
-        /// Request correlation.
-        reply: Reply,
-        /// Reason code.
-        reason: u16,
-        /// Effective revocation timestamp.
-        effective: RevocationTime,
-    },
+pub struct Hicers1 {
+    /// Common parameter limits.
+    pub header: JobParameters,
+    /// Overrides the business operation's security class.
+    pub priority: bool,
+    /// Requires client-side validation and use of bank certificates.
+    pub processing_required: bool,
+    /// Restricts certificate types, in D, S, V order.
+    pub kinds: Option<[bool; 3]>,
+    /// Restricts the policy to these procedures; empty means unrestricted.
+    pub procedures: Vec<policy::Procedure>,
 }
 
-/// Holds a complete HBCI key-management segment.
+/// Requests the institute key.
 #[derive(Clone, Debug)]
-pub struct KeyManagement {
-    /// Segment number within its message.
-    pub number: u16,
-    /// Required request-segment reference in a bank response; absent in requests.
-    pub reference: Option<u16>,
+pub struct Hkisa3 {
     /// Key targeted by the operation.
     pub name: KeyName,
-    /// Function and operation-specific data.
-    pub operation: Operation,
+    /// RAH profile version.
+    pub profile: u16,
+    /// Optional certificate for the named key.
+    pub certificate: Option<Certificate>,
+}
+
+/// Announces a replacement customer key.
+#[derive(Clone, Debug)]
+pub struct Hksak3 {
+    /// Key targeted by the operation.
+    pub name: KeyName,
+    /// RAH profile version.
+    pub profile: u16,
+    /// RSA public key.
+    pub key: PublicKey,
+    /// Optional certificate for the named key.
+    pub certificate: Option<Certificate>,
+}
+
+/// Delivers the institute key.
+#[derive(Clone, Debug)]
+pub struct Hiisa3 {
+    /// Key targeted by the operation.
+    pub name: KeyName,
+    /// Request correlation.
+    pub reply: Reply,
+    /// RSA public key.
+    pub key: PublicKey,
+    /// Optional certificate for the named key.
+    pub certificate: Option<Certificate>,
+}
+
+/// Revokes the customer signing key.
+#[derive(Clone, Debug)]
+pub struct Hkssp3 {
+    /// Key targeted by the operation.
+    pub name: KeyName,
+    /// RAH profile version.
+    pub profile: u16,
+    /// Reason code.
+    pub reason: u16,
+    /// Effective revocation timestamp.
+    pub effective: Option<RevocationTime>,
+    /// Optional certificate for the named key.
+    pub certificate: Option<Certificate>,
+}
+
+/// Confirms signing key revocation.
+#[derive(Clone, Debug)]
+pub struct Hissp3 {
+    /// Key targeted by the operation.
+    pub name: KeyName,
+    /// Request correlation.
+    pub reply: Reply,
+    /// Reason code.
+    pub reason: u16,
+    /// Effective revocation timestamp.
+    pub effective: RevocationTime,
     /// Optional certificate for the named key.
     pub certificate: Option<Certificate>,
 }
@@ -211,17 +213,13 @@ fn timestamp(s: &ParsedSegment, g: usize) -> Result<RevocationTime, SecurityErro
     Ok(RevocationTime { date, time })
 }
 
-/// Decodes one version 3 key-management segment from transmitted bytes.
-fn decode_key(s: &ParsedSegment) -> Result<KeyManagement, SecurityError> {
-    let (function, response, min, max) = match (s.seg_type(), s.version()) {
-        ("HKISA", 3) => (124, false, 4, 5),
-        ("HKSAK", 3) => (112, false, 5, 6),
-        ("HKSSP", 3) => (130, false, 5, 7),
-        ("HIISA", 3) => (224, true, 6, 7),
-        ("HISSP", 3) => (231, true, 7, 8),
-        _ => return Err(SecurityError::Unsupported),
-    };
-    groups(s, min, max)?;
+/// Requires a request reference on responses only.
+fn reference(s: &ParsedSegment, response: bool) -> Result<(), SecurityError> {
+    require(s.reference().is_some() == response, "segment reference")
+}
+
+/// Reads the key name and verifies the fixed operation fields.
+fn key_name(s: &ParsedSegment, response: bool, function: u16) -> Result<KeyName, SecurityError> {
     require(
         scalar(s, 0, 1)? == if response { 1 } else { 2 },
         "message relationship",
@@ -246,73 +244,50 @@ fn decode_key(s: &ParsedSegment) -> Result<KeyManagement, SecurityError> {
         version: number(s, n, 5, 3)? as u16,
     };
     require(!s.is_binary(n, 3), "key type")?;
-    let operation = if response {
-        shape(s, 1, 1, 1)?;
-        let reply = Reply {
-            dialog: Secret::new(text(s, 1, 0, 30)?),
-            message: scalar(s, 2, 4)?,
-        };
-        if function == 224 {
-            Operation::Deliver {
-                reply,
-                key: public_key(s, 5, name.kind)?,
-            }
-        } else {
-            Operation::Confirm {
-                reply,
-                reason: scalar(s, 5, 3)?,
-                effective: timestamp(s, 6)?,
-            }
+    Ok(name)
+}
+/// Reads the request's RAH profile.
+fn profile(s: &ParsedSegment) -> Result<u16, SecurityError> {
+    shape(s, 2, 2, 2)?;
+    literal(s, 2, 0, b"RAH")?;
+    Ok(number(s, 2, 1, 3)? as u16)
+}
+/// Reads the reply correlation fields.
+fn reply(s: &ParsedSegment) -> Result<Reply, SecurityError> {
+    shape(s, 1, 1, 1)?;
+    Ok(Reply {
+        dialog: Secret::new(text(s, 1, 0, 30)?),
+        message: scalar(s, 2, 4)?,
+    })
+}
+/// Reads an optional revocation timestamp.
+fn effective(s: &ParsedSegment) -> Result<Option<RevocationTime>, SecurityError> {
+    Ok(match s.de(5, 0) {
+        None => None,
+        Some(b"") => {
+            shape(s, 5, 1, 1)?;
+            literal(s, 5, 0, b"")?;
+            None
         }
-    } else {
-        shape(s, 2, 2, 2)?;
-        literal(s, 2, 0, b"RAH")?;
-        let profile = number(s, 2, 1, 3)? as u16;
-        match function {
-            124 => Operation::Request { profile },
-            112 => Operation::Change {
-                profile,
-                key: public_key(s, 4, name.kind)?,
-            },
-            _ => Operation::Revoke {
-                profile,
-                reason: scalar(s, 4, 3)?,
-                effective: match s.de(5, 0) {
-                    None => None,
-                    Some(b"") => {
-                        shape(s, 5, 1, 1)?;
-                        literal(s, 5, 0, b"")?;
-                        None
-                    }
-                    _ => Some(timestamp(s, 5)?),
-                },
-            },
-        }
-    };
-    let certificate = if s.de(max - 1, 0) == Some(&[][..]) {
-        shape(s, max - 1, 1, 1)?;
-        literal(s, max - 1, 0, b"")?;
+        _ => Some(timestamp(s, 5)?),
+    })
+}
+/// Reads the optional certificate group.
+fn certificate(s: &ParsedSegment, g: usize) -> Result<Option<Certificate>, SecurityError> {
+    Ok(if s.de(g, 0) == Some(&[][..]) {
+        shape(s, g, 1, 1)?;
+        literal(s, g, 0, b"")?;
         None
-    } else if s.deg(max - 1).is_some() {
-        shape(s, max - 1, 2, 2)?;
+    } else if s.deg(g).is_some() {
+        shape(s, g, 2, 2)?;
         Some(Certificate {
-            format: number(s, max - 1, 0, 1)? as u16,
-            contents: Secret::new(binary(s, max - 1, 1, 4096)?.to_vec()),
+            format: number(s, g, 0, 1)? as u16,
+            contents: Secret::new(binary(s, g, 1, 4096)?.to_vec()),
         })
     } else {
         None
-    };
-    let value = KeyManagement {
-        number: s.seg_num(),
-        reference: s.reference(),
-        name,
-        operation,
-        certificate,
-    };
-    value.validate()?;
-    Ok(value)
+    })
 }
-
 /// Distinguishes the customer profile from the bank correlation fields.
 enum Origin<'a> {
     /// A customer request using a RAH profile.
@@ -321,51 +296,23 @@ enum Origin<'a> {
     Bank(&'a Reply),
 }
 
-impl Operation {
-    /// Returns the identifier and fixed function code.
-    fn identity(&self) -> (&'static str, u16) {
-        match self {
-            Self::Request { .. } => ("HKISA", 124),
-            Self::Change { .. } => ("HKSAK", 112),
-            Self::Deliver { .. } => ("HIISA", 224),
-            Self::Revoke { .. } => ("HKSSP", 130),
-            Self::Confirm { .. } => ("HISSP", 231),
-        }
-    }
-    /// Returns the customer profile, or the bank's correlation fields.
-    fn origin(&self) -> Origin<'_> {
-        match self {
-            Self::Request { profile }
-            | Self::Change { profile, .. }
-            | Self::Revoke { profile, .. } => Origin::Customer(*profile),
-            Self::Deliver { reply, .. } | Self::Confirm { reply, .. } => Origin::Bank(reply),
-        }
-    }
-    /// Returns RSA material for an operation transporting a public key.
-    fn key(&self) -> Option<&PublicKey> {
-        match self {
-            Self::Change { key, .. } | Self::Deliver { key, .. } => Some(key),
-            _ => None,
-        }
-    }
-    /// Returns revocation fields when applicable.
-    fn revocation(&self) -> Option<(u16, Option<&RevocationTime>)> {
-        match self {
-            Self::Revoke {
-                reason, effective, ..
-            } => Some((*reason, effective.as_ref())),
-            Self::Confirm {
-                reason, effective, ..
-            } => Some((*reason, Some(effective))),
-            _ => None,
-        }
-    }
+/// Borrows the common body layout for validation and emission.
+struct KeyBody<'a> {
+    /// Key identifier.
+    name: &'a KeyName,
+    /// Transported certificate.
+    certificate: Option<&'a Certificate>,
+    /// Sender-specific fields.
+    origin: Origin<'a>,
+    /// Transported RSA key.
+    key: Option<&'a PublicKey>,
+    /// Revocation reason and timestamp.
+    revocation: Option<(u16, Option<&'a RevocationTime>)>,
 }
-
-impl KeyManagement {
+impl KeyBody<'_> {
     /// Checks shared field limits and consistency before accepting or emitting a body.
     fn validate(&self) -> Result<(), SecurityError> {
-        let n = &self.name;
+        let n = self.name;
         require(
             n.bank.len() == 8 && n.bank.bytes().all(|b| b.is_ascii_digit()),
             "bank code",
@@ -375,16 +322,12 @@ impl KeyManagement {
             matches!(n.kind, 'S' | 'D' | 'V') && n.number <= 999 && n.version <= 999,
             "key name",
         )?;
-        match self.operation.origin() {
-            Origin::Customer(profile) => {
-                require(self.reference.is_none(), "customer reference")?;
-                require(
-                    matches!(profile, 7 | 9 | 10) && (n.kind != 'D' || profile == 7),
-                    "RAH profile",
-                )?
-            }
+        match self.origin {
+            Origin::Customer(profile) => require(
+                matches!(profile, 7 | 9 | 10) && (n.kind != 'D' || profile == 7),
+                "RAH profile",
+            )?,
             Origin::Bank(reply) => {
-                require(self.reference.is_some(), "bank reference")?;
                 WireText::an_required(reply.dialog.reveal(), 30, "dialog ID")
                     .map_err(SecurityError::Write)?;
                 require(
@@ -393,7 +336,7 @@ impl KeyManagement {
                 )?
             }
         }
-        if let Some(key) = self.operation.key() {
+        if let Some(key) = self.key {
             require(
                 if n.kind == 'V' {
                     matches!(key.mode, 2 | 18)
@@ -415,7 +358,7 @@ impl KeyManagement {
                 "RSA exponent",
             )?;
         }
-        if let Some((reason, effective)) = self.operation.revocation() {
+        if let Some((reason, effective)) = self.revocation {
             require(
                 n.kind == 'S' && matches!(reason, 1 | 501 | 999),
                 "revocation",
@@ -439,16 +382,10 @@ impl KeyManagement {
         Ok(())
     }
 
-    /// Writes a validated segment, preserving its number and bank reference.
-    pub fn write_to(&self, w: &mut MessageWriter<'_>) -> Result<(), SecurityError> {
+    /// Emits the operation-specific fields in their shared wire order.
+    fn write(&self, s: &mut SegmentWriter, function: u16) -> Result<(), WriteError> {
         self.validate()?;
-        let (kind, function) = self.operation.identity();
-        let mut s = match self.reference {
-            Some(r) => w.segment_with_reference(kind, self.number, 3, r),
-            None => w.segment(kind, self.number, 3),
-        }
-        .map_err(SecurityError::Write)?;
-        match self.operation.origin() {
+        match self.origin {
             Origin::Customer(profile) => {
                 s.deg().de(2u16);
                 s.deg().de(function);
@@ -456,21 +393,20 @@ impl KeyManagement {
             }
             Origin::Bank(reply) => {
                 s.deg().de(1u16);
-                s.deg()
-                    .de(WireText::an(reply.dialog.reveal()).map_err(SecurityError::Write)?);
+                s.deg().de(WireText::an(reply.dialog.reveal())?);
                 s.deg().de(reply.message);
                 s.deg().de(function);
             }
         }
-        let n = &self.name;
+        let n = self.name;
         s.deg()
             .de(b"280".as_slice())
             .de(n.bank.as_bytes())
-            .de(WireText::an(n.owner.reveal()).map_err(SecurityError::Write)?)
+            .de(WireText::an(n.owner.reveal())?)
             .de([n.kind as u8].as_slice())
             .de(n.number)
             .de(n.version);
-        if let Some(k) = self.operation.key() {
+        if let Some(k) = self.key {
             s.deg()
                 .de(if n.kind == 'V' { 5u16 } else { 6 })
                 .de(k.mode)
@@ -480,7 +416,7 @@ impl KeyManagement {
                 .de_binary(k.exponent.reveal())
                 .de(13u16);
         }
-        if let Some((reason, effective)) = self.operation.revocation() {
+        if let Some((reason, effective)) = self.revocation {
             s.deg().de(reason);
             if let Some(t) = effective {
                 let mut g = s.deg();
@@ -499,5 +435,186 @@ impl KeyManagement {
             s.deg().de(cert.format).de_binary(cert.contents.reveal());
         }
         Ok(())
+    }
+}
+impl DecodePayload for Hkisa3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        reference(s, false)?;
+        groups(s, 4, 5)?;
+        let name = key_name(s, false, 124)?;
+        let value = Self {
+            profile: profile(s)?,
+            name,
+            certificate: certificate(s, 4)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+}
+impl Hkisa3 {
+    /// Borrows the fields used by the shared wire layout.
+    fn body(&self) -> KeyBody<'_> {
+        KeyBody {
+            name: &self.name,
+            certificate: self.certificate.as_ref(),
+            origin: Origin::Customer(self.profile),
+            key: None,
+            revocation: None,
+        }
+    }
+}
+impl SegmentPayload for Hkisa3 {
+    const TYPE: &'static str = "HKISA";
+    const VERSION: u16 = 3;
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 124)
+    }
+}
+impl DecodePayload for Hksak3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        reference(s, false)?;
+        groups(s, 5, 6)?;
+        let name = key_name(s, false, 112)?;
+        let value = Self {
+            profile: profile(s)?,
+            key: public_key(s, 4, name.kind)?,
+            name,
+            certificate: certificate(s, 5)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+}
+impl Hksak3 {
+    /// Borrows the fields used by the shared wire layout.
+    fn body(&self) -> KeyBody<'_> {
+        KeyBody {
+            name: &self.name,
+            certificate: self.certificate.as_ref(),
+            origin: Origin::Customer(self.profile),
+            key: Some(&self.key),
+            revocation: None,
+        }
+    }
+}
+impl SegmentPayload for Hksak3 {
+    const TYPE: &'static str = "HKSAK";
+    const VERSION: u16 = 3;
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 112)
+    }
+}
+impl DecodePayload for Hiisa3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        reference(s, true)?;
+        groups(s, 6, 7)?;
+        let name = key_name(s, true, 224)?;
+        let value = Self {
+            reply: reply(s)?,
+            key: public_key(s, 5, name.kind)?,
+            name,
+            certificate: certificate(s, 6)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+}
+impl Hiisa3 {
+    /// Borrows the fields used by the shared wire layout.
+    fn body(&self) -> KeyBody<'_> {
+        KeyBody {
+            name: &self.name,
+            certificate: self.certificate.as_ref(),
+            origin: Origin::Bank(&self.reply),
+            key: Some(&self.key),
+            revocation: None,
+        }
+    }
+}
+impl SegmentPayload for Hiisa3 {
+    const TYPE: &'static str = "HIISA";
+    const VERSION: u16 = 3;
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 224)
+    }
+}
+impl DecodePayload for Hkssp3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        reference(s, false)?;
+        groups(s, 5, 7)?;
+        let name = key_name(s, false, 130)?;
+        let value = Self {
+            profile: profile(s)?,
+            reason: scalar(s, 4, 3)?,
+            effective: effective(s)?,
+            name,
+            certificate: certificate(s, 6)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+}
+impl Hkssp3 {
+    /// Borrows the fields used by the shared wire layout.
+    fn body(&self) -> KeyBody<'_> {
+        KeyBody {
+            name: &self.name,
+            certificate: self.certificate.as_ref(),
+            origin: Origin::Customer(self.profile),
+            key: None,
+            revocation: Some((self.reason, self.effective.as_ref())),
+        }
+    }
+}
+impl SegmentPayload for Hkssp3 {
+    const TYPE: &'static str = "HKSSP";
+    const VERSION: u16 = 3;
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 130)
+    }
+}
+impl DecodePayload for Hissp3 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        reference(s, true)?;
+        groups(s, 7, 8)?;
+        let name = key_name(s, true, 231)?;
+        let value = Self {
+            reply: reply(s)?,
+            reason: scalar(s, 5, 3)?,
+            effective: timestamp(s, 6)?,
+            name,
+            certificate: certificate(s, 7)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+}
+impl Hissp3 {
+    /// Borrows the fields used by the shared wire layout.
+    fn body(&self) -> KeyBody<'_> {
+        KeyBody {
+            name: &self.name,
+            certificate: self.certificate.as_ref(),
+            origin: Origin::Bank(&self.reply),
+            key: None,
+            revocation: Some((self.reason, Some(&self.effective))),
+        }
+    }
+}
+impl SegmentPayload for Hissp3 {
+    const TYPE: &'static str = "HISSP";
+    const VERSION: u16 = 3;
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 231)
     }
 }

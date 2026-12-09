@@ -1,188 +1,312 @@
 //! Archived two-step TAN messages from PIN/TAN E.1.1 through E.1.5.
 //! These codecs do not evaluate requirements conditional on bank parameters.
 
+use jiff::civil::DateTime;
 use sec::Secret;
 
-use super::{SecurityError, binary, groups, shape, text};
-use crate::wire::{
-    ParsedSegment,
-    writer::{MessageWriter, WireText},
+use self::fields::Slot;
+use super::{SecurityError, groups, number, shape, tan::Account};
+use crate::{
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        MAX_BINARY_LENGTH, ParsedSegment,
+        writer::{SegmentWriter, WireText, WriteError},
+    },
 };
 
-pub mod request;
-pub mod response;
+mod fields;
 
-/// Archived TAN payload, independent of the enclosing message numbering.
-#[derive(Debug)]
-pub enum LegacyTan {
-    /// A customer authorization request.
-    Request(Box<request::Request>),
-    /// A bank challenge or acknowledgment.
-    Response(Box<response::Response>),
-}
-
-/// Decodes an archived TAN request or response with its own version layout.
-pub fn decode(s: &ParsedSegment) -> Result<LegacyTan, SecurityError> {
-    if !(1..=5).contains(&s.version()) {
-        return Err(SecurityError::Unsupported);
-    }
-    match s.seg_type() {
-        "HKTAN" if s.reference().is_some() => Err(SecurityError::Field("request header reference")),
-        "HKTAN" => Ok(LegacyTan::Request(Box::new(request::Request::decode(s)?))),
-        "HITAN" if s.reference().is_none() => {
-            Err(SecurityError::Field("response header reference"))
+/// Defines a concrete archived layout in wire order, after the process code.
+macro_rules! layout {
+    ($name:ident, $kind:literal, $version:literal, $width:literal, |$s:ident| $valid:expr;
+        $( $(#[$doc:meta])* $idx:literal $field:ident : $ty:ty, $max:expr; )+) => {
+        #[doc = concat!("Payload of archived `", $kind, "` version ", stringify!($version), ".")]
+        #[derive(Clone, Debug)]
+        pub struct $name {
+            /// Step in the two-step TAN process.
+            pub process: u16,
+            $( $(#[$doc])* pub $field: $ty, )+
         }
-        "HITAN" => Ok(LegacyTan::Response(Box::new(response::Response::decode(
-            s,
-        )?))),
-        _ => Err(SecurityError::Unsupported),
-    }
-}
 
-impl LegacyTan {
-    /// Appends one segment, omitting trailing unoccupied positions.
-    /// A response must reference its `HKTAN` segment number; a request has no reference.
-    pub fn write_to(
-        &self,
-        number: u16,
-        reference: Option<u16>,
-        msg: &mut MessageWriter<'_>,
-    ) -> Result<(), SecurityError> {
-        let (kind, version, mut body) = match self {
-            Self::Request(_) if reference.is_some() => {
-                return Err(SecurityError::Field("request header reference"));
-            }
-            Self::Request(r) => ("HKTAN", r.version, r.body()?),
-            Self::Response(_) if reference.is_none() => {
-                return Err(SecurityError::Field("response header reference"));
-            }
-            Self::Response(r) => ("HITAN", r.version, r.body()?),
-        };
-        trim_groups(&mut body);
-        msg.append_with_reference(kind, number, version, reference, |s| {
-            for group in body {
-                let mut out = s.deg();
-                for element in group {
-                    match element {
-                        Element::Text(v) => {
-                            out.de(WireText::an(v.reveal())?);
-                        }
-                        Element::Binary(v) => {
-                            out.de_binary(v.reveal());
-                        }
-                        Element::Empty => {
-                            out.de(WireText::an("")?);
-                        }
-                    }
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+                if segment.reference().is_some() != (Self::TYPE == "HITAN") {
+                    return Err(SecurityError::Field("TAN header reference"));
                 }
-            }
-            Ok(())
-        })?;
-        Ok(())
-    }
-}
-
-/// Holds a positional field without losing binary framing or leaking its value.
-#[derive(Clone, Debug)]
-enum Element {
-    /// A populated Latin-1 field.
-    Text(Secret<String>),
-    /// A length-delimited binary field.
-    Binary(Secret<Vec<u8>>),
-    /// An omitted component inside a group.
-    Empty,
-}
-
-/// A positional data element group; an empty vector denotes an omitted group.
-type Group = Vec<Element>;
-
-/// Removes optional trailing groups from the canonical representation.
-fn trim_groups(body: &mut Vec<Group>) {
-    while body.last().is_some_and(Vec::is_empty) {
-        body.pop();
-    }
-}
-
-/// Preserves field positions and rejects shapes larger than any E.1 group.
-fn parse_groups(s: &ParsedSegment, max: usize) -> Result<Vec<Group>, SecurityError> {
-    groups(s, 1, max)?;
-    let mut body = Vec::new();
-    for i in 0..max {
-        let Some(g) = s.deg(i) else { break };
-        shape(s, i, 0, 9)?;
-        let mut group = Vec::new();
-        for (j, raw) in g.0.iter().enumerate() {
-            group.push(if s.is_binary(i, j) {
-                let limit = if s.seg_type() == "HITAN" && s.version() >= 4 && i == 4 {
-                    shape(s, i, 1, 1)?;
-                    crate::wire::MAX_BINARY_LENGTH
-                } else {
-                    256
+                groups(segment, 1, $width)?;
+                shape(segment, 0, 1, 1)?;
+                let payload = Self {
+                    process: number(segment, 0, 0, 1)? as u16,
+                    $($field: Slot::read(segment, $idx, $max)?,)+
                 };
-                Element::Binary(Secret::new(binary(s, i, j, limit)?.to_vec()))
-            } else if raw.0.is_empty() {
-                Element::Empty
-            } else {
-                Element::Text(Secret::new(text(s, i, j, 2048)?))
-            });
+                payload.validate()?;
+                Ok(payload)
+            }
         }
-        if matches!(group.as_slice(), [Element::Empty]) {
-            group.clear();
+
+        impl $name {
+            /// Checks process dependencies that do not require dialog context.
+            fn validate(&self) -> Result<(), SecurityError> {
+                let $s = self;
+                if (1..=4).contains(&self.process) && ($valid) { Ok(()) }
+                else { Err(SecurityError::Field("TAN process fields")) }
+            }
         }
-        body.push(group);
-    }
-    trim_groups(&mut body);
-    Ok(body)
-}
 
-/// Extracts an optional single bounded `an` field.
-fn scalar_text(
-    body: &[Group],
-    idx: usize,
-    max: usize,
-) -> Result<Option<Secret<String>>, SecurityError> {
-    match body.get(idx).map(Vec::as_slice).unwrap_or_default() {
-        [] => Ok(None),
-        [Element::Text(v)]
-            if v.reveal().trim_matches(' ') == v.reveal()
-                && WireText::an_required(v.reveal(), max, "text").is_ok() =>
-        {
-            Ok(Some(v.clone()))
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = $version;
+            fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
+                self.validate()?;
+                out.deg().de(WireText::an(&self.process.to_string())?);
+                let mut next = 1;
+                $(self.$field.write_at(out, &mut next, $idx, $max)?;)+
+                Ok(())
+            }
         }
-        _ => Err(SecurityError::Field("text field")),
-    }
+    };
 }
 
-/// Extracts an optional single binary field, enforcing its length.
-fn scalar_binary(
-    body: &[Group],
-    idx: usize,
-    max: usize,
-) -> Result<Option<Secret<Vec<u8>>>, SecurityError> {
-    match body.get(idx).map(Vec::as_slice).unwrap_or_default() {
-        [] => Ok(None),
-        [Element::Binary(v)] if (1..=max).contains(&v.reveal().len()) => Ok(Some(v.clone())),
-        _ => Err(SecurityError::Field("binary field")),
-    }
+/// Checks rules common to customer requests.
+macro_rules! request {
+    ($r:expr) => {
+        ($r.process == 1 || $r.order_hash.is_none())
+            && (!matches!($r.process, 2 | 3) || $r.order_reference.is_some())
+            && ($r.further_tan.is_some() == matches!($r.process, 1 | 2))
+    };
 }
 
-/// Reads the mandatory archived TAN process code.
-fn process(body: &[Group]) -> Result<u16, SecurityError> {
-    match scalar_text(body, 0, 1)?
-        .as_ref()
-        .map(|v| v.reveal().as_bytes())
-    {
-        Some([c @ b'1'..=b'4']) => Ok(u16::from(*c - b'0')),
-        _ => Err(SecurityError::Field("TAN process")),
-    }
+/// Checks the cancellation and challenge fields introduced in version two.
+macro_rules! challenge_class {
+    ($r:expr) => {
+        ($r.cancel.is_none() || $r.process == 2)
+            && ($r.challenge_class.is_none() || $r.process == 1)
+            && ($r.parameters.is_empty() || $r.challenge_class.is_some())
+    };
 }
 
-/// Builds a scalar text group or an empty placeholder.
-fn text_group(value: &Option<Secret<String>>) -> Group {
-    value.iter().cloned().map(Element::Text).collect()
+/// Checks rules common to bank responses.
+macro_rules! response {
+    ($r:expr) => {
+        ($r.process == 1 || ($r.order_hash.is_none() && $r.order_reference.is_some()))
+            && ($r.process == 2 || $r.challenge.is_some())
+    };
 }
 
-/// Builds a scalar binary group or an empty placeholder.
-fn binary_group(value: &Option<Secret<Vec<u8>>>) -> Group {
-    value.iter().cloned().map(Element::Binary).collect()
+layout! {
+    Hktan1, "HKTAN", 1, 6,
+    |r| request!(r)
+        && (!matches!(r.process, 1 | 4) || r.order_reference.is_none())
+        && (r.additional_info.is_none() || r.process == 1);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Designated TAN list.
+    3 list_number: Option<Secret<String>>, 20;
+    /// Whether a further TAN will follow.
+    4 further_tan: Option<bool>, 1;
+    /// Additional method-specific TAN information.
+    5 additional_info: Option<Secret<String>>, 99;
+}
+
+layout! {
+    Hktan2, "HKTAN", 2, 8,
+    |r| request!(r)
+        && challenge_class!(r);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Designated TAN list.
+    3 list_number: Option<Secret<String>>, 20;
+    /// Whether a further TAN will follow.
+    4 further_tan: Option<bool>, 1;
+    /// Whether to cancel the referenced order.
+    5 cancel: Option<bool>, 1;
+    /// Method-specific challenge class.
+    6 challenge_class: Option<u16>, 2;
+    /// Positional challenge class parameters.
+    7 parameters: Vec<Option<Secret<String>>>, 999;
+}
+
+layout! {
+    Hktan3, "HKTAN", 3, 9,
+    |r| request!(r)
+        && challenge_class!(r);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Designated TAN list.
+    3 list_number: Option<Secret<String>>, 20;
+    /// Whether a further TAN will follow.
+    4 further_tan: Option<bool>, 1;
+    /// Whether to cancel the referenced order.
+    5 cancel: Option<bool>, 1;
+    /// Method-specific challenge class.
+    6 challenge_class: Option<u16>, 2;
+    /// Positional challenge class parameters.
+    7 parameters: Vec<Option<Secret<String>>>, 999;
+    /// Designated TAN medium.
+    8 medium: Option<Secret<String>>, 32;
+}
+
+layout! {
+    Hktan4, "HKTAN", 4, 10,
+    |r| request!(r)
+        && challenge_class!(r)
+        && (r.sms_account.is_none() || r.process != 2);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Designated TAN list.
+    3 list_number: Option<Secret<String>>, 20;
+    /// Whether a further TAN will follow.
+    4 further_tan: Option<bool>, 1;
+    /// Whether to cancel the referenced order.
+    5 cancel: Option<bool>, 1;
+    /// Account to debit for SMS charges.
+    6 sms_account: Option<Account>, 0;
+    /// Method-specific challenge class.
+    7 challenge_class: Option<u16>, 2;
+    /// Positional challenge class parameters.
+    8 parameters: Vec<Option<Secret<String>>>, 999;
+    /// Designated TAN medium.
+    9 medium: Option<Secret<String>>, 32;
+}
+
+layout! {
+    Hktan5, "HKTAN", 5, 12,
+    |r| request!(r)
+        && challenge_class!(r)
+        && (r.order_type.is_some() == (r.process == 1))
+        && (r.account.is_none() || r.process == 1);
+    /// Segment identifier of the order being authorized.
+    1 order_type: Option<Secret<String>>, 6;
+    /// Ordering account.
+    2 account: Option<Account>, 0;
+    /// Hash of the authorized order.
+    3 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    4 order_reference: Option<Secret<String>>, 35;
+    /// Designated TAN list.
+    5 list_number: Option<Secret<String>>, 20;
+    /// Whether a further TAN will follow.
+    6 further_tan: Option<bool>, 1;
+    /// Whether to cancel the referenced order.
+    7 cancel: Option<bool>, 1;
+    /// Account to debit for SMS charges.
+    8 sms_account: Option<Account>, 0;
+    /// Method-specific challenge class.
+    9 challenge_class: Option<u16>, 2;
+    /// Positional challenge class parameters.
+    10 parameters: Vec<Option<Secret<String>>>, 999;
+    /// Designated TAN medium.
+    11 medium: Option<Secret<String>>, 32;
+}
+
+layout! {
+    Hitan1, "HITAN", 1, 7,
+    |r| response!(r)
+        && (r.additional_info.is_none() || r.process == 1);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Challenge display text.
+    3 challenge: Option<Secret<String>>, 256;
+    /// Challenge expiry in bank-local time.
+    4 expires: Option<DateTime>, 0;
+    /// Designated TAN list.
+    5 list_number: Option<Secret<String>>, 20;
+    /// Additional method-specific TAN information.
+    6 additional_info: Option<Secret<String>>, 99;
+}
+
+layout! {
+    Hitan2, "HITAN", 2, 7,
+    |r| response!(r)
+        && (r.ben.is_none() || r.process == 2);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Challenge display text.
+    3 challenge: Option<Secret<String>>, 999;
+    /// Challenge expiry in bank-local time.
+    4 expires: Option<DateTime>, 0;
+    /// Designated TAN list.
+    5 list_number: Option<Secret<String>>, 20;
+    /// Bank confirmation code.
+    6 ben: Option<Secret<String>>, 99;
+}
+
+layout! {
+    Hitan3, "HITAN", 3, 8,
+    |r| response!(r)
+        && (r.ben.is_none() || r.process == 2);
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Challenge display text.
+    3 challenge: Option<Secret<String>>, 999;
+    /// Challenge expiry in bank-local time.
+    4 expires: Option<DateTime>, 0;
+    /// Designated TAN list.
+    5 list_number: Option<Secret<String>>, 20;
+    /// Bank confirmation code.
+    6 ben: Option<Secret<String>>, 99;
+    /// Designated TAN medium.
+    7 medium: Option<Secret<String>>, 32;
+}
+
+layout! {
+    Hitan4, "HITAN", 4, 9,
+    |r| response!(r)
+        && (r.ben.is_none() || r.process == 2)
+        && (r.hhd_uc.is_none() || r.challenge.is_some());
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Challenge display text.
+    3 challenge: Option<Secret<String>>, 2048;
+    /// Opaque challenge for a coupled reader.
+    4 hhd_uc: Option<Secret<Vec<u8>>>, MAX_BINARY_LENGTH;
+    /// Challenge expiry in bank-local time.
+    5 expires: Option<DateTime>, 0;
+    /// Designated TAN list.
+    6 list_number: Option<Secret<String>>, 20;
+    /// Bank confirmation code.
+    7 ben: Option<Secret<String>>, 99;
+    /// Designated TAN medium.
+    8 medium: Option<Secret<String>>, 32;
+}
+
+layout! {
+    Hitan5, "HITAN", 5, 9,
+    |r| response!(r)
+        && (r.ben.is_none() || r.process == 2)
+        && (r.hhd_uc.is_none() || r.challenge.is_some());
+    /// Hash of the authorized order.
+    1 order_hash: Option<Secret<Vec<u8>>>, 256;
+    /// Reference for the authorized order.
+    2 order_reference: Option<Secret<String>>, 35;
+    /// Challenge display text.
+    3 challenge: Option<Secret<String>>, 2048;
+    /// Opaque challenge for a coupled reader.
+    4 hhd_uc: Option<Secret<Vec<u8>>>, MAX_BINARY_LENGTH;
+    /// Challenge expiry in bank-local time.
+    5 expires: Option<DateTime>, 0;
+    /// Designated TAN list.
+    6 list_number: Option<Secret<String>>, 20;
+    /// Bank confirmation code.
+    7 ben: Option<Secret<String>>, 99;
+    /// Designated TAN medium.
+    8 medium: Option<Secret<String>>, 32;
 }

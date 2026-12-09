@@ -1,45 +1,21 @@
-//! Typed segment definitions for FinTS message construction.
+//! Traits for writing and decoding concrete FinTS segments.
 //!
 //! Payload types implement [`SegmentPayload`] to provide type identifier, version, and
 //! serialization. Wrap payloads in [`Segment`] to add a segment number and serialize via
 //! [`Segment::write_to()`].
 //!
-//! # Envelope Segments
-//!
-//! | Segment | Description |
-//! |---------|-------------|
-//! | [`Hnhbk`](hnhbk::Hnhbk) | Message header with size, dialog ID, and message number. |
-//! | [`Hnhbs`](hnhbs::Hnhbs) | Message trailer with message number. |
-//!
-//! # Security Segments
-//!
-//! | Segment | Description |
-//! |---------|-------------|
-//! | [`Hnvsk`](hnvsk::Hnvsk) | Encryption header (dummy encryption for PIN/TAN over TLS). |
-//! | [`Hnvsd`](hnvsd::Hnvsd) | Encrypted data container holding inner segments as binary. |
-//! | [`Hnshk`](hnshk::Hnshk) | Signature header beginning a signed block. |
-//! | [`Hnsha`](hnsha::Hnsha) | Signature footer with PIN and optional TAN. |
-//!
-//! # Business Segments
-//!
-//! | Segment | Description |
-//! |---------|-------------|
-//! | [`Hkidn`](hkidn::Hkidn) | Customer identification for dialog initialization. |
-//! | [`Hksyn`](hksyn::Hksyn) | Synchronization to obtain system ID or message numbers. |
-//! | [`Hkvvb`](hkvvb::Hkvvb) | Processing preparation with product info and cached versions. |
+//! See [`crate::administration`] for dialog initialization and message
+//! boundaries, and [`crate::security::envelope`] for security payloads.
 
-use crate::wire::writer::{MessageWriter, SegmentWriter, WriteError};
+use crate::wire::{
+    ParsedSegment,
+    writer::{MessageWriter, SegmentWriter, WriteError},
+};
 
-pub mod hkidn;
-pub mod hksyn;
-pub mod hkvvb;
-pub mod hnhbk;
-pub mod hnhbs;
+mod administration;
 pub mod hnsha;
-pub mod hnshk;
-pub mod hnvsd;
-pub mod hnvsk;
-pub mod shared;
+mod pintan;
+pub(crate) mod shared;
 
 /// Segment payload with type identifier, version, and serialization support.
 pub trait SegmentPayload {
@@ -51,6 +27,39 @@ pub trait SegmentPayload {
 
     /// Writes the segment payload (DEGs after the header) to the writer.
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError>;
+}
+
+/// Decodes the fields of a specific segment ID and version.
+///
+/// Call [`ParsedSegment::decode_as`] to check the header before decoding.
+pub trait DecodePayload: SegmentPayload + Sized {
+    /// Validation error specific to this payload.
+    type Error;
+
+    /// Reads the fields after the caller has checked the ID and version.
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error>;
+}
+
+/// Explains why a parsed segment could not be read as the requested payload.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum DecodeError<E> {
+    /// The transmitted segment ID or version differs from the requested one.
+    #[error(
+        "expected {expected_id} version {expected_version}, got {actual_id} version {actual_version}"
+    )]
+    WrongLayout {
+        /// Requested segment identifier.
+        expected_id: &'static str,
+        /// Requested segment version.
+        expected_version: u16,
+        /// Received segment identifier.
+        actual_id: String,
+        /// Received segment version.
+        actual_version: u16,
+    },
+    /// The matching layout rejected the segment's fields or reference.
+    #[error("invalid segment payload: {0}")]
+    Payload(#[source] E),
 }
 
 /// A segment with its position in the message.

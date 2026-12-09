@@ -1,8 +1,8 @@
 //! Typed FinTS 3.0 security segment codecs.
 //!
-//! [`try_decode`] selects a body by identifier and version. For example,
-//! [`pins::decode`] reads `HIPINS:1` and [`pins::PinTanInfo::write_to`] emits
-//! it. Use [`crate::parse_message`] for wire input: a body containing binary
+//! Use [`ParsedSegment::decode_as`] to request a concrete payload such as
+//! [`pins::Hipins1`], which represents `HIPINS:1` for reading and writing.
+//! Use [`crate::parse_message`] for wire input: a body containing binary
 //! data cannot be validated after its binary framing information is lost.
 //!
 //! The codecs describe message fields, not whether a bank authorized a TAN
@@ -35,86 +35,24 @@ pub mod pintan;
 pub mod secoder;
 pub mod tan;
 
-/// Typed content of a supported security segment. Does not expose payloads via `Debug`.
-#[non_exhaustive]
-pub enum Body {
-    /// Signature or encryption envelope fields.
-    Envelope(Box<envelope::Envelope>),
-    /// HBCI key management and certificate policy.
-    Hbci(Box<hbci::Hbci>),
-    /// PIN/TAN-specific business parameter data.
-    Pins(Box<pins::PinTanInfo>),
-    /// PIN and TAN administration.
-    PinTan(Box<pintan::Payload>),
-    /// TAN medium selection or reader information.
-    Media(Box<media::Media>),
-    /// Mobile TAN service administration.
-    Mobile(Box<mobile::Mobile>),
-    /// Archived mobile TAN administration format.
-    LegacyMobile(Box<legacy_mobile::Mobile>),
-    /// Two-step TAN request or response.
-    Tan(Box<tan::Tan>),
-    /// Archived TAN request or response layout.
-    LegacyTan(Box<legacy_tan::LegacyTan>),
-    /// Advertised TAN methods.
-    Params(Box<params::Params>),
-    /// Archived TAN method parameter layout.
-    LegacyParams(Box<legacy_params::LegacyParams>),
-    /// Secoder alternative signature and visualization data.
-    Secoder(Box<secoder::Secoder>),
-}
-
-/// Dispatches an identifier and version before interpreting any payload fields.
-///
-/// Shared reader-information segments use the general PIN/TAN layout. Call
-/// [`secoder::validate_reader`] for the additional Secoder profile restriction.
-/// Unknown versions return `Ok(None)` and malformed known segments are errors.
-pub fn try_decode(s: &ParsedSegment) -> Result<Option<Body>, SecurityError> {
-    let body = match (s.seg_type(), s.version()) {
-        ("HNSHK", 4) | ("HNSHA", 2) | ("HNVSK", 3) | ("HNVSD", 1) => {
-            Body::Envelope(Box::new(envelope::decode(s)?))
-        }
-        ("HKISA" | "HIISA" | "HKSAK" | "HKSSP" | "HISSP", 3) | ("HICERS", 1) => {
-            Body::Hbci(Box::new(hbci::decode(s)?))
-        }
-        ("HIPINS", 1) => Body::Pins(Box::new(pins::decode(s)?)),
-        ("HKPAE" | "HIPAES" | "HKPSP" | "HIPSPS" | "HKPSA" | "HIPSAS" | "HKTSY" | "HITSYS", 1)
-        | ("HKTAU" | "HITAUS", 1..=3)
-        | ("HKTAZ" | "HITAZ" | "HITAZS", 1..=2) => Body::PinTan(Box::new(pintan::decode(s)?)),
-        ("HKTAB" | "HITAB" | "HITABS", 1..=5) | ("HKHSI" | "HIHSI" | "HIHSIS", 1) => {
-            Body::Media(Box::new(media::decode(s)?))
-        }
-        ("HKTAN" | "HITAN", 6..=7) => Body::Tan(Box::new(tan::decode(s)?)),
-        ("HKTAN" | "HITAN", 1..=5) => Body::LegacyTan(Box::new(legacy_tan::decode(s)?)),
-        ("HITANS", 6..=7) => Body::Params(Box::new(params::decode(s)?)),
-        ("HITANS", 1..=5) => Body::LegacyParams(Box::new(legacy_params::decode(s)?)),
-        ("HKMTR" | "HKMTS" | "HKMTF" | "HKMTA" | "HKMTB" | "HIMTRS" | "HIMTAS" | "HIMTFS", 3)
-        | ("HKTML" | "HITMLS", 2) => Body::Mobile(Box::new(mobile::decode(s)?)),
-        (
-            "HKMTR" | "HKMTS" | "HKMTF" | "HKMTA" | "HKMTB" | "HIMTRS" | "HIMTAS" | "HIMTFS",
-            1..=2,
-        )
-        | ("HKTML" | "HITMLS", 1) => Body::LegacyMobile(Box::new(legacy_mobile::decode(s)?)),
-        ("HKAZS" | "HIAZS" | "HIAZSS" | "HIVISS", 1) => {
-            Body::Secoder(Box::new(secoder::decode(s)?))
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(body))
-}
-
 /// Describes a schema failure without recording payload bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SecurityError {
-    /// No codec exists for the identifier, version or selected profile.
-    #[error("unsupported security segment or profile")]
-    Unsupported,
     /// A required field, group or code violates its schema.
     #[error("invalid security segment field: {0}")]
     Field(&'static str),
     /// A value cannot be emitted by the wire writer.
     #[error("invalid security segment encoding")]
     Write(#[from] WriteError),
+}
+
+impl From<SecurityError> for WriteError {
+    fn from(error: SecurityError) -> Self {
+        match error {
+            SecurityError::Field(name) => Self::InvalidField(name),
+            SecurityError::Write(source) => source,
+        }
+    }
 }
 
 /// Reads a BPD job prefix without interpreting the advertised security class.

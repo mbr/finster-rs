@@ -2,9 +2,9 @@
 
 use super::{an, group, member, number};
 use crate::{
-    extensions::{DecodePayload, end, latin1},
+    extensions::{end, latin1, validated},
     field::job::JobParameters,
-    segments::SegmentPayload,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WriteError},
@@ -61,7 +61,7 @@ fn read_orders(seg: &ParsedSegment, start: usize) -> Result<Vec<String>, WriteEr
 
 /// Advertises verification requirements and supported report formats (`HIVPPS`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hivpps {
+pub struct Hivpps1 {
     /// Common bank job parameters.
     pub job: JobParameters,
     /// Maximum transactions per opt-in batch, or zero for unlimited.
@@ -80,7 +80,7 @@ pub struct Hivpps {
     pub payment_orders: Vec<String>,
 }
 
-impl SegmentPayload for Hivpps {
+impl SegmentPayload for Hivpps1 {
     const TYPE: &'static str = "HIVPPS";
     const VERSION: u16 = 1;
 
@@ -111,34 +111,38 @@ impl SegmentPayload for Hivpps {
     }
 }
 
-impl DecodePayload for Hivpps {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 4)?;
-        Ok(Self {
-            job: JobParameters::read(seg)?,
-            max_transactions: number(member(seg, 3, 0)?)?,
-            structured_disclosure: flag(seg, 1)?,
-            delivery: match member(seg, 3, 2)? {
-                b"S" => ReportDelivery::Incremental,
-                b"V" => ReportDelivery::Cumulative,
-                _ => return Err(WriteError::InvalidField("report delivery mode")),
-            },
-            single_order_batches: flag(seg, 3)?,
-            allow_entry_count: flag(seg, 4)?,
-            report_formats: latin1(member(seg, 3, 5)?),
-            payment_orders: read_orders(seg, 6)?,
+impl DecodePayload for Hivpps1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 4)?;
+            Ok(Self {
+                job: JobParameters::read(seg)?,
+                max_transactions: number(member(seg, 3, 0)?)?,
+                structured_disclosure: flag(seg, 1)?,
+                delivery: match member(seg, 3, 2)? {
+                    b"S" => ReportDelivery::Incremental,
+                    b"V" => ReportDelivery::Cumulative,
+                    _ => return Err(WriteError::InvalidField("report delivery mode")),
+                },
+                single_order_batches: flag(seg, 3)?,
+                allow_entry_count: flag(seg, 4)?,
+                report_formats: latin1(member(seg, 3, 5)?),
+                payment_orders: read_orders(seg, 6)?,
+            })
         })
     }
 }
 
 /// Advertises support for confirming the verification result (`HIVPAS`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Hivpas {
+pub struct Hivpas1 {
     /// Common bank job parameters; no job-specific group follows.
     pub job: JobParameters,
 }
 
-impl SegmentPayload for Hivpas {
+impl SegmentPayload for Hivpas1 {
     const TYPE: &'static str = "HIVPAS";
     const VERSION: u16 = 1;
 
@@ -148,18 +152,22 @@ impl SegmentPayload for Hivpas {
     }
 }
 
-impl DecodePayload for Hivpas {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 3)?;
-        Ok(Self {
-            job: JobParameters::read(seg)?,
+impl DecodePayload for Hivpas1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 3)?;
+            Ok(Self {
+                job: JobParameters::read(seg)?,
+            })
         })
     }
 }
 
 /// Advertises the payment orders eligible for opt-out (`HIVOOS`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hivoos {
+pub struct Hivoos1 {
     /// Common bank job parameters.
     pub job: JobParameters,
     /// Whether the opt-out disclosure may contain formatting markup.
@@ -168,7 +176,7 @@ pub struct Hivoos {
     pub payment_orders: Vec<String>,
 }
 
-impl SegmentPayload for Hivoos {
+impl SegmentPayload for Hivoos1 {
     const TYPE: &'static str = "HIVOOS";
     const VERSION: u16 = 1;
 
@@ -180,107 +188,17 @@ impl SegmentPayload for Hivoos {
     }
 }
 
-impl DecodePayload for Hivoos {
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, WriteError> {
-        end(seg, 4)?;
-        Ok(Self {
-            job: JobParameters::read(seg)?,
-            structured_disclosure: flag(seg, 0)?,
-            payment_orders: read_orders(seg, 1)?,
+impl DecodePayload for Hivoos1 {
+    type Error = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+        validated(seg, || {
+            end(seg, 4)?;
+            Ok(Self {
+                job: JobParameters::read(seg)?,
+                structured_disclosure: flag(seg, 0)?,
+                payment_orders: read_orders(seg, 1)?,
+            })
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fmt::Debug;
-
-    use super::{Hivoos, Hivpas, Hivpps, ReportDelivery};
-    use crate::{
-        extensions::{DecodePayload, decode},
-        field::job::{JobParameters, SecurityClass},
-        segments::Segment,
-        wire::writer::MessageWriter,
-    };
-
-    /// Compares the typed payload and its wire image independently.
-    fn fixture<T: DecodePayload + Debug + Eq>(value: T, wire: &[u8]) {
-        assert_eq!(decode::<T>(wire).expect("valid fixture"), value);
-        let mut bytes = Vec::new();
-        Segment::new(2, value)
-            .write_to(&mut MessageWriter::new(&mut bytes))
-            .expect("valid parameters");
-        assert_eq!(bytes, wire);
-    }
-
-    /// Checks scalar prefixes, escaped URNs and repeated fields within a DEG.
-    #[test]
-    fn parameter_fixtures() {
-        let job = JobParameters::new(999, 3, SecurityClass::CertifiedNonRepudiation)
-            .expect("valid limits");
-        fixture(Hivpas { job }, b"HIVPAS:2:1+999+3+4'");
-        fixture(
-            Hivoos {
-                job,
-                structured_disclosure: false,
-                payment_orders: vec!["HKCCM".into(), "HKIPM".into()],
-            },
-            b"HIVOOS:2:1+999+3+4+N:HKCCM:HKIPM'",
-        );
-        fixture(
-            Hivpps {
-                job,
-                max_transactions: 0,
-                structured_disclosure: true,
-                delivery: ReportDelivery::Cumulative,
-                single_order_batches: false,
-                allow_entry_count: true,
-                report_formats: "urn:pain.002;urn:pain.002.001.10".into(),
-                payment_orders: vec!["HKCCS".into(), "HKCCM".into()],
-            },
-            b"HIVPPS:2:1+999+3+4+0:J:V:N:J:urn?:pain.002;urn?:pain.002.001.10:HKCCS:HKCCM'",
-        );
-    }
-
-    /// Rejects invalid codes, framing, counts, lengths and group boundaries.
-    #[test]
-    fn malformed_parameters() {
-        for fields in [
-            "10000000:J:S:J:N:fmt:HKCCS",
-            "00:J:S:J:N:fmt:HKCCS",
-            "1:J:X:J:N:fmt:HKCCS",
-            "1:J:S:N:Y:fmt:HKCCS",
-            "1:J:S:N:N::HKCCS",
-            "1:J:S:N:N:fmt;;fmt:HKCCS",
-            "1:J:S:N:N:fmt",
-            "1:J:S:N:N:fmt:HKCCS+HKCCM",
-        ] {
-            assert!(
-                decode::<Hivpps>(format!("HIVPPS:2:1+1+0+0+{fields}'").as_bytes()).is_err(),
-                "{fields}"
-            );
-        }
-        let long = format!("HIVPPS:2:1+1+0+0+1:N:S:N:N:{}:HKCCS'", "x".repeat(1025));
-        assert!(decode::<Hivpps>(long.as_bytes()).is_err());
-        for fields in [
-            "J",
-            "N:HKCCM::HKIPM",
-            "N:HkCCM",
-            "N:1CCM",
-            "N:HKABCDE",
-            "N:@5@HKCCM",
-            "X:HKCCM",
-        ] {
-            assert!(
-                decode::<Hivoos>(format!("HIVOOS:2:1+1+0+0+{fields}'").as_bytes()).is_err(),
-                "{fields}"
-            );
-        }
-        for fields in ["1+0+0+J", "1+0", "1+4+0", "1+0+5", "0001+0+0"] {
-            assert!(
-                decode::<Hivpas>(format!("HIVPAS:2:1+{fields}'").as_bytes()).is_err(),
-                "{fields}"
-            );
-        }
     }
 }

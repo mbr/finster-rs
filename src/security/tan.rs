@@ -5,20 +5,18 @@
 use jiff::civil::DateTime;
 use sec::Secret;
 
-use super::SecurityError;
+use super::{SecurityError, groups};
+use crate::{
+    segments::{DecodePayload, SegmentPayload},
+    wire::{
+        ParsedSegment,
+        writer::{SegmentWriter, WriteError},
+    },
+};
 
 mod account;
 mod decode;
 mod encode;
-
-/// Releases of the two-step TAN layout supported here.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Version {
-    /// Classic two-step processes.
-    V6 = 6,
-    /// Adds decoupled status polling.
-    V7 = 7,
-}
 
 /// Operation in a two-step process, not the method's security function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,12 +59,9 @@ pub struct ReaderResponse {
     pub data: [Secret<Vec<u8>>; 4],
 }
 
-/// Customer `HKTAN`. The actual TAN belongs in the signature, not here.
-pub struct Hktan {
-    /// Negotiated segment version.
-    pub version: Version,
-    /// Requested step.
-    pub process: Process,
+/// Order, challenge and reader data accompanying a customer TAN process step.
+#[derive(Default)]
+pub struct OrderDetails {
     /// Segment type to authorize.
     pub order_type: Option<String>,
     /// Ordering account.
@@ -91,47 +86,23 @@ pub struct Hktan {
     pub reader_response: Option<ReaderResponse>,
 }
 
-impl std::fmt::Debug for Hktan {
+impl std::fmt::Debug for OrderDetails {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Hktan")
-            .field("version", &self.version)
-            .field("process", &self.process)
-            .finish_non_exhaustive()
+        f.debug_struct("OrderDetails").finish_non_exhaustive()
     }
 }
 
-impl Hktan {
-    /// Creates a request without optional fields.
-    pub fn new(version: Version, process: Process) -> Self {
-        Self {
-            version,
-            process,
-            order_type: None,
-            account: None,
-            order_hash: None,
-            order_reference: None,
-            further_tan: None,
-            cancel: None,
-            sms_account: None,
-            challenge_class: None,
-            parameters: Vec::new(),
-            medium: None,
-            reader_response: None,
-        }
-    }
-
+impl OrderDetails {
     /// Checks process-dependent rules independent of the bank parameters.
-    fn validate(&self) -> Result<(), SecurityError> {
-        let p = self.process;
+    fn validate(&self, p: Process) -> Result<(), &'static str> {
         if self.order_type.as_ref().is_some_and(|id| {
             !id.starts_with(['B', 'D', 'G', 'H', 'V', 'X'])
                 || id.ends_with(' ')
                 || id.chars().any(char::is_lowercase)
         }) {
-            return Err(SecurityError::Field("order segment identifier"));
+            return Err("order segment identifier");
         }
-        if (p == Process::Status && self.version != Version::V7)
-            || (p == Process::Hash && self.order_type.is_none())
+        if (p == Process::Hash && self.order_type.is_none())
             || (p != Process::Hash
                 && (self.account.is_some()
                     || self.order_hash.is_some()
@@ -146,19 +117,15 @@ impl Hktan {
                 != matches!(p, Process::Hash | Process::Submit | Process::Status))
             || (self.cancel.is_some() && p != Process::Submit)
         {
-            return Err(SecurityError::Field("HKTAN process fields"));
+            return Err("HKTAN process fields");
         }
         Ok(())
     }
 }
 
-/// Bank `HITAN` challenge or acknowledgment.
-#[derive(Debug)]
-pub struct Hitan {
-    /// Negotiated segment version.
-    pub version: Version,
-    /// Step being answered.
-    pub process: Process,
+/// Challenge and acknowledgment data supplied by the bank.
+#[derive(Debug, Default)]
+pub struct ChallengeDetails {
     /// Echoed order hash.
     pub order_hash: Option<Secret<Vec<u8>>>,
     /// Reference needed for subsequent authorization.
@@ -173,33 +140,72 @@ pub struct Hitan {
     pub medium: Option<Secret<String>>,
 }
 
-impl Hitan {
+impl ChallengeDetails {
     /// Checks context-free response dependencies.
-    fn validate(&self) -> Result<(), SecurityError> {
-        if (self.process == Process::Status && self.version != Version::V7)
-            || (self.process != Process::Hash
-                && (self.order_hash.is_some() || self.order_reference.is_none()))
+    fn validate(&self, process: Process) -> Result<(), &'static str> {
+        if (process != Process::Hash
+            && (self.order_hash.is_some() || self.order_reference.is_none()))
             || (matches!(
-                self.process,
+                process,
                 Process::Hash | Process::Additional | Process::Start
             ) && self.challenge.is_none())
         {
-            return Err(SecurityError::Field("HITAN process fields"));
+            return Err("HITAN process fields");
         }
         Ok(())
     }
 }
 
-/// Decoded two-step TAN payload. Header numbers remain on the parsed segment.
-#[derive(Debug)]
-pub enum Tan {
-    /// Customer authorization request.
-    Request(Box<Hktan>),
-    /// Bank response.
-    Response(Hitan),
+/// Defines a TAN payload with a fixed identifier, version and header policy.
+macro_rules! payload {
+    ($name:ident, $id:literal, $v:literal, $details:ty, $reference:literal, $groups:literal) => {
+        #[doc = concat!("Carries the `", $id, "` version ", $v, " body.")]
+        #[derive(Debug)]
+        pub struct $name {
+            /// Step in the two-step authorization process.
+            pub process: Process,
+            /// Step-dependent fields in wire order.
+            pub details: $details,
+        }
+
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                if s.reference().is_some() != $reference {
+                    return Err(SecurityError::Field("TAN header reference"));
+                }
+                groups(s, 1, $groups)?;
+                let process = decode::process(s)?;
+                let details = <$details>::decode(s)?;
+                let result = Self { process, details };
+                result.validate().map_err(SecurityError::Field)?;
+                Ok(result)
+            }
+        }
+
+        impl $name {
+            /// Checks version-specific process availability and field dependencies.
+            fn validate(&self) -> Result<(), &'static str> {
+                if Self::VERSION < 7 && self.process == Process::Status {
+                    return Err("TAN process");
+                }
+                self.details.validate(self.process)
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $v;
+            fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+                self.validate().map_err(WriteError::InvalidField)?;
+                self.details.write(self.process, seg)
+            }
+        }
+    };
 }
 
-/// Decodes the supported TAN segment layouts without consulting bank state.
-pub fn decode(s: &crate::wire::ParsedSegment) -> Result<Tan, SecurityError> {
-    decode::payload(s)
-}
+payload!(Hktan6, "HKTAN", 6, OrderDetails, false, 12);
+payload!(Hktan7, "HKTAN", 7, OrderDetails, false, 12);
+payload!(Hitan6, "HITAN", 6, ChallengeDetails, true, 7);
+payload!(Hitan7, "HITAN", 7, ChallengeDetails, true, 7);

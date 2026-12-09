@@ -7,9 +7,11 @@ use super::{
 use crate::{
     PRODUCT_ID,
     administration::{
-        envelope::{SyncData, SyncResponse},
-        parameters::ParameterData,
+        envelope::{Hisyn4, SyncData},
+        parameters::Hibpa3,
     },
+    segments::SegmentPayload,
+    wire::ParsedSegment,
 };
 
 /// Dialog initialization request.
@@ -74,8 +76,8 @@ impl Request for InitRequest {
 impl Response for InitResponse {
     fn parse(segments: &ResponseSegments) -> Result<Self, DialogError> {
         let system_id = segments
-            .find_segment("HISYN")
-            .map(SyncResponse::try_from)
+            .find_segment(Hisyn4::TYPE)
+            .map(ParsedSegment::decode_as::<Hisyn4>)
             .transpose()
             .map_err(DialogError::InvalidEnvelope)?
             .and_then(|sync| match sync.data {
@@ -83,14 +85,11 @@ impl Response for InitResponse {
                 _ => None,
             });
         let bank_name = segments
-            .find_segment("HIBPA")
-            .map(ParameterData::decode)
+            .find_segment(Hibpa3::TYPE)
+            .map(ParsedSegment::decode_as::<Hibpa3>)
             .transpose()
             .map_err(DialogError::InvalidParameter)?
-            .and_then(|parameters| match parameters {
-                ParameterData::Bank(bank) => Some(bank.name),
-                _ => None,
-            });
+            .map(|bank| bank.name);
 
         Ok(Self {
             system_id,

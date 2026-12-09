@@ -4,45 +4,18 @@ use jiff::civil::{Date, Time};
 use sec::Secret;
 
 use super::{
+    Hitaz1, Hitaz2, Hitazs1, Hitazs2, Hktaz1, Hktaz2,
     account::{Account, Layout},
-    append, optional,
+    check_reference, optional,
 };
 use crate::{
-    field::job::JobParameters,
     security::{SecurityError, groups, number, read_job, shape},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, SegmentWriter, WireText, WriteError},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
-
-/// Describes a TAN usage request, bank report, or parameter segment.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Payload {
-    /// Requests all usage information with the original header-only order.
-    RequestV1,
-    /// Requests usage information within optional date bounds.
-    RequestV2 {
-        /// First date to report.
-        from: Option<Date>,
-        /// Last date to report.
-        until: Option<Date>,
-    },
-    /// Reports consumption for one list.
-    Report {
-        /// Segment and TAN information element version.
-        version: u16,
-        /// List metadata and individual TANs.
-        report: Report,
-    },
-    /// Advertises order limits for a particular segment version.
-    Parameters {
-        /// Supported order version.
-        version: u16,
-        /// Common parameter fields.
-        header: JobParameters,
-    },
-}
 
 /// Describes one TAN list and its usage records.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -128,8 +101,7 @@ impl Record {
     }
 
     /// Decodes the fields in PIN/TAN's versioned TAN information dictionary.
-    fn decode(s: &ParsedSegment, g: usize) -> Result<Self, SecurityError> {
-        let v = s.version();
+    fn decode(s: &ParsedSegment, g: usize, v: u16) -> Result<Self, SecurityError> {
         shape(s, g, 1, if v == 1 { 5 } else { 17 })?;
         let record = Self {
             reason: number(s, g, 0, 2)? as u16,
@@ -284,111 +256,152 @@ impl Report {
     }
 }
 
-/// Decodes a request, report, or parameter segment without dialog state.
-pub fn decode(s: &ParsedSegment) -> Result<Payload, SecurityError> {
-    let v = s.version();
-    if !matches!(v, 1 | 2) {
-        return Err(SecurityError::Unsupported);
-    }
-    match s.seg_type() {
-        "HKTAZ" if v == 1 => {
-            super::check_reference(s.seg_type(), s.reference())?;
-            groups(s, 0, 0)?;
-            Ok(Payload::RequestV1)
-        }
-        "HKTAZ" => {
-            super::check_reference(s.seg_type(), s.reference())?;
-            groups(s, 0, 2)?;
-            for g in 0..2 {
-                if s.deg(g).is_some() {
-                    shape(s, g, 0, 1)?;
-                }
-            }
-            Ok(Payload::RequestV2 {
-                from: date(optional(s, 0, 0, 8)?)?,
-                until: date(optional(s, 1, 0, 8)?)?,
-            })
-        }
-        "HITAZS" => {
-            super::check_reference(s.seg_type(), s.reference())?;
-            groups(s, 3, 3)?;
-            Ok(Payload::Parameters {
-                version: v,
-                header: read_job(s)?,
-            })
-        }
-        "HITAZ" => {
-            super::check_reference(s.seg_type(), s.reference())?;
-            groups(s, if v == 1 { 2 } else { 0 }, 1004)?;
-            for g in 0..5 {
-                if s.deg(g).is_some() {
-                    shape(s, g, 0, 1)?;
-                }
-            }
-            let count = |g| {
-                if !s.is_binary(g, 0) && s.de(g, 0).is_none_or(<[u8]>::is_empty) {
-                    Ok(None)
-                } else {
-                    number(s, g, 0, 4).map(|n| Some(n as u16))
-                }
-            };
-            let report = Report {
-                status: optional(s, 0, 0, 1)?.and_then(|s| s.chars().next()),
-                list_number: optional(s, 1, 0, 20)?.map(Secret::new),
-                created: date(optional(s, 2, 0, 8)?)?,
-                issued: count(3)?,
-                consumed: count(4)?,
-                records: (5..1004)
-                    .take_while(|&g| s.deg(g).is_some())
-                    .map(|g| Record::decode(s, g))
-                    .collect::<Result<_, _>>()?,
-            };
-            report
-                .validate(v)
-                .map_err(|_| SecurityError::Field("list metadata"))?;
-            Ok(Payload::Report { version: v, report })
-        }
-        _ => Err(SecurityError::Unsupported),
+impl DecodePayload for Hktaz1 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference::<Self>(s)?;
+        groups(s, 0, 0)?;
+        Ok(Self)
     }
 }
 
-impl Payload {
-    /// Appends the segment with the supplied numbering and optional reference.
-    pub fn write_to(
-        &self,
-        n: u16,
-        reference: Option<u16>,
-        msg: &mut MessageWriter,
-    ) -> Result<(), SecurityError> {
-        match self {
-            Self::RequestV1 => append(msg, "HKTAZ", n, 1, reference, |_| Ok(())),
-            Self::RequestV2 { from, until } => append(msg, "HKTAZ", n, 2, reference, |seg| {
-                let a = format_date(*from)?;
-                let b = format_date(*until)?;
-                scalars(seg, &[(a.as_deref(), 8), (b.as_deref(), 8)], false)
-            }),
-            Self::Report {
-                version: v @ (1 | 2),
-                report,
-            } => append(msg, "HITAZ", n, *v, reference, |seg| report.write(*v, seg)),
-            Self::Parameters {
-                version: v @ (1 | 2),
-                header,
-            } => append(msg, "HITAZS", n, *v, reference, |seg| {
-                header.write(seg);
-                Ok(())
-            }),
-            _ => Err(SecurityError::Unsupported),
-        }
+impl SegmentPayload for Hktaz1 {
+    const TYPE: &'static str = "HKTAZ";
+    const VERSION: u16 = 1;
+
+    fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
+        Ok(())
     }
 }
+
+impl DecodePayload for Hktaz2 {
+    type Error = SecurityError;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        check_reference::<Self>(s)?;
+        groups(s, 0, 2)?;
+        for g in 0..2 {
+            if s.deg(g).is_some() {
+                shape(s, g, 0, 1)?;
+            }
+        }
+        Ok(Self {
+            from: date(optional(s, 0, 0, 8)?)?,
+            until: date(optional(s, 1, 0, 8)?)?,
+        })
+    }
+}
+
+impl SegmentPayload for Hktaz2 {
+    const TYPE: &'static str = "HKTAZ";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        let from = format_date(self.from)?;
+        let until = format_date(self.until)?;
+        scalars(seg, &[(from.as_deref(), 8), (until.as_deref(), 8)], false)
+    }
+}
+
+impl Report {
+    /// Decodes metadata and repeating usage information from a checked header.
+    fn decode(s: &ParsedSegment, v: u16) -> Result<Self, SecurityError> {
+        groups(s, if v == 1 { 2 } else { 0 }, 1004)?;
+        for g in 0..5 {
+            if s.deg(g).is_some() {
+                shape(s, g, 0, 1)?;
+            }
+        }
+        let count = |g| {
+            if !s.is_binary(g, 0) && s.de(g, 0).is_none_or(<[u8]>::is_empty) {
+                Ok(None)
+            } else {
+                number(s, g, 0, 4).map(|n| Some(n as u16))
+            }
+        };
+        let report = Report {
+            status: optional(s, 0, 0, 1)?.and_then(|s| s.chars().next()),
+            list_number: optional(s, 1, 0, 20)?.map(Secret::new),
+            created: date(optional(s, 2, 0, 8)?)?,
+            issued: count(3)?,
+            consumed: count(4)?,
+            records: (5..1004)
+                .take_while(|&g| s.deg(g).is_some())
+                .map(|g| Record::decode(s, g, v))
+                .collect::<Result<_, _>>()?,
+        };
+        report
+            .validate(v)
+            .map_err(|_| SecurityError::Field("list metadata"))?;
+        Ok(report)
+    }
+}
+
+/// Implements the report codecs with version-specific field validation.
+macro_rules! report_codec {
+    ($name:ident, $v:literal) => {
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                check_reference::<Self>(s)?;
+                Ok(Self {
+                    report: Report::decode(s, Self::VERSION)?,
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HITAZ";
+            const VERSION: u16 = $v;
+
+            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                self.report.write(Self::VERSION, seg)
+            }
+        }
+    };
+}
+
+report_codec!(Hitaz1, 1);
+report_codec!(Hitaz2, 2);
+
+/// Implements the parameter codec for each supported TAN usage order.
+macro_rules! parameter_codec {
+    ($name:ident, $v:literal) => {
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                check_reference::<Self>(s)?;
+                groups(s, 3, 3)?;
+                Ok(Self {
+                    header: read_job(s)?,
+                })
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HITAZS";
+            const VERSION: u16 = $v;
+
+            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                self.header.write(seg);
+                Ok(())
+            }
+        }
+    };
+}
+
+parameter_codec!(Hitazs1, 1);
+parameter_codec!(Hitazs2, 2);
 
 #[cfg(test)]
 mod tests {
     use jiff::civil::{date, time};
     use sec::Secret;
 
-    use super::{Account, Payload, Record, Report, decode};
+    use super::{Account, Hitaz1, Hitaz2, Hitazs1, Hitazs2, Hktaz1, Hktaz2, Record, Report};
     use crate::{
         field::{
             BankId,
@@ -396,47 +409,52 @@ mod tests {
         },
         parse_message,
         security::SecurityError,
+        segments::{DecodeError, DecodePayload, Segment, SegmentPayload},
         wire::writer::MessageWriter,
     };
 
     /// Decodes an independently supplied wire segment, retaining its framing.
-    fn parse(wire: &[u8]) -> Result<Payload, SecurityError> {
-        decode(&parse_message(wire).expect("valid lexical fixture")[0])
+    fn parse<T: DecodePayload>(wire: &[u8]) -> Result<T, DecodeError<T::Error>> {
+        parse_message(wire).expect("valid lexical fixture")[0].decode_as::<T>()
     }
 
     /// Checks encoding and decoding against independent expectations.
-    fn fixture(value: Payload, wire: &[u8], reference: Option<u16>) {
+    fn fixture<T: DecodePayload<Error = SecurityError> + std::fmt::Debug + PartialEq>(
+        value: T,
+        wire: &[u8],
+        reference: Option<u16>,
+    ) {
         let mut out = Vec::new();
-        value
-            .write_to(7, reference, &mut MessageWriter::new(&mut out))
-            .expect("encode fixture");
+        assert_eq!(parse::<T>(wire).expect("decode fixture"), value);
+        let mut msg = MessageWriter::new(&mut out);
+        if let Some(reference) = reference {
+            let mut seg = msg
+                .segment_with_reference(T::TYPE, 7, T::VERSION, reference)
+                .expect("valid header");
+            value.write(&mut seg).expect("encode fixture");
+        } else {
+            Segment::new(7, value)
+                .write_to(&mut msg)
+                .expect("encode fixture");
+        }
         assert_eq!(out, wire);
-        assert_eq!(parse(wire).expect("decode fixture"), value);
     }
 
     /// Checks independent request and parameter fixtures for both versions.
     #[test]
     fn requests_and_parameters_match_the_version_tables() {
-        fixture(Payload::RequestV1, b"HKTAZ:7:1'", None);
+        fixture(Hktaz1, b"HKTAZ:7:1'", None);
         fixture(
-            Payload::RequestV2 {
+            Hktaz2 {
                 from: None,
                 until: Some(date(2024, 2, 29)),
             },
             b"HKTAZ:7:2++20240229'",
             None,
         );
-        for v in [1, 2] {
-            fixture(
-                Payload::Parameters {
-                    version: v,
-                    header: JobParameters::new(17, 1, SecurityClass::NoService)
-                        .expect("valid limits"),
-                },
-                format!("HITAZS:7:{v}:3+17+1+0'").as_bytes(),
-                Some(3),
-            );
-        }
+        let header = JobParameters::new(17, 1, SecurityClass::NoService).expect("valid limits");
+        fixture(Hitazs1 { header }, b"HITAZS:7:1:3+17+1+0'", Some(3));
+        fixture(Hitazs2 { header }, b"HITAZS:7:2:3+17+1+0'", Some(3));
     }
 
     /// Checks version-specific list headers, escaped TANs and account offsets.
@@ -460,8 +478,7 @@ mod tests {
             records: vec![r.clone()],
         };
         fixture(
-            Payload::Report {
-                version: 1,
+            Hitaz1 {
                 report: report.clone(),
             },
             b"HITAZ:7:1:3+A+list++100+2+99:fee?:refund:test?+tan:20240229:090807'",
@@ -496,18 +513,15 @@ mod tests {
             ],
             ..Report::default()
         };
-        fixture(Payload::Report{version:2,report},b"HITAZ:7:2:3++++++99:fee?:refund:test?+tan:20240229:090807:GB123:BANKGB22:::::::123:01:280:10000000+0'",Some(3));
+        fixture(Hitaz2 { report },b"HITAZ:7:2:3++++++99:fee?:refund:test?+tan:20240229:090807:GB123:BANKGB22:::::::123:01:280:10000000+0'",Some(3));
     }
 
     /// Keeps both the absent fee account and the final nested bank-code slot.
     #[test]
     fn transaction_account_without_a_fee_account() {
         let wire = b"HITAZ:7:2:3++++++7:::::::::::::123::246:'";
-        let payload = parse(wire).expect("fixed-width account");
-        let Payload::Report { report, .. } = &payload else {
-            panic!("expected usage report")
-        };
-        let record = &report.records[0];
+        let payload = parse::<Hitaz2>(wire).expect("fixed-width account");
+        let record = &payload.report.records[0];
         assert!(record.fee_account.is_none());
         let account = record
             .transaction_account
@@ -516,60 +530,57 @@ mod tests {
             .reveal();
         assert_eq!(account.number.as_deref(), Some("123"));
         assert_eq!(account.bank.as_ref().expect("bank").country.as_str(), "246");
-        let mut out = Vec::new();
-        payload
-            .write_to(7, Some(3), &mut MessageWriter::new(&mut out))
-            .expect("write");
-        assert_eq!(out, wire);
-        assert!(parse(b"HITAZ:7:2:3++++++7:::::::::::::123::246'").is_err());
-        assert!(parse(b"HITAZ:7:2:3++++++7:::::::::::::123::280:'").is_err());
+        fixture(payload, wire, Some(3));
+        assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::246'").is_err());
+        assert!(parse::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::::::::::123::280:'").is_err());
     }
 
     /// Exercises malformed fields, misplaced data and repetition boundaries.
     #[test]
     fn rejects_version_mismatches_malformed_fields_and_extra_repetitions() {
-        for wire in [
-            "HKTAZ:1:1+20240101'",
-            "HKTAZ:1:2+20230229'",
-            "HKTAZ:1:2+@0@'",
-            "HITAZ:7:1:3'",
-            "HITAZ:7:2:3+X'",
-            "HITAZ:7:2:3++++0001'",
-            "HITAZ:7:1:3+A+list++++0::123'",
-            "HITAZ:7:1:3+A+list++++7:::::x'",
-            "HITAZ:7:2:3++++++13'",
-            "HITAZ:7:2:3++++++7:unexpected'",
-            "HITAZ:7:2:3++++++7::@0@'",
-            "HITAZ:7:2:3++++++7::::090000'",
-            "HITAZ:7:2:3++++++7:::20240101:090060'",
-            "HITAZ:7:2:3++++++7:::::IBAN'",
-            "HITAZS:7:1:3+1+4+0'",
-            "HITAZS:7:2:3+1+0+0+1'",
-            "HITAZS:7:3:3+1+0+0'",
-        ] {
-            assert!(parse(wire.as_bytes()).is_err(), "{wire}");
+        /// Requires the matching layout to reject a malformed body.
+        fn rejects<T: DecodePayload>(wire: &[u8]) {
+            assert!(matches!(parse::<T>(wire), Err(DecodeError::Payload(_))));
         }
+        rejects::<Hktaz1>(b"HKTAZ:1:1+20240101'");
+        rejects::<Hktaz2>(b"HKTAZ:1:2+20230229'");
+        rejects::<Hktaz2>(b"HKTAZ:1:2+@0@'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3+X'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++0001'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3+A+list++++0::123'");
+        rejects::<Hitaz1>(b"HITAZ:7:1:3+A+list++++7:::::x'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++13'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:unexpected'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7::@0@'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7::::090000'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::20240101:090060'");
+        rejects::<Hitaz2>(b"HITAZ:7:2:3++++++7:::::IBAN'");
+        rejects::<Hitazs1>(b"HITAZS:7:1:3+1+4+0'");
+        rejects::<Hitazs2>(b"HITAZS:7:2:3+1+0+0+1'");
+        assert!(matches!(
+            parse::<Hitazs2>(b"HITAZS:7:3:3+1+0+0'"),
+            Err(DecodeError::WrongLayout { .. })
+        ));
         let prefix = "HITAZ:7:2:3+++++";
-        assert!(parse(format!("{prefix}{}'", "+0".repeat(999)).as_bytes()).is_ok());
-        assert!(parse(format!("{prefix}{}'", "+0".repeat(1000)).as_bytes()).is_err());
+        assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(999)).as_bytes()).is_ok());
+        assert!(parse::<Hitaz2>(format!("{prefix}{}'", "+0".repeat(1000)).as_bytes()).is_err());
     }
 
     /// Checks redaction and atomic failure after writing the list metadata.
     #[test]
     fn invalid_outgoing_record_rolls_back_the_whole_segment() {
-        let Payload::Report {
-            version,
-            mut report,
-        } = parse(b"HITAZ:7:2:3++++++99::private'").expect("valid report")
-        else {
-            panic!("expected report")
-        };
+        let Hitaz2 { mut report } =
+            parse::<Hitaz2>(b"HITAZ:7:2:3++++++99::private'").expect("valid report");
         assert!(!format!("{report:?}").contains("private"));
         report.records[0].reason = 13;
         let mut out = b"prefix".to_vec();
         assert!(
-            Payload::Report { version, report }
-                .write_to(7, Some(3), &mut MessageWriter::new(&mut out))
+            MessageWriter::new(&mut out)
+                .append_with_reference(Hitaz2::TYPE, 7, Hitaz2::VERSION, Some(3), |s| Hitaz2 {
+                    report
+                }
+                .write(s))
                 .is_err()
         );
         assert_eq!(out, b"prefix");

@@ -9,183 +9,132 @@ pub mod interest;
 
 use codes::{Delivery, Frequency};
 use contact::{Address, AuthorizedPerson};
-use details::{Fee, Loan, Savings, TermDeposit};
+use details::{Fee, Loan, Savings, TermDeposit, Withdrawal};
 use jiff::civil::{Date, Time};
 
 use crate::{
     business::{
-        Error, check_header, reject_binary,
+        Error, reject_binary,
         sal::{Account, Timestamp},
     },
     field::{Amount, CurrencyCode, Decimal},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, WireText},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
 
-/// Verified account information layouts.
-pub const LAYOUTS: &[(&str, u16)] = &[("HIKIF", 4), ("HIKIF", 5), ("HIKIF", 6), ("HIKIF", 7)];
-
-/// Interest schedules and credit limits as specified for the report version.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Rates {
-    /// Original scalar rate fields in version four.
-    Scalar {
-        /// Arranged debit rate.
-        debit: Option<Decimal>,
-        /// Credit interest rate.
-        credit: Option<Decimal>,
-        /// Excess overdraft rate.
-        overdraft: Option<Decimal>,
-        /// Arranged credit line.
-        limit: Option<Amount>,
-    },
-    /// Version five retains a scalar credit rate.
-    Mixed {
-        /// Overdraft rate schedule.
-        overdraft: Option<interest::OverdraftV5>,
-        /// Credit interest rate.
-        credit: Option<Decimal>,
-        /// Debit rate schedule.
-        debit: Option<interest::DebitInterestList>,
-    },
-    /// Separate rate schedules in versions six and seven.
-    Schedules {
-        /// Overdraft rates and thresholds.
-        overdraft: Option<interest::OverdraftList>,
-        /// Credit and bonus interest rates.
-        credit: Option<interest::BonusInterestList>,
-        /// Debit rates and thresholds.
-        debit: Option<interest::DebitInterestList>,
-    },
+/// Scalar rates and arranged credit line.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ScalarRates {
+    /// Arranged debit rate.
+    pub debit: Option<Decimal>,
+    /// Credit interest rate.
+    pub credit: Option<Decimal>,
+    /// Excess overdraft rate.
+    pub overdraft: Option<Decimal>,
+    /// Arranged credit line.
+    pub limit: Option<Amount>,
 }
-
-impl Rates {
-    /// Consumes the version-specific block before the reference account.
-    fn read(v: u16, c: &mut Cursor<'_>) -> Result<Self, Error> {
-        let value = |p: &[String]| Ok(scalar(p)?.parse()?);
-        Ok(match v {
-            4 => Self::Scalar {
-                debit: c.optional(value)?,
-                credit: c.optional(value)?,
-                overdraft: c.optional(value)?,
-                limit: c.optional(amount)?,
-            },
-            5 => Self::Mixed {
-                overdraft: c.optional(interest::OverdraftV5::decode)?,
-                credit: c.optional(value)?,
-                debit: c.optional(interest::DebitInterestList::decode)?,
-            },
-            6 | 7 => Self::Schedules {
-                overdraft: c.optional(interest::OverdraftList::decode)?,
-                credit: c.optional(interest::BonusInterestList::decode)?,
-                debit: c.optional(interest::DebitInterestList::decode)?,
-            },
-            _ => return Err(Error::Unsupported),
+impl ScalarRates {
+    /// Reads the rate block.
+    fn read(c: &mut Cursor<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            debit: c.optional(rate)?,
+            credit: c.optional(rate)?,
+            overdraft: c.optional(rate)?,
+            limit: c.optional(amount)?,
         })
     }
-    /// Appends either the scalar fields or the flattened schedules.
+    /// Writes the rate block.
     fn write(&self, g: &mut Vec<Vec<String>>) {
-        match self {
-            Self::Scalar {
-                debit,
-                credit,
-                overdraft,
-                limit,
-            } => g.extend([
-                field(*debit),
-                field(*credit),
-                field(*overdraft),
-                limit
-                    .as_ref()
-                    .map(|a| vec![a.value.to_string(), a.currency.to_string()])
-                    .unwrap_or_default(),
-            ]),
-            Self::Mixed {
-                overdraft,
-                credit,
-                debit,
-            } => g.extend([
-                overdraft
-                    .as_ref()
-                    .map(interest::OverdraftV5::encode)
-                    .unwrap_or_default(),
-                field(*credit),
-                debit
-                    .as_ref()
-                    .map(interest::DebitInterestList::encode)
-                    .unwrap_or_default(),
-            ]),
-            Self::Schedules {
-                overdraft,
-                credit,
-                debit,
-            } => g.extend([
-                overdraft
-                    .as_ref()
-                    .map(interest::OverdraftList::encode)
-                    .unwrap_or_default(),
-                credit
-                    .as_ref()
-                    .map(interest::BonusInterestList::encode)
-                    .unwrap_or_default(),
-                debit
-                    .as_ref()
-                    .map(interest::DebitInterestList::encode)
-                    .unwrap_or_default(),
-            ]),
-        }
+        g.extend([
+            field(self.debit),
+            field(self.credit),
+            field(self.overdraft),
+            self.limit
+                .as_ref()
+                .map(|a| vec![a.value.to_string(), a.currency.to_string()])
+                .unwrap_or_default(),
+        ]);
     }
 }
-
-/// Contract information for one account.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Body {
-    /// Segment layout version.
-    pub version: u16,
-    /// Account being described.
-    pub account: Account,
-    /// Bank-specific account class within the dictionary's numbered ranges.
-    pub account_type: u8,
-    /// First holder name line.
-    pub holder: String,
-    /// Second holder name line.
-    pub holder_line_2: Option<String>,
-    /// Product description.
-    pub product: Option<String>,
-    /// Account currency.
-    pub currency: Option<CurrencyCode>,
-    /// Account opening date.
-    pub opened: Option<Date>,
-    /// Rates and credit limits in the version's layout.
-    pub rates: Rates,
-    /// Linked settlement account.
-    pub reference_account: Option<Account>,
-    /// Correspondence address.
-    pub address: Option<Address>,
-    /// Statement delivery code.
-    pub delivery: Option<Delivery>,
-    /// Statement frequency code.
-    pub frequency: Option<Frequency>,
-    /// Unstructured additional information (multiline).
-    pub information: Option<String>,
-    /// Informational signatories, preserving the nine positional slots.
-    pub signatories: [Option<AuthorizedPerson>; 9],
-    /// Intended use of the account.
-    pub purpose: Option<String>,
-    /// Effective date and optional time of the report.
-    pub as_of: Option<Timestamp>,
-    /// Savings account contract.
-    pub savings: Option<Savings>,
-    /// Fixed-term deposit contract.
-    pub term_deposit: Option<TermDeposit>,
-    /// Loan contract or guarantee.
-    pub loan: Option<Loan>,
-    /// Groups of charges (version seven).
-    pub fees: Vec<Fee>,
+/// Rate schedules with a scalar credit rate.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MixedRates {
+    /// Overdraft rate schedule.
+    pub overdraft: Option<interest::OverdraftV5>,
+    /// Credit interest rate.
+    pub credit: Option<Decimal>,
+    /// Debit rate schedule.
+    pub debit: Option<interest::DebitInterestList>,
 }
-
+impl MixedRates {
+    /// Reads the rate block.
+    fn read(c: &mut Cursor<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            overdraft: c.optional(interest::OverdraftV5::decode)?,
+            credit: c.optional(rate)?,
+            debit: c.optional(interest::DebitInterestList::decode)?,
+        })
+    }
+    /// Writes the rate block.
+    fn write(&self, g: &mut Vec<Vec<String>>) {
+        g.extend([
+            self.overdraft
+                .as_ref()
+                .map(interest::OverdraftV5::encode)
+                .unwrap_or_default(),
+            field(self.credit),
+            self.debit
+                .as_ref()
+                .map(interest::DebitInterestList::encode)
+                .unwrap_or_default(),
+        ]);
+    }
+}
+/// Overdraft, credit and debit schedules.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RateSchedules {
+    /// Overdraft rates and thresholds.
+    pub overdraft: Option<interest::OverdraftList>,
+    /// Credit and bonus interest rates.
+    pub credit: Option<interest::BonusInterestList>,
+    /// Debit rates and thresholds.
+    pub debit: Option<interest::DebitInterestList>,
+}
+impl RateSchedules {
+    /// Reads the rate block.
+    fn read(c: &mut Cursor<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            overdraft: c.optional(interest::OverdraftList::decode)?,
+            credit: c.optional(interest::BonusInterestList::decode)?,
+            debit: c.optional(interest::DebitInterestList::decode)?,
+        })
+    }
+    /// Writes the rate block.
+    fn write(&self, g: &mut Vec<Vec<String>>) {
+        g.extend([
+            self.overdraft
+                .as_ref()
+                .map(interest::OverdraftList::encode)
+                .unwrap_or_default(),
+            self.credit
+                .as_ref()
+                .map(interest::BonusInterestList::encode)
+                .unwrap_or_default(),
+            self.debit
+                .as_ref()
+                .map(interest::DebitInterestList::encode)
+                .unwrap_or_default(),
+        ]);
+    }
+}
+/// Reads a scalar interest rate.
+fn rate(p: &[String]) -> Result<Decimal, Error> {
+    Ok(scalar(p)?.parse()?)
+}
 /// Consumes positional fields, allowing omission only for optional groups.
 struct Cursor<'a> {
     /// Remaining groups, without the header.
@@ -293,27 +242,71 @@ fn field<T: ToString>(v: Option<T>) -> Vec<String> {
     v.into_iter().map(|x| x.to_string()).collect()
 }
 
-impl Body {
-    /// Decodes a report, validating the exact version and its account-type rules.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        if !LAYOUTS.contains(&(seg.seg_type(), seg.version())) {
-            return Err(Error::Unsupported);
+/// Reads the terminal fee list.
+fn read_fees(groups: &[Vec<String>]) -> Result<Vec<Fee>, Error> {
+    let mut fees = Vec::new();
+    let mut fee_padding = false;
+    for group in groups {
+        if group.is_empty() {
+            fee_padding = true;
+        } else if fee_padding {
+            return Err(Error::Invalid("KIF fee after terminal padding"));
+        } else {
+            fees.push(Fee::decode(group)?);
         }
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
-        reject_binary(seg)?;
-        let groups: Vec<Vec<String>> = (0..)
-            .map_while(|i| seg.deg(i))
-            .map(|g| {
-                g.0.iter()
-                    .map(|de| de.0.iter().copied().map(char::from).collect())
-                    .collect()
-            })
-            .collect();
-        Self::from_groups(seg.version(), &groups)
     }
-    /// Parses positional body fields without trimming interior padding.
-    fn from_groups(version: u16, groups: &[Vec<String>]) -> Result<Self, Error> {
-        let mut c = Cursor { groups };
+    Ok(fees)
+}
+/// Account contract with layout-specific interest and savings fields.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contract<R, S> {
+    /// Account being described.
+    pub account: Account,
+    /// Bank-specific account class within the dictionary's numbered ranges.
+    pub account_type: u8,
+    /// First holder name line.
+    pub holder: String,
+    /// Second holder name line.
+    pub holder_line_2: Option<String>,
+    /// Product description.
+    pub product: Option<String>,
+    /// Account currency.
+    pub currency: Option<CurrencyCode>,
+    /// Account opening date.
+    pub opened: Option<Date>,
+    /// Rates and credit limits in the version's layout.
+    pub rates: R,
+    /// Linked settlement account.
+    pub reference_account: Option<Account>,
+    /// Correspondence address.
+    pub address: Option<Address>,
+    /// Statement delivery code.
+    pub delivery: Option<Delivery>,
+    /// Statement frequency code.
+    pub frequency: Option<Frequency>,
+    /// Unstructured additional information (multiline).
+    pub information: Option<String>,
+    /// Informational signatories, preserving the nine positional slots.
+    pub signatories: [Option<AuthorizedPerson>; 9],
+    /// Intended use of the account.
+    pub purpose: Option<String>,
+    /// Effective date and optional time of the report.
+    pub as_of: Option<Timestamp>,
+    /// Savings account contract.
+    pub savings: Option<S>,
+    /// Fixed-term deposit contract.
+    pub term_deposit: Option<TermDeposit>,
+    /// Loan contract or guarantee.
+    pub loan: Option<Loan>,
+}
+impl<R, S> Contract<R, S> {
+    /// Reads the contract, leaving any terminal fee groups in the cursor.
+    fn read(
+        version: u16,
+        c: &mut Cursor<'_>,
+        rates: impl FnOnce(&mut Cursor<'_>) -> Result<R, Error>,
+        savings: impl FnOnce(&[String]) -> Result<S, Error>,
+    ) -> Result<Self, Error> {
         let account = Account::decode(c.next())?;
         let account_type = number(c.next(), 1, 99)?;
         let holder = text(c.next(), 35, false)?;
@@ -321,7 +314,7 @@ impl Body {
         let product = c.optional(|p| text(p, 30, false))?;
         let currency = c.optional(|p| Ok(scalar(p)?.parse()?))?;
         let opened = c.optional(|p| date(scalar(p)?))?;
-        let rates = Rates::read(version, &mut c)?;
+        let rates = rates(c)?;
         let reference_account = c.optional(Account::decode)?;
         let address = c.optional(Address::decode)?;
         let delivery = c.optional(|p| scalar(p)?.parse())?;
@@ -336,7 +329,7 @@ impl Body {
         }
         let purpose = c.optional(|p| text(p, 30, false))?;
         let as_of = c.optional(timestamp)?;
-        let savings = c.optional(|p| Savings::decode(p, if version == 7 { 2 } else { 1 }))?;
+        let savings = c.optional(savings)?;
         let term_deposit = c.optional(TermDeposit::decode)?;
         let loan = c.optional(Loan::decode)?;
         if (savings.is_some() && !(10..=19).contains(&account_type))
@@ -346,22 +339,7 @@ impl Body {
         {
             return Err(Error::Invalid("KIF account-specific group"));
         }
-        if version != 7 && !c.groups.is_empty() {
-            return Err(Error::Invalid("KIF excess groups"));
-        }
-        let mut fees = Vec::new();
-        let mut fee_padding = false;
-        for group in c.groups {
-            if group.is_empty() {
-                fee_padding = true;
-            } else if fee_padding {
-                return Err(Error::Invalid("KIF fee after terminal padding"));
-            } else {
-                fees.push(Fee::decode(group)?);
-            }
-        }
         Ok(Self {
-            version,
             account,
             account_type,
             holder,
@@ -381,15 +359,16 @@ impl Body {
             savings,
             term_deposit,
             loan,
-            fees,
         })
     }
-    /// Encodes one complete segment after checking representability in the layout.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
-        if !LAYOUTS.contains(&("HIKIF", self.version)) {
-            return Err(Error::Unsupported);
-        }
-        check_header("HIKIF", number, reference)?;
+    /// Collects positional groups including any terminal fees.
+    fn groups(
+        &self,
+        version: u16,
+        rates: impl FnOnce(&R, &mut Vec<Vec<String>>),
+        savings: impl FnOnce(&S) -> Vec<String>,
+        fees: &[Fee],
+    ) -> Vec<Vec<String>> {
         let mut groups = vec![
             self.account.kti_fields(),
             field(Some(self.account_type)),
@@ -399,7 +378,7 @@ impl Body {
             field(self.currency.as_ref()),
             field(self.opened.map(|d| d.strftime("%Y%m%d").to_string())),
         ];
-        self.rates.write(&mut groups);
+        rates(&self.rates, &mut groups);
         groups.extend([
             self.reference_account
                 .as_ref()
@@ -418,7 +397,7 @@ impl Body {
                 .iter()
                 .map(|s| s.as_ref().map(AuthorizedPerson::encode).unwrap_or_default()),
         );
-        let minimum = if self.version == 4 { groups.len() } else { 3 };
+        let minimum = if version == 4 { groups.len() } else { 3 };
         groups.push(field(self.purpose.as_ref()));
         groups.push(
             self.as_of
@@ -430,12 +409,7 @@ impl Body {
                 })
                 .unwrap_or_default(),
         );
-        groups.push(
-            self.savings
-                .as_ref()
-                .map(|s| s.encode(if self.version == 7 { 2 } else { 1 }))
-                .unwrap_or_default(),
-        );
+        groups.push(self.savings.as_ref().map(savings).unwrap_or_default());
         groups.push(
             self.term_deposit
                 .as_ref()
@@ -443,30 +417,89 @@ impl Body {
                 .unwrap_or_default(),
         );
         groups.push(self.loan.as_ref().map(Loan::encode).unwrap_or_default());
-        groups.extend(self.fees.iter().map(Fee::encode));
+        groups.extend(fees.iter().map(Fee::encode));
         while groups.len() > minimum && groups.last().is_some_and(Vec::is_empty) {
             groups.pop();
         }
-        if Self::from_groups(self.version, &groups)? != *self {
-            return Err(Error::Invalid("KIF body not representable"));
-        }
-        let mut bytes = Vec::new();
-        let mut writer = MessageWriter::new(&mut bytes);
-        let mut seg = writer
-            .segment_with_reference(
-                "HIKIF",
-                number,
-                self.version,
-                reference.ok_or(Error::Invalid("KIF reference"))?,
-            )
-            .map_err(|_| Error::Invalid("KIF header"))?;
-        for parts in groups {
-            let mut group = seg.deg();
-            for s in &parts {
-                group.de(WireText::txt_untrimmed(s).map_err(|_| Error::Invalid("KIF text"))?);
-            }
-        }
-        drop(seg);
-        Ok(bytes)
+        groups
     }
 }
+/// Reads Latin-1 text fields without accepting binary framing.
+fn text_groups(seg: &ParsedSegment) -> Result<Vec<Vec<String>>, Error> {
+    reject_binary(seg)?;
+    Ok((0..)
+        .map_while(|i| seg.deg(i))
+        .map(|g| {
+            g.0.iter()
+                .map(|de| de.0.iter().copied().map(char::from).collect())
+                .collect()
+        })
+        .collect())
+}
+
+/// Emits validated positional fields, preserving spaces and empty groups.
+fn write_groups(groups: &[Vec<String>], seg: &mut SegmentWriter) -> Result<(), WriteError> {
+    for parts in groups {
+        let mut group = seg.deg();
+        for s in parts {
+            group.de(WireText::txt_untrimmed(s)?);
+        }
+    }
+    Ok(())
+}
+
+/// Defines a report with layout-specific rates, savings and optional fees.
+macro_rules! report {
+    ($name:ident, $version:literal, $rates:ty, $extra:ty $(, $fees:ident)?) => {
+        #[doc = concat!("Account information report, version ", stringify!($version), ".")]
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name {
+            /// Contract for the reported account.
+            pub contract: Contract<$rates, Savings<$extra>>,
+            $(/// Reported charges.
+            pub $fees: Vec<Fee>,)?
+        }
+        impl DecodePayload for $name {
+            type Error = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                super::check_reference::<Self>(seg)?;
+                Self::from_groups(&text_groups(seg)?)
+            }
+        }
+        impl $name {
+            /// Decodes the positional fields after the header.
+            fn from_groups(groups: &[Vec<String>]) -> Result<Self, Error> {
+                let mut c = Cursor { groups };
+                let contract = Contract::read(
+                    Self::VERSION, &mut c, <$rates>::read, Savings::<$extra>::decode,
+                )?;
+                $(let $fees = read_fees(std::mem::take(&mut c.groups))?;)?
+                if !c.groups.is_empty() {
+                    return Err(Error::Invalid("KIF excess groups"));
+                }
+                Ok(Self { contract, $($fees,)? })
+            }
+        }
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HIKIF";
+            const VERSION: u16 = $version;
+            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                let groups = self.contract.groups(
+                    Self::VERSION, <$rates>::write, Savings::<$extra>::encode,
+                    report!(@fees self $(, $fees)?),
+                );
+                if Self::from_groups(&groups).as_ref() != Ok(self) {
+                    return Err(WriteError::InvalidField("HIKIF body"));
+                }
+                write_groups(&groups, seg)
+            }
+        }
+    };
+    (@fees $s:ident) => { &[] };
+    (@fees $s:ident, $fees:ident) => { &$s.$fees };
+}
+report!(Hikif4, 4, ScalarRates, ());
+report!(Hikif5, 5, MixedRates, ());
+report!(Hikif6, 6, RateSchedules, ());
+report!(Hikif7, 7, RateSchedules, Withdrawal, fees);

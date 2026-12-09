@@ -1,7 +1,7 @@
 //! Formals D.4/D.5 response fixtures (including examples from chapter H).
 
 use finster::{
-    administration::profiles::{CompressionMethod, Hikpv, Hishv, SecurityMethod, Supported},
+    administration::profiles::{CompressionMethod, Hikpv1, Hishv3, SecurityMethod, Supported},
     parse_message,
     wire::{ParsedSegment, writer::MessageWriter},
 };
@@ -28,7 +28,7 @@ fn security_offers_match_wire_and_model() {
     for (wire, expected) in [
         (
             b"HISHV:5:3:7+N+RDH:3'".as_slice(),
-            Hishv {
+            Hishv3 {
                 reference: 7,
                 mixing_allowed: false,
                 methods: vec![group(SecurityMethod::Rdh, &[3])],
@@ -36,7 +36,7 @@ fn security_offers_match_wire_and_model() {
         ),
         (
             b"HISHV:5:3:4+J+DDV:1+RAH:7:9:10+PIN:2'",
-            Hishv {
+            Hishv3 {
                 reference: 4,
                 mixing_allowed: true,
                 methods: vec![
@@ -48,7 +48,9 @@ fn security_offers_match_wire_and_model() {
         ),
     ] {
         assert_eq!(
-            Hishv::decode(&segment(wire)).expect("security offers"),
+            segment(wire)
+                .decode_as::<Hishv3>()
+                .expect("security offers"),
             expected
         );
         let mut bytes = Vec::new();
@@ -75,12 +77,14 @@ fn compression_offers_match_wire_and_model() {
             ],
         ),
     ] {
-        let expected = Hikpv {
+        let expected = Hikpv1 {
             reference: 7,
             methods,
         };
         assert_eq!(
-            Hikpv::decode(&segment(wire)).expect("compression offers"),
+            segment(wire)
+                .decode_as::<Hikpv1>()
+                .expect("compression offers"),
             expected
         );
         let mut bytes = Vec::new();
@@ -111,7 +115,10 @@ fn rejects_invalid_wire_offers() {
         "HISHV:5:3:7+N+@3@RDH:3'",
         "HISHV:5:3:7+N+RDH:@1@3'",
     ] {
-        assert!(Hishv::decode(&segment(wire.as_bytes())).is_err(), "{wire}");
+        assert!(
+            segment(wire.as_bytes()).decode_as::<Hishv3>().is_err(),
+            "{wire}"
+        );
     }
     for wire in [
         "HIKPV:6:2:7+0:0'",
@@ -124,7 +131,10 @@ fn rejects_invalid_wire_offers() {
         "HIKPV:6:1:7+6:@1@1'",
         "HIKPV:6:1:7+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0+0:0'",
     ] {
-        assert!(Hikpv::decode(&segment(wire.as_bytes())).is_err(), "{wire}");
+        assert!(
+            segment(wire.as_bytes()).decode_as::<Hikpv1>().is_err(),
+            "{wire}"
+        );
     }
 }
 
@@ -133,13 +143,13 @@ fn rejects_invalid_wire_offers() {
 fn invalid_models_leave_writer_unchanged() {
     let mut bytes = b"prefix".to_vec();
     let mut out = MessageWriter::new(&mut bytes);
-    let security = Hishv {
+    let security = Hishv3 {
         reference: 4,
         mixing_allowed: false,
         methods: vec![group(SecurityMethod::Rdh, &[])],
     };
     assert!(security.encode(&mut out, 1).is_err());
-    let compression = Hikpv {
+    let compression = Hikpv1 {
         reference: 4,
         methods: vec![group(CompressionMethod::Deflate, &[1000])],
     };

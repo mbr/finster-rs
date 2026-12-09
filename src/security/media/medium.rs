@@ -63,11 +63,7 @@ const WIDTH: [usize; 25] = [
 ];
 
 /// Reads one flattened list entry; optional trailing elements may be absent.
-pub(super) fn decode(s: &ParsedSegment, g: usize) -> Result<Medium, SecurityError> {
-    let version = s.version();
-    if !(1..=5).contains(&version) {
-        return Err(SecurityError::Unsupported);
-    }
+pub(super) fn decode(s: &ParsedSegment, g: usize, version: u16) -> Result<Medium, SecurityError> {
     let mut count = 0;
     let positions = SINCE.map(|first| {
         (first <= version).then(|| {
@@ -152,7 +148,7 @@ impl Medium {
             3 => "GLMS",
             4 => "AGLMS",
             5 => "AGLMSB",
-            _ => return Err(SecurityError::Unsupported),
+            _ => return Err(SecurityError::Field("media version")),
         };
         let generator = self.class == 'G';
         let mobile = self.class == 'M';
@@ -248,12 +244,16 @@ impl Medium {
     }
 
     /// Checks the context-free version, class, format and presence constraints.
-    pub fn validate(&self, version: u16) -> Result<(), SecurityError> {
+    pub(super) fn validate(&self, version: u16) -> Result<(), SecurityError> {
         self.fields(version).map(|_| ())
     }
 
     /// Writes a validated medium, omitting only trailing unoccupied slots.
-    pub fn write(&self, version: u16, group: &mut DegWriter<'_>) -> Result<(), SecurityError> {
+    pub(super) fn write(
+        &self,
+        version: u16,
+        group: &mut DegWriter<'_>,
+    ) -> Result<(), SecurityError> {
         let fields = self.fields(version)?;
         let end = fields
             .iter()

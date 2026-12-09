@@ -5,16 +5,14 @@
 //! by `;`, so a bare `J` or `N` cannot also be a list item.
 
 use crate::{
-    business::{Error, check_header, reject_binary},
+    business::{Error, check_reference, reject_binary},
     field::job::JobParameters,
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment, RawDe,
-        writer::{MessageWriter, WireText},
+        writer::{SegmentWriter, WireText, WriteError},
     },
 };
-
-/// Verified mailbox parameter layouts.
-pub const LAYOUTS: &[(&str, u16)] = &[("HIPKSS", 1)];
 
 /// A bank-defined contact method or subject area.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,7 +25,7 @@ pub struct Choice {
 
 /// Bank parameters for sending a mailbox message.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Body {
+pub struct Hipkss1 {
     /// Per-job bank parameters.
     pub job: JobParameters,
     /// Whether a contact method may be specified.
@@ -104,13 +102,11 @@ fn list_size(n: usize) -> Result<(), Error> {
         .ok_or(Error::Invalid("mailbox choice count"))
 }
 
-impl Body {
-    /// Reads the versioned segment and rejects missing or ambiguous boundaries.
-    pub fn decode(seg: &ParsedSegment) -> Result<Self, Error> {
-        if !LAYOUTS.contains(&(seg.seg_type(), seg.version())) {
-            return Err(Error::Unsupported);
-        }
-        check_header(seg.seg_type(), seg.seg_num(), seg.reference())?;
+impl DecodePayload for Hipkss1 {
+    type Error = Error;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
+        check_reference::<Self>(seg)?;
         reject_binary(seg)?;
         let Some([contact, structured, rest @ ..]) = seg.deg(3).map(|d| d.0.as_slice()) else {
             return Err(Error::Invalid("missing mailbox parameters"));
@@ -137,21 +133,14 @@ impl Body {
             subject_areas: list(&rest[at + 1..])?,
         })
     }
+}
 
-    /// Writes a complete parameter segment referring to the customer request.
-    pub fn encode(&self, number: u16, reference: Option<u16>) -> Result<Vec<u8>, Error> {
-        check_header("HIPKSS", number, reference)?;
-        let mut bytes = Vec::new();
-        let mut writer = MessageWriter::new(&mut bytes);
-        let mut seg = writer
-            .segment_with_reference(
-                "HIPKSS",
-                number,
-                1,
-                reference.ok_or(Error::Invalid("missing reference"))?,
-            )
-            .map_err(|_| Error::Invalid("mailbox header"))?;
-        self.job.write(&mut seg);
+impl SegmentPayload for Hipkss1 {
+    const TYPE: &'static str = "HIPKSS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.job.write(seg);
         let mut group = seg.deg();
         let yn = |b| if b { b"J".as_slice() } else { b"N".as_slice() };
         group.de(yn(self.permits_contact_method));
@@ -160,14 +149,15 @@ impl Body {
             (self.permits_subject_area, &self.subject_areas),
         ] {
             group.de(yn(flag));
-            list_size(list.len())?;
+            list_size(list.len()).map_err(|_| WriteError::InvalidField("mailbox choice count"))?;
             for choice in list {
-                choice.validate()?;
+                choice
+                    .validate()
+                    .map_err(|_| WriteError::InvalidField("mailbox choice"))?;
                 let text = format!("{};{}", choice.index, choice.label);
-                group.de(WireText::an(&text).map_err(|_| Error::Invalid("mailbox choice text"))?);
+                group.de(WireText::an(&text)?);
             }
         }
-        drop(seg);
-        Ok(bytes)
+        Ok(())
     }
 }

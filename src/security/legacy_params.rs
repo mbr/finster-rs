@@ -5,9 +5,10 @@ use self::fields::{An, Codec, Flag, Input, Mode, Num, Opt, Output, ZeroOrTwo};
 use crate::{
     field::job::JobParameters,
     security::{SecurityError, groups, read_job},
+    segments::{DecodePayload, SegmentPayload},
     wire::{
         ParsedSegment,
-        writer::{MessageWriter, WriteError},
+        writer::{SegmentWriter, WriteError},
     },
 };
 
@@ -214,62 +215,9 @@ block! {
     }
 }
 
-/// Version-specific method list within the single parameter group.
-#[derive(Clone, Eq, PartialEq)]
-pub enum Methods {
-    /// Includes the retired HITAN bank signature option.
-    V1 {
-        /// Bank response signature profile.
-        signature: u16,
-        /// Advertised methods.
-        methods: Vec<Method1>,
-    },
-    /// Second archived schema.
-    V2(Vec<Method2>),
-    /// Third archived schema.
-    V3(Vec<Method3>),
-    /// Fourth archived schema.
-    V4(Vec<Method4>),
-    /// Fifth archived schema.
-    V5(Vec<Method5>),
-}
-/// A decoded archive parameter segment.
-#[derive(Clone, Eq, PartialEq)]
-pub enum LegacyParams {
-    /// Two-step TAN method parameters.
-    Hitans {
-        /// Shared business parameter limits.
-        header: JobParameters,
-        /// Bank-wide method options.
-        options: Options,
-        /// Version-specific parameters.
-        methods: Methods,
-    },
-}
-
-impl Methods {
-    /// Checks the process-1 hash and synchronous submission requirements.
-    fn validate_process(&self, options: &Options) -> Result<(), SecurityError> {
-        let valid = |id: &Identification, synchronous: bool| {
-            id.process != 1 || (options.order_hash != 0 && synchronous)
-        };
-        let ok = match self {
-            Self::V1 { methods, .. } => methods
-                .iter()
-                .all(|m| valid(&m.id, !m.deferred) && (!m.deferred || m.lists.multiple_tans)),
-            Self::V2(ms) => ms.iter().all(|m| valid(&m.id, m.policy.dialog == 4)),
-            Self::V3(ms) => ms
-                .iter()
-                .all(|m| valid(&m.base.id, m.base.policy.dialog == 4)),
-            Self::V4(ms) => ms.iter().all(|m| valid(&m.id, m.policy.dialog == 4)),
-            Self::V5(ms) => ms.iter().all(|m| valid(&m.id, m.policy.dialog == 4)),
-        };
-        if ok {
-            Ok(())
-        } else {
-            Err(SecurityError::Field("TAN process options"))
-        }
-    }
+/// Checks the process-1 hash and synchronous submission requirements.
+fn valid(id: &Identification, options: &Options, synchronous: bool) -> bool {
+    id.process != 1 || (options.order_hash != 0 && synchronous)
 }
 
 /// Reads consecutive nested method records without allocating from wire counts.
@@ -286,44 +234,6 @@ fn methods<C: Codec>(i: &mut Input, len: usize) -> Result<Vec<C::Value>, Securit
     }
     Ok(list)
 }
-/// Decodes the archived HITANS segment versions, not their order or response.
-pub fn decode(s: &ParsedSegment) -> Result<LegacyParams, SecurityError> {
-    if s.seg_type() != "HITANS" || !(1..=5).contains(&s.version()) {
-        return Err(SecurityError::Unsupported);
-    }
-    if s.reference().is_none() {
-        return Err(SecurityError::Field("segment reference"));
-    }
-    groups(s, 4, 4)?;
-    let header = read_job(s)?;
-    let len = s
-        .deg(3)
-        .ok_or(SecurityError::Field("method parameters"))?
-        .0
-        .len();
-    let mut i = Input {
-        segment: s,
-        index: 0,
-    };
-    let options = Options::read(&mut i)?;
-    let methods = match s.version() {
-        1 => Methods::V1 {
-            signature: ZeroOrTwo::read(&mut i)?,
-            methods: methods::<Method1>(&mut i, len)?,
-        },
-        2 => Methods::V2(methods::<Method2>(&mut i, len)?),
-        3 => Methods::V3(methods::<Method3>(&mut i, len)?),
-        4 => Methods::V4(methods::<Method4>(&mut i, len)?),
-        5 => Methods::V5(methods::<Method5>(&mut i, len)?),
-        _ => return Err(SecurityError::Unsupported),
-    };
-    methods.validate_process(&options)?;
-    Ok(LegacyParams::Hitans {
-        header,
-        options,
-        methods,
-    })
-}
 /// Writes a bounded list of method records into the same group.
 fn write_list<C: Codec>(list: &[C::Value], out: &mut Output) -> Result<(), WriteError> {
     if !(1..=98).contains(&list.len()) {
@@ -334,46 +244,95 @@ fn write_list<C: Codec>(list: &[C::Value], out: &mut Output) -> Result<(), Write
     }
     Ok(())
 }
-impl LegacyParams {
-    /// Writes a bank parameter segment referencing the `HKVVB` request.
-    pub fn write(
-        &self,
-        w: &mut MessageWriter<'_>,
-        number: u16,
-        reference: Option<u16>,
-    ) -> Result<(), SecurityError> {
-        let Self::Hitans {
-            header,
-            options,
-            methods,
-        } = self;
-        let reference = reference.ok_or(SecurityError::Field("segment reference"))?;
-        methods.validate_process(options)?;
-        let version = match methods {
-            Methods::V1 { .. } => 1,
-            Methods::V2(_) => 2,
-            Methods::V3(_) => 3,
-            Methods::V4(_) => 4,
-            Methods::V5(_) => 5,
-        };
-        w.append_with_reference("HITANS", number, version, Some(reference), |s| {
-            header.write(s);
-            let mut out = Output {
-                group: &mut s.deg(),
-                empty: 0,
-            };
-            Options::write(options, &mut out)?;
-            match methods {
-                Methods::V1 { signature, methods } => {
-                    ZeroOrTwo::write(signature, &mut out)?;
-                    write_list::<Method1>(methods, &mut out)
+/// Defines a parameter segment with its version-specific method layout.
+macro_rules! payload {
+    ($name:ident, $version:literal, $method:ident, |$m:ident, $o:ident| $valid:expr $(, $signature:ident)?) => {
+        #[doc = concat!("Archived `HITANS` version ", stringify!($version), " parameters.")]
+        #[derive(Clone, Eq, PartialEq)]
+        pub struct $name {
+            /// Shared business parameter limits.
+            pub header: JobParameters,
+            /// Bank-wide method options.
+            pub options: Options,
+            $(/// Bank response signature profile.
+            pub $signature: u16,)?
+            /// Advertised methods.
+            pub methods: Vec<$method>,
+        }
+
+        impl DecodePayload for $name {
+            type Error = SecurityError;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+                if s.reference().is_none() {
+                    return Err(SecurityError::Field("segment reference"));
                 }
-                Methods::V2(m) => write_list::<Method2>(m, &mut out),
-                Methods::V3(m) => write_list::<Method3>(m, &mut out),
-                Methods::V4(m) => write_list::<Method4>(m, &mut out),
-                Methods::V5(m) => write_list::<Method5>(m, &mut out),
+                groups(s, 4, 4)?;
+                let len = s.deg(3).ok_or(SecurityError::Field("method parameters"))?.0.len();
+                let mut i = Input { segment: s, index: 0 };
+                let body = Self {
+                    header: read_job(s)?,
+                    options: Options::read(&mut i)?,
+                    $($signature: ZeroOrTwo::read(&mut i)?,)?
+                    methods: methods::<$method>(&mut i, len)?,
+                };
+                if !body.valid_process() {
+                    return Err(SecurityError::Field("TAN process options"));
+                }
+                Ok(body)
             }
-        })?;
-        Ok(())
-    }
+        }
+
+        impl $name {
+            /// Checks cross-field process constraints for every advertisement.
+            fn valid_process(&self) -> bool {
+                let $o = &self.options;
+                self.methods.iter().all(|$m| $valid)
+            }
+        }
+
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HITANS";
+            const VERSION: u16 = $version;
+
+            fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+                if !self.valid_process() {
+                    return Err(WriteError::InvalidField("TAN process options"));
+                }
+                self.header.write(seg);
+                let mut out = Output { group: &mut seg.deg(), empty: 0 };
+                Options::write(&self.options, &mut out)?;
+                $(ZeroOrTwo::write(&self.$signature, &mut out)?;)?
+                write_list::<$method>(&self.methods, &mut out)
+            }
+        }
+    };
 }
+
+payload!(
+    Hitans1,
+    1,
+    Method1,
+    |m, o| valid(&m.id, o, !m.deferred) && (!m.deferred || m.lists.multiple_tans),
+    signature
+);
+payload!(Hitans2, 2, Method2, |m, o| valid(
+    &m.id,
+    o,
+    m.policy.dialog == 4
+));
+payload!(Hitans3, 3, Method3, |m, o| valid(
+    &m.base.id,
+    o,
+    m.base.policy.dialog == 4
+));
+payload!(Hitans4, 4, Method4, |m, o| valid(
+    &m.id,
+    o,
+    m.policy.dialog == 4
+));
+payload!(Hitans5, 5, Method5, |m, o| valid(
+    &m.id,
+    o,
+    m.policy.dialog == 4
+));
