@@ -5,6 +5,7 @@ pub mod balance;
 pub mod capabilities;
 mod confirmation;
 mod pages;
+pub mod payments;
 mod session;
 #[cfg(test)]
 mod session_tests;
