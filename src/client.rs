@@ -5,6 +5,7 @@ pub mod balance;
 pub mod capabilities;
 mod confirmation;
 pub mod debits;
+pub mod investments;
 mod pages;
 pub mod payments;
 mod session;
