@@ -9,6 +9,7 @@ pub mod field;
 pub mod schema;
 pub mod security;
 pub mod segments;
+pub mod serde;
 pub mod wire;
 
 /// Registered FinTS product ID from libfintx.

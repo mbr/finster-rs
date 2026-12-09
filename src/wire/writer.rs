@@ -135,7 +135,7 @@ fn write_escaped_byte(b: u8, out: &mut Vec<u8>) {
 }
 
 /// Writes bytes with `@NNN@` binary prefix (no escaping).
-pub(super) fn write_binary(data: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn write_binary(data: &[u8], out: &mut Vec<u8>) {
     out.push(b'@');
     let mut buf = itoa::Buffer::new();
     out.extend_from_slice(buf.format(data.len()).as_bytes());
