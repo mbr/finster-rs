@@ -7,6 +7,7 @@ pub mod dialog;
 pub mod field;
 pub mod segments;
 pub mod serde;
+pub mod transport;
 pub mod wire;
 
 /// Registered FinTS product ID from libfintx.
