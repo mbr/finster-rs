@@ -18,7 +18,7 @@ use crate::{
         sal::{Account, Timestamp},
     },
     field::{Amount, CurrencyCode, Decimal},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -459,14 +459,6 @@ macro_rules! report {
             $(/// Reported charges.
             pub $fees: Vec<Fee>,)?
         }
-        impl DecodePayload for $name {
-            type Error = Error;
-
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
-                super::check_reference::<Self>(seg)?;
-                Self::from_groups(&text_groups(seg)?)
-            }
-        }
         impl $name {
             /// Decodes the positional fields after the header.
             fn from_groups(groups: &[Vec<String>]) -> Result<Self, Error> {
@@ -484,6 +476,13 @@ macro_rules! report {
         impl SegmentPayload for $name {
             const TYPE: &'static str = "HIKIF";
             const VERSION: u16 = $version;
+            type DecodeError = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+                super::check_reference::<Self>(seg)?;
+                Self::from_groups(&text_groups(seg)?)
+            }
+
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 let groups = self.contract.groups(
                     Self::VERSION, <$rates>::write, Savings::<$extra>::encode,

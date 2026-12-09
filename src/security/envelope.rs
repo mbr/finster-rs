@@ -13,7 +13,7 @@ use self::{
 };
 use crate::{
     security::{SecurityError, binary, groups, shape, text},
-    segments::{DecodePayload, SegmentPayload, hnsha::UserSignature, shared::control_reference},
+    segments::{SegmentPayload, hnsha::UserSignature, shared::control_reference},
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -118,10 +118,12 @@ fn header(s: &ParsedSegment, position: Option<u16>) -> Result<(), SecurityError>
     Ok(())
 }
 
-impl DecodePayload for Hnsha2 {
-    type Error = SecurityError;
+impl SegmentPayload for Hnsha2 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HNSHA";
+    const VERSION: u16 = 2;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         header(s, None)?;
         groups(s, 1, 3)?;
         shape(s, 0, 1, 1)?;
@@ -147,11 +149,6 @@ impl DecodePayload for Hnsha2 {
             authentication,
         })
     }
-}
-
-impl SegmentPayload for Hnsha2 {
-    const TYPE: &'static str = "HNSHA";
-    const VERSION: u16 = 2;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         seg.deg().de(control_reference(&self.control_reference)?);
@@ -172,10 +169,12 @@ impl SegmentPayload for Hnsha2 {
     }
 }
 
-impl DecodePayload for Hnvsd1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hnvsd1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HNVSD";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         header(s, Some(999))?;
         groups(s, 1, 1)?;
         shape(s, 0, 1, 1)?;
@@ -183,11 +182,6 @@ impl DecodePayload for Hnvsd1 {
             data: Secret::new(binary(s, 0, 0, MAX_BINARY_LENGTH)?.to_vec()),
         })
     }
-}
-
-impl SegmentPayload for Hnvsd1 {
-    const TYPE: &'static str = "HNVSD";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if !(1..=MAX_BINARY_LENGTH).contains(&self.data.reveal().len()) {

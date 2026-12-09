@@ -9,7 +9,7 @@ use sec::Secret;
 use super::{SecurityError, binary, groups, number, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -437,22 +437,6 @@ impl KeyBody<'_> {
         Ok(())
     }
 }
-impl DecodePayload for Hkisa3 {
-    type Error = SecurityError;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        reference(s, false)?;
-        groups(s, 4, 5)?;
-        let name = key_name(s, false, 124)?;
-        let value = Self {
-            profile: profile(s)?,
-            name,
-            certificate: certificate(s, 4)?,
-        };
-        value.body().validate()?;
-        Ok(value)
-    }
-}
 impl Hkisa3 {
     /// Borrows the fields used by the shared wire layout.
     fn body(&self) -> KeyBody<'_> {
@@ -466,27 +450,25 @@ impl Hkisa3 {
     }
 }
 impl SegmentPayload for Hkisa3 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKISA";
     const VERSION: u16 = 3;
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 124)
-    }
-}
-impl DecodePayload for Hksak3 {
-    type Error = SecurityError;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, false)?;
-        groups(s, 5, 6)?;
-        let name = key_name(s, false, 112)?;
+        groups(s, 4, 5)?;
+        let name = key_name(s, false, 124)?;
         let value = Self {
             profile: profile(s)?,
-            key: public_key(s, 4, name.kind)?,
             name,
-            certificate: certificate(s, 5)?,
+            certificate: certificate(s, 4)?,
         };
         value.body().validate()?;
         Ok(value)
+    }
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 124)
     }
 }
 impl Hksak3 {
@@ -502,27 +484,26 @@ impl Hksak3 {
     }
 }
 impl SegmentPayload for Hksak3 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKSAK";
     const VERSION: u16 = 3;
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 112)
-    }
-}
-impl DecodePayload for Hiisa3 {
-    type Error = SecurityError;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        reference(s, true)?;
-        groups(s, 6, 7)?;
-        let name = key_name(s, true, 224)?;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        reference(s, false)?;
+        groups(s, 5, 6)?;
+        let name = key_name(s, false, 112)?;
         let value = Self {
-            reply: reply(s)?,
-            key: public_key(s, 5, name.kind)?,
+            profile: profile(s)?,
+            key: public_key(s, 4, name.kind)?,
             name,
-            certificate: certificate(s, 6)?,
+            certificate: certificate(s, 5)?,
         };
         value.body().validate()?;
         Ok(value)
+    }
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 112)
     }
 }
 impl Hiisa3 {
@@ -538,28 +519,26 @@ impl Hiisa3 {
     }
 }
 impl SegmentPayload for Hiisa3 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIISA";
     const VERSION: u16 = 3;
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 224)
-    }
-}
-impl DecodePayload for Hkssp3 {
-    type Error = SecurityError;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        reference(s, false)?;
-        groups(s, 5, 7)?;
-        let name = key_name(s, false, 130)?;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        reference(s, true)?;
+        groups(s, 6, 7)?;
+        let name = key_name(s, true, 224)?;
         let value = Self {
-            profile: profile(s)?,
-            reason: scalar(s, 4, 3)?,
-            effective: effective(s)?,
+            reply: reply(s)?,
+            key: public_key(s, 5, name.kind)?,
             name,
             certificate: certificate(s, 6)?,
         };
         value.body().validate()?;
         Ok(value)
+    }
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 224)
     }
 }
 impl Hkssp3 {
@@ -575,28 +554,27 @@ impl Hkssp3 {
     }
 }
 impl SegmentPayload for Hkssp3 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HKSSP";
     const VERSION: u16 = 3;
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.body().write(s, 130)
-    }
-}
-impl DecodePayload for Hissp3 {
-    type Error = SecurityError;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        reference(s, true)?;
-        groups(s, 7, 8)?;
-        let name = key_name(s, true, 231)?;
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        reference(s, false)?;
+        groups(s, 5, 7)?;
+        let name = key_name(s, false, 130)?;
         let value = Self {
-            reply: reply(s)?,
-            reason: scalar(s, 5, 3)?,
-            effective: timestamp(s, 6)?,
+            profile: profile(s)?,
+            reason: scalar(s, 4, 3)?,
+            effective: effective(s)?,
             name,
-            certificate: certificate(s, 7)?,
+            certificate: certificate(s, 6)?,
         };
         value.body().validate()?;
         Ok(value)
+    }
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.body().write(s, 130)
     }
 }
 impl Hissp3 {
@@ -612,8 +590,25 @@ impl Hissp3 {
     }
 }
 impl SegmentPayload for Hissp3 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HISSP";
     const VERSION: u16 = 3;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        reference(s, true)?;
+        groups(s, 7, 8)?;
+        let name = key_name(s, true, 231)?;
+        let value = Self {
+            reply: reply(s)?,
+            reason: scalar(s, 5, 3)?,
+            effective: timestamp(s, 6)?,
+            name,
+            certificate: certificate(s, 7)?,
+        };
+        value.body().validate()?;
+        Ok(value)
+    }
+
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         self.body().write(s, 231)
     }

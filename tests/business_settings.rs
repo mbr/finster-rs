@@ -7,7 +7,7 @@ use finster::{
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::ParsedSegment,
 };
 
@@ -36,7 +36,7 @@ fn turnover_layouts_decode_and_write_exact_fields() {
         permits_all_accounts: true,
     };
     /// Checks the concrete parameter body against its literal fixture.
-    fn check<T: DecodePayload<Error = Error> + std::fmt::Debug + PartialEq>(
+    fn check<T: SegmentPayload<DecodeError = Error> + std::fmt::Debug + PartialEq>(
         bytes: &[u8],
         expected: T,
     ) {

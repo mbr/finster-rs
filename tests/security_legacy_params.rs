@@ -7,7 +7,7 @@ use finster::{
         SecurityError,
         legacy_params::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5},
     },
-    segments::{DecodeError, DecodePayload, SegmentPayload},
+    segments::{DecodeError, SegmentPayload},
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -46,7 +46,7 @@ fn encode<T: SegmentPayload>(body: &T) -> Result<Vec<u8>, WriteError> {
 }
 
 /// Checks that a layout accepts only its own referenced header and wire image.
-fn fixture<T: DecodePayload<Error = SecurityError>>(wire: &str) -> T {
+fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(wire: &str) -> T {
     for wrong in [
         wire.replace("HITANS", "HITAN"),
         wire.replacen(&format!(":7:{}:", T::VERSION), ":7:6:", 1),
@@ -101,7 +101,7 @@ fn archived_layouts_match_independent_wire_images() {
 }
 
 /// Checks schema rejection after successful wire framing.
-fn rejects<T: DecodePayload<Error = SecurityError>>(wires: &[String]) {
+fn rejects<T: SegmentPayload<DecodeError = SecurityError>>(wires: &[String]) {
     for wire in wires {
         assert!(
             matches!(

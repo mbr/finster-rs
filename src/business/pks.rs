@@ -7,7 +7,7 @@
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe,
         writer::{SegmentWriter, WireText, WriteError},
@@ -102,8 +102,10 @@ fn list_size(n: usize) -> Result<(), Error> {
         .ok_or(Error::Invalid("mailbox choice count"))
 }
 
-impl DecodePayload for Hipkss1 {
-    type Error = Error;
+impl SegmentPayload for Hipkss1 {
+    const TYPE: &'static str = "HIPKSS";
+    const VERSION: u16 = 1;
+    type DecodeError = Error;
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
         check_reference::<Self>(seg)?;
@@ -133,11 +135,6 @@ impl DecodePayload for Hipkss1 {
             subject_areas: list(&rest[at + 1..])?,
         })
     }
-}
-
-impl SegmentPayload for Hipkss1 {
-    const TYPE: &'static str = "HIPKSS";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.job.write(seg);

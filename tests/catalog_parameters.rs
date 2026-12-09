@@ -7,11 +7,11 @@ use finster::{
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
 };
 
 /// Parses a fixture and checks its header against the requested layout.
-fn decode<T: DecodePayload<Error = CatalogError>>(
+fn decode<T: SegmentPayload<DecodeError = CatalogError>>(
     wire: &[u8],
 ) -> Result<T, DecodeError<CatalogError>> {
     parse_message(wire).expect("valid wire grammar")[0].decode_as::<T>()
@@ -34,7 +34,7 @@ fn decodes_formals_example_with_reference() {
 type Encoder<T> = fn(&T, u16, Option<u16>) -> Result<Vec<u8>, CatalogError>;
 
 /// Verifies a four-row HKVVB-referenced GV table against its concrete codec.
-fn check_layout<T: DecodePayload<Error = CatalogError>>(key: &str, encode: Encoder<T>) {
+fn check_layout<T: SegmentPayload<DecodeError = CatalogError>>(key: &str, encode: Encoder<T>) {
     let (id, version) = key.split_at(6);
     let body = format!("{id}:1:{version}:2+999+3+4");
     let wire = format!("{body}'");

@@ -9,12 +9,12 @@ use finster::{
             Hkmtb2, Hkmtf1, Hkmtf2, Hkmtr1, Hkmtr2, Hkmts1, Hkmts2, Hktml1,
         },
     },
-    segments::{DecodePayload, Segment},
+    segments::{Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
 /// Decodes a single hand-built segment and checks its exact serialization.
-fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
+fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("single segment expected")
@@ -45,7 +45,7 @@ fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
 }
 
 /// Checks that a syntactically valid segment is rejected by its typed decoder.
-fn reject<T: DecodePayload>(wire: &[u8]) {
+fn reject<T: SegmentPayload>(wire: &[u8]) {
     let segments = parse_message(wire).expect("valid wire syntax");
     assert!(segments[0].decode_as::<T>().is_err(), "accepted {wire:?}");
 }
@@ -126,7 +126,7 @@ fn rejects_malformed_segments() {
 }
 
 /// Checks inclusive limits on unescaped wire octets for secret fields.
-fn limit<T: DecodePayload<Error = SecurityError>>(
+fn limit<T: SegmentPayload<DecodeError = SecurityError>>(
     prefix: &[u8],
     octet: u8,
     count: usize,

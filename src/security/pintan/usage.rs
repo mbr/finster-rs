@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     security::{SecurityError, groups, number, read_job, shape},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -256,29 +256,28 @@ impl Report {
     }
 }
 
-impl DecodePayload for Hktaz1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hktaz1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKTAZ";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference::<Self>(s)?;
         groups(s, 0, 0)?;
         Ok(Self)
     }
-}
-
-impl SegmentPayload for Hktaz1 {
-    const TYPE: &'static str = "HKTAZ";
-    const VERSION: u16 = 1;
 
     fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
         Ok(())
     }
 }
 
-impl DecodePayload for Hktaz2 {
-    type Error = SecurityError;
+impl SegmentPayload for Hktaz2 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKTAZ";
+    const VERSION: u16 = 2;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference::<Self>(s)?;
         groups(s, 0, 2)?;
         for g in 0..2 {
@@ -291,11 +290,6 @@ impl DecodePayload for Hktaz2 {
             until: date(optional(s, 1, 0, 8)?)?,
         })
     }
-}
-
-impl SegmentPayload for Hktaz2 {
-    const TYPE: &'static str = "HKTAZ";
-    const VERSION: u16 = 2;
 
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         let from = format_date(self.from)?;
@@ -341,20 +335,17 @@ impl Report {
 /// Implements the report codecs with version-specific field validation.
 macro_rules! report_codec {
     ($name:ident, $v:literal) => {
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITAZ";
+            const VERSION: u16 = $v;
 
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 Ok(Self {
                     report: Report::decode(s, Self::VERSION)?,
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HITAZ";
-            const VERSION: u16 = $v;
 
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.report.write(Self::VERSION, seg)
@@ -369,21 +360,18 @@ report_codec!(Hitaz2, 2);
 /// Implements the parameter codec for each supported TAN usage order.
 macro_rules! parameter_codec {
     ($name:ident, $v:literal) => {
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITAZS";
+            const VERSION: u16 = $v;
 
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 groups(s, 3, 3)?;
                 Ok(Self {
                     header: read_job(s)?,
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HITAZS";
-            const VERSION: u16 = $v;
 
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.header.write(seg);
@@ -409,17 +397,17 @@ mod tests {
         },
         parse_message,
         security::SecurityError,
-        segments::{DecodeError, DecodePayload, Segment, SegmentPayload},
+        segments::{DecodeError, Segment, SegmentPayload},
         wire::writer::MessageWriter,
     };
 
     /// Decodes an independently supplied wire segment, retaining its framing.
-    fn parse<T: DecodePayload>(wire: &[u8]) -> Result<T, DecodeError<T::Error>> {
+    fn parse<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError<T::DecodeError>> {
         parse_message(wire).expect("valid lexical fixture")[0].decode_as::<T>()
     }
 
     /// Checks encoding and decoding against independent expectations.
-    fn fixture<T: DecodePayload<Error = SecurityError> + std::fmt::Debug + PartialEq>(
+    fn fixture<T: SegmentPayload<DecodeError = SecurityError> + std::fmt::Debug + PartialEq>(
         value: T,
         wire: &[u8],
         reference: Option<u16>,
@@ -539,7 +527,7 @@ mod tests {
     #[test]
     fn rejects_version_mismatches_malformed_fields_and_extra_repetitions() {
         /// Requires the matching layout to reject a malformed body.
-        fn rejects<T: DecodePayload>(wire: &[u8]) {
+        fn rejects<T: SegmentPayload>(wire: &[u8]) {
             assert!(matches!(parse::<T>(wire), Err(DecodeError::Payload(_))));
         }
         rejects::<Hktaz1>(b"HKTAZ:1:1+20240101'");

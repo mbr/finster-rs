@@ -4,7 +4,7 @@
 
 use crate::{
     business::Error,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -47,10 +47,12 @@ macro_rules! statements {
             pub pending: Option<Vec<u8>>,
         }
 
-        impl DecodePayload for $name {
-            type Error = Error;
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $version;
+            type DecodeError = Error;
 
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 super::check_reference::<Self>(seg)?;
                 check_count(seg, 2)?;
                 Ok(Self {
@@ -61,11 +63,7 @@ macro_rules! statements {
                     },
                 })
             }
-        }
 
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = $id;
-            const VERSION: u16 = $version;
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 write_document(seg, &self.booked)?;
                 if let Some(pending) = &self.pending {
@@ -89,21 +87,19 @@ pub struct Hivmk1 {
     pub pending: Vec<u8>,
 }
 
-impl DecodePayload for Hivmk1 {
-    type Error = Error;
+impl SegmentPayload for Hivmk1 {
+    const TYPE: &'static str = "HIVMK";
+    const VERSION: u16 = 1;
+    type DecodeError = Error;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         super::check_reference::<Self>(seg)?;
         check_count(seg, 1)?;
         Ok(Self {
             pending: document(seg, 0)?.to_vec(),
         })
     }
-}
 
-impl SegmentPayload for Hivmk1 {
-    const TYPE: &'static str = "HIVMK";
-    const VERSION: u16 = 1;
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_document(seg, &self.pending)
     }

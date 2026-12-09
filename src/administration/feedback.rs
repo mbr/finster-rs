@@ -5,7 +5,7 @@ use std::fmt;
 use sec::Secret;
 
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WireText, WriteError},
@@ -249,24 +249,6 @@ fn write_entries(
         .try_for_each(|entry| entry.write_group(seg, scope))
 }
 
-impl SegmentPayload for Hirmg2 {
-    const TYPE: &'static str = "HIRMG";
-    const VERSION: u16 = 2;
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        write_entries(&self.entries, Scope::Message, seg)
-    }
-}
-
-impl SegmentPayload for Hirms2 {
-    const TYPE: &'static str = "HIRMS";
-    const VERSION: u16 = 2;
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        write_entries(&self.entries, Scope::Segment(self.reference), seg)
-    }
-}
-
 /// Reads all groups in transmission order and checks their scope.
 fn read_entries(
     segment: &ParsedSegment,
@@ -282,10 +264,17 @@ fn read_entries(
     Ok(entries)
 }
 
-impl DecodePayload for Hirmg2 {
-    type Error = FeedbackError;
+impl SegmentPayload for Hirmg2 {
+    type DecodeError = FeedbackError;
 
-    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+    const TYPE: &'static str = "HIRMG";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        write_entries(&self.entries, Scope::Message, seg)
+    }
+
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         if segment.reference().is_some() {
             return Err(FeedbackError::Reference);
         }
@@ -295,10 +284,17 @@ impl DecodePayload for Hirmg2 {
     }
 }
 
-impl DecodePayload for Hirms2 {
-    type Error = FeedbackError;
+impl SegmentPayload for Hirms2 {
+    type DecodeError = FeedbackError;
 
-    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+    const TYPE: &'static str = "HIRMS";
+    const VERSION: u16 = 2;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        write_entries(&self.entries, Scope::Segment(self.reference), seg)
+    }
+
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         let reference = segment.reference().ok_or(FeedbackError::Reference)?;
         Ok(Self {
             reference,

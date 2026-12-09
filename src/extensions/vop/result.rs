@@ -4,7 +4,7 @@ use super::{an, binary, group, member, opt_member, write_binary};
 use crate::{
     extensions::{Expiry, end, latin1, optional_scalar, validated},
     field::Iban,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WriteError},
@@ -203,12 +203,10 @@ impl SegmentPayload for Hivpp1 {
         }
         Ok(())
     }
-}
 
-impl DecodePayload for Hivpp1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 8)?;
             let expiry = Expiry::read(seg, 1)?;

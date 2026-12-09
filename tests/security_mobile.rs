@@ -9,12 +9,12 @@ use finster::{
             order::Class, parameters::Requirements,
         },
     },
-    segments::{DecodePayload, Segment},
+    segments::{Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
 /// Decodes one fixture and writes its body under the original header.
-fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
+fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("valid wire");
     let [s] = segments.as_slice() else {
         panic!("expected one segment")
@@ -36,7 +36,7 @@ fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
 }
 
 /// Verifies rejection above the wire grammar level.
-fn rejected<T: DecodePayload>(bytes: &[u8]) {
+fn rejected<T: SegmentPayload>(bytes: &[u8]) {
     let s = parse_message(bytes).expect("valid wire");
     assert!(s[0].decode_as::<T>().is_err());
 }

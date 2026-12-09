@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 
 use finster::{
     administration, business, catalog, extensions, extensions::vop, schema, security,
-    segments::DecodePayload,
+    segments::SegmentPayload,
 };
 
 /// Checks the public name against its encoding identity, not just its existence.
-fn register<T: DecodePayload>(pairs: &mut BTreeSet<(&'static str, u16)>, name: &str) {
+fn register<T: SegmentPayload>(pairs: &mut BTreeSet<(&'static str, u16)>, name: &str) {
     assert_eq!(std::any::type_name::<T>().rsplit("::").next(), Some(name));
     assert_eq!(
         format!("{}{}", T::TYPE, T::VERSION),

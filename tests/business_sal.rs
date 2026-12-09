@@ -8,7 +8,7 @@ use finster::{
     dialog::{Dialog, DialogConfig, MessageBuilder},
     field::{BankId, CountryCode, Decimal, NationalAccount},
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::ParsedSegment,
 };
 use sec::Secret;
@@ -29,7 +29,7 @@ fn parse_one(bytes: &[u8]) -> ParsedSegment {
 }
 
 /// Checks that encoding reproduces the literal fixture, including its holes.
-fn check_fixture<T: DecodePayload<Error = Error>>(bytes: &[u8]) -> T {
+fn check_fixture<T: SegmentPayload<DecodeError = Error>>(bytes: &[u8]) -> T {
     let segment = parse_one(bytes);
     let sal = segment.decode_as::<T>().expect("valid SAL body");
     let encoded = encode(&sal, segment.seg_num(), segment.reference()).expect("valid SAL encoding");
@@ -83,7 +83,9 @@ fn pushes_three_balance_enquiries() {
         pin: Secret::new("12345".into()),
         system_id: None,
     });
-    let now = "2025-01-03T12:00:00Z[UTC]".parse().expect("fixture date");
+    let now = "2025-01-03T12:00:00+00:00[+00:00]"
+        .parse()
+        .expect("fixture date");
     let message = dialog
         .wrap(builder, &mut rand::rng(), &now)
         .expect("offline envelope");
@@ -173,7 +175,7 @@ fn rejects_invalid_layouts_and_values() {
 }
 
 /// Requires a payload validation error rather than a header mismatch.
-fn rejects<T: DecodePayload<Error = Error>>(fixtures: &[&[u8]]) {
+fn rejects<T: SegmentPayload<DecodeError = Error>>(fixtures: &[&[u8]]) {
     for fixture in fixtures {
         assert!(
             matches!(

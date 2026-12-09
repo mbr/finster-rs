@@ -18,7 +18,7 @@
 
 use thiserror::Error;
 
-use crate::segments::{DecodeError, DecodePayload};
+use crate::segments::{DecodeError, SegmentPayload};
 
 pub mod writer;
 
@@ -411,7 +411,7 @@ impl ParsedSegment {
     /// assert_eq!(trailer.message_number, 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn decode_as<T: DecodePayload>(&self) -> Result<T, DecodeError<T::Error>> {
+    pub fn decode_as<T: SegmentPayload>(&self) -> Result<T, DecodeError<T::DecodeError>> {
         if self.seg_type() != T::TYPE || self.version() != T::VERSION {
             return Err(DecodeError::WrongLayout {
                 expected_id: T::TYPE,

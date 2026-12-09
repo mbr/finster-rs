@@ -4,7 +4,7 @@
 //! compression implementation. The reference identifies the customer's `HKVVB`.
 
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WriteError},
@@ -176,10 +176,30 @@ impl Hishv3 {
     }
 }
 
-impl DecodePayload for Hishv3 {
-    type Error = WriteError;
+impl SegmentPayload for Hishv3 {
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    const TYPE: &'static str = "HISHV";
+    const VERSION: u16 = 3;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.validate()?;
+        seg.deg().de(if self.mixing_allowed {
+            b"J".as_slice()
+        } else {
+            b"N".as_slice()
+        });
+        for m in &self.methods {
+            let mut group = seg.deg();
+            group.de(m.method.code());
+            for version in &m.versions {
+                group.de(version);
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         let reference = seg.reference().ok_or(WriteError::InvalidHeader)?;
         let mixing_allowed = match (seg.de(0, 0), seg.de(0, 1), seg.is_binary(0, 0)) {
             (Some(b"J"), None, false) => true,
@@ -206,28 +226,6 @@ impl Hishv3 {
             Some(self.reference),
             |seg| self.write(seg),
         )
-    }
-}
-
-impl SegmentPayload for Hishv3 {
-    const TYPE: &'static str = "HISHV";
-    const VERSION: u16 = 3;
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate()?;
-        seg.deg().de(if self.mixing_allowed {
-            b"J".as_slice()
-        } else {
-            b"N".as_slice()
-        });
-        for m in &self.methods {
-            let mut group = seg.deg();
-            group.de(m.method.code());
-            for version in &m.versions {
-                group.de(version);
-            }
-        }
-        Ok(())
     }
 }
 
@@ -262,10 +260,25 @@ impl Hikpv1 {
     }
 }
 
-impl DecodePayload for Hikpv1 {
-    type Error = WriteError;
+impl SegmentPayload for Hikpv1 {
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    const TYPE: &'static str = "HIKPV";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.validate()?;
+        for m in &self.methods {
+            let mut group = seg.deg();
+            group.de(m.method as u16);
+            for version in &m.versions {
+                group.de(version);
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         let response = Self {
             reference: seg.reference().ok_or(WriteError::InvalidHeader)?,
             methods: offers(seg, 0, CompressionMethod::decode)?,
@@ -285,22 +298,5 @@ impl Hikpv1 {
             Some(self.reference),
             |seg| self.write(seg),
         )
-    }
-}
-
-impl SegmentPayload for Hikpv1 {
-    const TYPE: &'static str = "HIKPV";
-    const VERSION: u16 = 1;
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.validate()?;
-        for m in &self.methods {
-            let mut group = seg.deg();
-            group.de(m.method as u16);
-            for version in &m.versions {
-                group.de(version);
-            }
-        }
-        Ok(())
     }
 }

@@ -3,7 +3,7 @@
 use finster::{
     administration::envelope::{EnvelopeError, Hisyn4, Hnhbk3, Hnhbs1, MessageReference, SyncData},
     parse_message,
-    segments::{DecodePayload, Segment},
+    segments::{Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -18,7 +18,7 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 /// Checks a complete message boundary in both directions.
 fn boundary<T>(wire: &[u8], number: u16, value: T)
 where
-    T: DecodePayload<Error = EnvelopeError> + std::fmt::Debug + PartialEq,
+    T: SegmentPayload<DecodeError = EnvelopeError> + std::fmt::Debug + PartialEq,
 {
     assert_eq!(
         segment(wire).decode_as::<T>().expect("valid typed segment"),

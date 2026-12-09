@@ -2,7 +2,7 @@
 
 use finster::{
     business::{Error, encode, transactions as tx},
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::ParsedSegment,
 };
 
@@ -15,7 +15,7 @@ fn segment(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Checks that decoding and encoding reproduce a canonical transaction.
-fn roundtrip<T: DecodePayload<Error = Error>>(wire: &[u8]) -> T {
+fn roundtrip<T: SegmentPayload<DecodeError = Error>>(wire: &[u8]) -> T {
     let seg = segment(wire);
     let body = seg.decode_as::<T>().expect("valid transaction");
     assert_eq!(
@@ -26,7 +26,7 @@ fn roundtrip<T: DecodePayload<Error = Error>>(wire: &[u8]) -> T {
 }
 
 /// Checks that the selected layout (not the layout selector) rejects the input.
-fn invalid<T: DecodePayload<Error = Error>>(wire: &[u8]) {
+fn invalid<T: SegmentPayload<DecodeError = Error>>(wire: &[u8]) {
     assert!(matches!(
         segment(wire).decode_as::<T>(),
         Err(DecodeError::Payload(Error::Invalid(_)))
@@ -34,7 +34,7 @@ fn invalid<T: DecodePayload<Error = Error>>(wire: &[u8]) {
 }
 
 /// Checks receipts with escaped, omitted, and excess fields.
-fn receipt<T: DecodePayload<Error = Error>>() {
+fn receipt<T: SegmentPayload<DecodeError = Error>>() {
     let header = format!("{}:3:{}:1", T::TYPE, T::VERSION);
     roundtrip::<T>(&[header.as_bytes(), b"+fr\xfc??h'"].concat());
     invalid::<T>(format!("{header}+id+old'").as_bytes());
@@ -77,7 +77,7 @@ fn receipt_fixtures() {
 }
 
 /// Checks changes to orders with and without a current ID.
-fn changed<T: DecodePayload<Error = Error>>() {
+fn changed<T: SegmentPayload<DecodeError = Error>>() {
     let header = format!("{}:3:{}:2", T::TYPE, T::VERSION);
     roundtrip::<T>(format!("{header}+new?+id+old?:id'").as_bytes());
     invalid::<T>(format!("{header}++old'").as_bytes());

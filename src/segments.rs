@@ -1,8 +1,8 @@
-//! Traits for writing and decoding concrete FinTS segments.
+//! Encoding and decoding for concrete FinTS segments.
 //!
-//! Payload types implement [`SegmentPayload`] to provide type identifier, version, and
-//! serialization. Wrap payloads in [`Segment`] to add a segment number and serialize via
-//! [`Segment::write_to()`].
+//! Use [`ParsedSegment::decode_as`] to read a [`SegmentPayload`] after checking
+//! its ID and version. Wrap a payload in [`Segment`] to add a segment number
+//! and serialize it via [`Segment::write_to`].
 //!
 //! See [`crate::administration`] for dialog initialization and message
 //! boundaries, and [`crate::security::envelope`] for security payloads.
@@ -17,8 +17,11 @@ pub mod hnsha;
 mod pintan;
 pub(crate) mod shared;
 
-/// Segment payload with type identifier, version, and serialization support.
-pub trait SegmentPayload {
+/// Encodes and decodes the body of one segment ID and version.
+pub trait SegmentPayload: Sized {
+    /// Validation error specific to this payload.
+    type DecodeError;
+
     /// Segment type identifier (e.g., `"HNHBK"`).
     const TYPE: &'static str;
 
@@ -27,17 +30,9 @@ pub trait SegmentPayload {
 
     /// Writes the segment payload (DEGs after the header) to the writer.
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError>;
-}
 
-/// Decodes the fields of a specific segment ID and version.
-///
-/// Call [`ParsedSegment::decode_as`] to check the header before decoding.
-pub trait DecodePayload: SegmentPayload + Sized {
-    /// Validation error specific to this payload.
-    type Error;
-
-    /// Reads the fields after the caller has checked the ID and version.
-    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error>;
+    /// Reads fields after [`ParsedSegment::decode_as`] checks the ID and version.
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError>;
 }
 
 /// Explains why a parsed segment could not be read as the requested payload.

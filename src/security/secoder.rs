@@ -7,7 +7,7 @@ use sec::Secret;
 use super::{SecurityError, binary, groups, media::Hihsis1, number, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -115,10 +115,12 @@ fn check_reference(s: &ParsedSegment, referenced: bool) -> Result<(), SecurityEr
     Ok(())
 }
 
-impl DecodePayload for Hkazs1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hkazs1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKAZS";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference(s, false)?;
         groups(s, 6, 11)?;
         for i in [0, 2, 5] {
@@ -164,28 +166,6 @@ impl DecodePayload for Hkazs1 {
             continuation,
         })
     }
-}
-
-impl DecodePayload for Hiazs1 {
-    type Error = SecurityError;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        check_reference(s, true)?;
-        groups(s, 1, 6)?;
-        shape(s, 0, 1, 1)?;
-        if number(s, 0, 0, 1)? != 7 {
-            return Err(SecurityError::Field("signature process"));
-        }
-        for i in 1..6 {
-            omitted(s, i)?;
-        }
-        Ok(Self)
-    }
-}
-
-impl SegmentPayload for Hkazs1 {
-    const TYPE: &'static str = "HKAZS";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         let (method, version) = self.profile.fields()?;
@@ -229,8 +209,22 @@ impl SegmentPayload for Hkazs1 {
 }
 
 impl SegmentPayload for Hiazs1 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIAZS";
     const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        check_reference(s, true)?;
+        groups(s, 1, 6)?;
+        shape(s, 0, 1, 1)?;
+        if number(s, 0, 0, 1)? != 7 {
+            return Err(SecurityError::Field("signature process"));
+        }
+        for i in 1..6 {
+            omitted(s, i)?;
+        }
+        Ok(Self)
+    }
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         seg.deg().de(7u16);

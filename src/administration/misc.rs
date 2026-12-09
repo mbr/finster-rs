@@ -5,7 +5,7 @@ use thiserror::Error;
 use super::NumberedPayload;
 use crate::{
     field::{BankId, job::JobParameters},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -260,9 +260,22 @@ fn num(s: &ParsedSegment, i: usize) -> Result<u16, MiscError> {
 impl NumberedPayload for Hkidn2 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hkidn2 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkidn2 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HKIDN";
+    const VERSION: u16 = 2;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        write_bank(&self.bank, s)?;
+        s.deg().de(WireText::an(&self.customer)?);
+        s.deg().de(WireText::an(&self.system)?);
+        s.deg().de(u16::from(self.system_required));
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 4)?;
         let body = Self {
             bank: bank(s, 0)?.ok_or(MiscError::Field("bank"))?,
@@ -282,9 +295,23 @@ impl DecodePayload for Hkidn2 {
 impl NumberedPayload for Hkvvb3 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hkvvb3 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkvvb3 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HKVVB";
+    const VERSION: u16 = 3;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        for n in [self.bpd, self.upd, self.language] {
+            s.deg().de(n);
+        }
+        s.deg().de(WireText::an(&self.product)?);
+        s.deg().de(WireText::an(&self.version)?);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 5)?;
         let body = Self {
             bpd: num(s, 0)?,
@@ -301,9 +328,19 @@ impl DecodePayload for Hkvvb3 {
 impl NumberedPayload for Hksyn3 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hksyn3 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hksyn3 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HKSYN";
+    const VERSION: u16 = 3;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(self.mode);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 1)?;
         let body = Self { mode: num(s, 0)? };
         body.validate().map_err(field_error)?;
@@ -314,9 +351,19 @@ impl DecodePayload for Hksyn3 {
 impl NumberedPayload for Hkend1 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hkend1 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkend1 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HKEND";
+    const VERSION: u16 = 1;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(WireText::an(&self.id)?);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 1)?;
         let body = Self {
             id: required(s, 0)?,
@@ -329,9 +376,20 @@ impl DecodePayload for Hkend1 {
 impl NumberedPayload for Hikim2 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hikim2 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hikim2 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HIKIM";
+    const VERSION: u16 = 2;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        s.deg().de(WireText::an(&self.subject)?);
+        s.deg().de(WireText::txt_untrimmed(&self.text)?);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 2)?;
         let body = Self {
             subject: required(s, 0)?,
@@ -345,9 +403,45 @@ impl DecodePayload for Hikim2 {
 impl NumberedPayload for Hkkom4 {
     const REQUIRES_REFERENCE: bool = false;
 }
-impl DecodePayload for Hkkom4 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkkom4 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HKKOM";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        let Self {
+            from,
+            to,
+            limit,
+            continuation,
+        } = self;
+        for (b, needed) in [
+            (
+                from,
+                to.is_some() || limit.is_some() || continuation.is_some(),
+            ),
+            (to, limit.is_some() || continuation.is_some()),
+        ] {
+            if let Some(b) = b {
+                write_bank(b, s)?;
+            } else if needed {
+                s.deg();
+            }
+        }
+        if let Some(n) = limit {
+            s.deg().de(*n);
+        } else if continuation.is_some() {
+            s.deg();
+        }
+        if let Some(v) = continuation {
+            s.deg().de(WireText::an(v)?);
+        }
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 4)?;
         let body = Self {
             from: bank(s, 0)?,
@@ -363,9 +457,51 @@ impl DecodePayload for Hkkom4 {
 impl NumberedPayload for Hikom4 {
     const REQUIRES_REFERENCE: bool = true;
 }
-impl DecodePayload for Hikom4 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hikom4 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HIKOM";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.validate()?;
+        let Self {
+            bank,
+            language,
+            access,
+        } = self;
+        write_bank(bank, s)?;
+        s.deg().de(*language);
+        for a in access {
+            let mut g = s.deg();
+            match a {
+                Access::Https(v) => {
+                    g.de(3u16).de(WireText::an(v)?);
+                }
+                Access::TOnline { address, suffix } => {
+                    g.de(1u16)
+                        .de(WireText::an(address)?)
+                        .de(WireText::an(suffix)?);
+                }
+                Access::Tcp {
+                    address,
+                    filter,
+                    version,
+                } => {
+                    g.de(2u16)
+                        .de(WireText::an(address)?)
+                        .de(b"".as_slice())
+                        .de(filter.as_bytes());
+                    if let Some(n) = version {
+                        g.de(*n);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 11)?;
         let body = Self {
             bank: bank(s, 0)?.ok_or(MiscError::Field("bank"))?,
@@ -383,9 +519,18 @@ impl DecodePayload for Hikom4 {
 impl NumberedPayload for Hikoms4 {
     const REQUIRES_REFERENCE: bool = true;
 }
-impl DecodePayload for Hikoms4 {
-    type Error = MiscError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hikoms4 {
+    type DecodeError = MiscError;
+
+    const TYPE: &'static str = "HIKOMS";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        self.job.write(s);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         layout::<Self>(s, 3)?;
         Ok(Self {
             job: JobParameters::read(s).map_err(|_| MiscError::Field("job parameters"))?,
@@ -514,159 +659,6 @@ impl Hikom4 {
             };
             text(address, 512, false)?;
         }
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hkidn2 {
-    const TYPE: &'static str = "HKIDN";
-    const VERSION: u16 = 2;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        write_bank(&self.bank, s)?;
-        s.deg().de(WireText::an(&self.customer)?);
-        s.deg().de(WireText::an(&self.system)?);
-        s.deg().de(u16::from(self.system_required));
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hkvvb3 {
-    const TYPE: &'static str = "HKVVB";
-    const VERSION: u16 = 3;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        for n in [self.bpd, self.upd, self.language] {
-            s.deg().de(n);
-        }
-        s.deg().de(WireText::an(&self.product)?);
-        s.deg().de(WireText::an(&self.version)?);
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hksyn3 {
-    const TYPE: &'static str = "HKSYN";
-    const VERSION: u16 = 3;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        s.deg().de(self.mode);
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hkend1 {
-    const TYPE: &'static str = "HKEND";
-    const VERSION: u16 = 1;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        s.deg().de(WireText::an(&self.id)?);
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hikim2 {
-    const TYPE: &'static str = "HIKIM";
-    const VERSION: u16 = 2;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        s.deg().de(WireText::an(&self.subject)?);
-        s.deg().de(WireText::txt_untrimmed(&self.text)?);
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hkkom4 {
-    const TYPE: &'static str = "HKKOM";
-    const VERSION: u16 = 4;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        let Self {
-            from,
-            to,
-            limit,
-            continuation,
-        } = self;
-        for (b, needed) in [
-            (
-                from,
-                to.is_some() || limit.is_some() || continuation.is_some(),
-            ),
-            (to, limit.is_some() || continuation.is_some()),
-        ] {
-            if let Some(b) = b {
-                write_bank(b, s)?;
-            } else if needed {
-                s.deg();
-            }
-        }
-        if let Some(n) = limit {
-            s.deg().de(*n);
-        } else if continuation.is_some() {
-            s.deg();
-        }
-        if let Some(v) = continuation {
-            s.deg().de(WireText::an(v)?);
-        }
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hikom4 {
-    const TYPE: &'static str = "HIKOM";
-    const VERSION: u16 = 4;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.validate()?;
-        let Self {
-            bank,
-            language,
-            access,
-        } = self;
-        write_bank(bank, s)?;
-        s.deg().de(*language);
-        for a in access {
-            let mut g = s.deg();
-            match a {
-                Access::Https(v) => {
-                    g.de(3u16).de(WireText::an(v)?);
-                }
-                Access::TOnline { address, suffix } => {
-                    g.de(1u16)
-                        .de(WireText::an(address)?)
-                        .de(WireText::an(suffix)?);
-                }
-                Access::Tcp {
-                    address,
-                    filter,
-                    version,
-                } => {
-                    g.de(2u16)
-                        .de(WireText::an(address)?)
-                        .de(b"".as_slice())
-                        .de(filter.as_bytes());
-                    if let Some(n) = version {
-                        g.de(*n);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl SegmentPayload for Hikoms4 {
-    const TYPE: &'static str = "HIKOMS";
-    const VERSION: u16 = 4;
-
-    fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        self.job.write(s);
         Ok(())
     }
 }

@@ -4,7 +4,7 @@ use jiff::civil::Date;
 
 use crate::{
     business::{Error, reject_binary, sal::Account},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe, RawDeg,
         writer::{SegmentWriter, WireText, WriteError},
@@ -242,19 +242,16 @@ macro_rules! layouts {
             #[derive(Clone, Debug, Eq, PartialEq)]
             pub struct $variant(#[doc = "Transaction fields."] pub $body);
 
-            impl DecodePayload for $variant {
-                type Error = Error;
+            impl SegmentPayload for $variant {
+                const TYPE: &'static str = $code;
+                const VERSION: u16 = $version;
+                type DecodeError = Error;
 
-                fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+                fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                     super::check_reference::<Self>(seg)?;
                     reject_binary(seg)?;
                     $body::decode(seg).map(Self)
                 }
-            }
-
-            impl SegmentPayload for $variant {
-                const TYPE: &'static str = $code;
-                const VERSION: u16 = $version;
 
                 fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                     let mut groups = self.0.groups().map_err(|e| match e {

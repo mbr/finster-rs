@@ -6,7 +6,7 @@
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::{Amount, Decimal, job::JobParameters},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe,
         writer::{DegWriter, SegmentWriter, WireText, WriteError},
@@ -224,8 +224,10 @@ impl Handbook {
     }
 }
 
-impl DecodePayload for Hieues2 {
-    type Error = Error;
+impl SegmentPayload for Hieues2 {
+    const TYPE: &'static str = "HIEUES";
+    const VERSION: u16 = 2;
+    type DecodeError = Error;
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
         check_reference::<Self>(seg)?;
@@ -246,11 +248,6 @@ impl DecodePayload for Hieues2 {
             handbooks,
         })
     }
-}
-
-impl SegmentPayload for Hieues2 {
-    const TYPE: &'static str = "HIEUES";
-    const VERSION: u16 = 2;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if self.handbooks.is_empty() {

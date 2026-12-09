@@ -3,7 +3,7 @@
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WireText, WriteError},
@@ -27,9 +27,12 @@ macro_rules! advertisement {
             pub methods: Vec<Method>,
         }
 
-        impl DecodePayload for $name {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITANS";
+            const VERSION: u16 = $version;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 s.reference()
                     .ok_or(SecurityError::Field("segment reference"))?;
                 groups(s, 4, 4)?;
@@ -44,11 +47,6 @@ macro_rules! advertisement {
                     methods,
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HITANS";
-            const VERSION: u16 = $version;
 
             fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 let v7 = Self::VERSION == 7;

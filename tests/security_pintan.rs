@@ -10,7 +10,7 @@ use finster::{
             Hitsys1, Hkpae1, Hkpsa1, Hkpsp1, Hktau1, Hktau2, Hktau3, Hktaz1, Hktaz2, Hktsy1,
         },
     },
-    segments::{DecodeError, DecodePayload, Segment},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
@@ -63,7 +63,7 @@ fn pin_orders() {
 }
 
 /// Checks reference requirements, exact identity and serialization for a payload.
-fn check<T: DecodePayload<Error = SecurityError>>(body: &str, reference: Option<u16>) {
+fn check<T: SegmentPayload<DecodeError = SecurityError>>(body: &str, reference: Option<u16>) {
     let kind = T::TYPE;
     let version = T::VERSION;
     let with_reference = format!("{kind}:3:{version}:2{body}'");
@@ -136,7 +136,7 @@ fn pin_payloads_round_trip() {
 /// Rejects malformed and binary-tagged bodies.
 #[test]
 fn invalid_pin_bodies() {
-    fn rejects<T: DecodePayload<Error = SecurityError>>(wire: &[u8]) {
+    fn rejects<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) {
         assert!(matches!(
             segment(wire).decode_as::<T>(),
             Err(DecodeError::Payload(SecurityError::Field(_)))

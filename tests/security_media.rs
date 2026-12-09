@@ -9,12 +9,12 @@ use finster::{
             Hitabs4, Hitabs5, Hkhsi1, Hktab1, Hktab2, Hktab3, Hktab4, Hktab5, Selection,
         },
     },
-    segments::{DecodePayload, Segment},
+    segments::{Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
 /// Decodes and writes a hand-authored segment without losing its header.
-fn fixture<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) -> T {
+fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) -> T {
     let segments = parse_message(bytes).expect("syntactically valid fixture");
     let s = &segments[0];
     let value = s.decode_as::<T>().expect("valid media segment");
@@ -158,7 +158,7 @@ fn reader_segments() {
 }
 
 /// Requires well-formed wire to be rejected by the schema rather than lexer.
-fn reject<T: DecodePayload>(bytes: &[u8]) {
+fn reject<T: SegmentPayload>(bytes: &[u8]) {
     let parsed = parse_message(bytes).expect("wire syntax valid");
     assert!(
         parsed[0].decode_as::<T>().is_err(),

@@ -9,7 +9,7 @@ use finster::{
     },
     field::job::{JobParameters, SecurityClass},
     parse_message,
-    segments::DecodePayload,
+    segments::SegmentPayload,
     wire::writer::MessageWriter,
 };
 use jiff::civil::{date, time};
@@ -17,7 +17,7 @@ use jiff::civil::{date, time};
 /// Checks decoding and encoding independently against the given fixture.
 fn fixture<T>(body: T, reference: Option<u16>, wire: &[u8])
 where
-    T: NumberedPayload + DecodePayload<Error = DecodeError> + std::fmt::Debug + PartialEq,
+    T: NumberedPayload<DecodeError = DecodeError> + std::fmt::Debug + PartialEq,
 {
     let segments = parse_message(wire).expect("valid wire");
     let [segment] = segments.as_slice() else {
@@ -31,7 +31,7 @@ where
 }
 
 /// Checks errors at the schema layer rather than in the wire lexer.
-fn rejects<T: DecodePayload>(wires: &[&[u8]]) {
+fn rejects<T: SegmentPayload>(wires: &[&[u8]]) {
     for &wire in wires {
         let seg = parse_message(wire).expect("lexically valid fixture");
         assert!(seg[0].decode_as::<T>().is_err(), "accepted {wire:?}");

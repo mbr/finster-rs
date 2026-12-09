@@ -19,7 +19,7 @@ pub mod transactions;
 use thiserror::Error;
 
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// Encodes a concrete business segment, checking its number and reference.
-pub fn encode<T: DecodePayload<Error = Error>>(
+pub fn encode<T: SegmentPayload<DecodeError = Error>>(
     body: &T,
     number: u16,
     reference: Option<u16>,

@@ -5,7 +5,7 @@
 //! and match its synchronization data against the request mode and profile.
 
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, SegmentWriter, WireText, WriteError},
@@ -107,9 +107,35 @@ fn message_number(bytes: &[u8]) -> Result<u16, EnvelopeError> {
     Ok(n)
 }
 
-impl DecodePayload for Hnhbk3 {
-    type Error = EnvelopeError;
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hnhbk3 {
+    type DecodeError = EnvelopeError;
+
+    const TYPE: &'static str = "HNHBK";
+    const VERSION: u16 = 3;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        if self.message_size > 999_999_999_999 {
+            return Err(WriteError::MessageTooLarge);
+        }
+        seg.deg()
+            .de(format!("{:012}", self.message_size).as_bytes());
+        seg.deg().de(300u16);
+        seg.deg()
+            .de(WireText::an_required(&self.dialog_id, 30, "dialog_id")?);
+        seg.deg().de(checked_number(self.message_number)?);
+        if let Some(reference) = &self.reference {
+            seg.deg()
+                .de(WireText::an_required(
+                    &reference.dialog_id,
+                    30,
+                    "reference_dialog_id",
+                )?)
+                .de(checked_number(reference.message_number)?);
+        }
+        Ok(())
+    }
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         if seg.seg_num() != 1 || seg.reference().is_some() {
             return Err(EnvelopeError::Header("HNHBK:1:3"));
         }
@@ -152,33 +178,6 @@ fn checked_number(n: u16) -> Result<u16, WriteError> {
     }
 }
 
-impl SegmentPayload for Hnhbk3 {
-    const TYPE: &'static str = "HNHBK";
-    const VERSION: u16 = 3;
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        if self.message_size > 999_999_999_999 {
-            return Err(WriteError::MessageTooLarge);
-        }
-        seg.deg()
-            .de(format!("{:012}", self.message_size).as_bytes());
-        seg.deg().de(300u16);
-        seg.deg()
-            .de(WireText::an_required(&self.dialog_id, 30, "dialog_id")?);
-        seg.deg().de(checked_number(self.message_number)?);
-        if let Some(reference) = &self.reference {
-            seg.deg()
-                .de(WireText::an_required(
-                    &reference.dialog_id,
-                    30,
-                    "reference_dialog_id",
-                )?)
-                .de(checked_number(reference.message_number)?);
-        }
-        Ok(())
-    }
-}
-
 /// Repeats the message number at the end of the message (`HNHBS:1`, Formals B.5.3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Hnhbs1 {
@@ -186,9 +185,18 @@ pub struct Hnhbs1 {
     pub message_number: u16,
 }
 
-impl DecodePayload for Hnhbs1 {
-    type Error = EnvelopeError;
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hnhbs1 {
+    type DecodeError = EnvelopeError;
+
+    const TYPE: &'static str = "HNHBS";
+    const VERSION: u16 = 1;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        seg.deg().de(checked_number(self.message_number)?);
+        Ok(())
+    }
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         if seg.reference().is_some() {
             return Err(EnvelopeError::Header("HNHBS v1"));
         }
@@ -198,16 +206,6 @@ impl DecodePayload for Hnhbs1 {
         Ok(Self {
             message_number: message_number(scalar(seg, 0, "message_number")?)?,
         })
-    }
-}
-
-impl SegmentPayload for Hnhbs1 {
-    const TYPE: &'static str = "HNHBS";
-    const VERSION: u16 = 1;
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        seg.deg().de(checked_number(self.message_number)?);
-        Ok(())
     }
 }
 
@@ -238,9 +236,39 @@ pub struct Hisyn4 {
     pub data: SyncData,
 }
 
-impl DecodePayload for Hisyn4 {
-    type Error = EnvelopeError;
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hisyn4 {
+    type DecodeError = EnvelopeError;
+
+    const TYPE: &'static str = "HISYN";
+    const VERSION: u16 = 4;
+
+    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
+        match &self.data {
+            SyncData::SystemId(s) => {
+                let value = WireText::an_required(s, 30, "system_id")?;
+                seg.deg().de(value);
+            }
+            SyncData::MessageNumber(n) => {
+                let value = checked_number(*n)?;
+                seg.deg();
+                seg.deg().de(value);
+            }
+            SyncData::SecurityReferences { signing, digital } => {
+                if *signing >= 10u64.pow(16) || digital.is_some_and(|n| n >= 10u64.pow(16)) {
+                    return Err(WriteError::InvalidField("security reference"));
+                }
+                seg.deg();
+                seg.deg();
+                seg.deg().de(signing.to_string().as_bytes());
+                if let Some(n) = digital {
+                    seg.deg().de(n.to_string().as_bytes());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         let reference = seg
             .reference()
             .ok_or(EnvelopeError::Header("HISYN reference"))?;
@@ -280,36 +308,5 @@ impl Hisyn4 {
             Some(self.reference),
             |seg| self.write(seg),
         )
-    }
-}
-
-impl SegmentPayload for Hisyn4 {
-    const TYPE: &'static str = "HISYN";
-    const VERSION: u16 = 4;
-
-    fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
-        match &self.data {
-            SyncData::SystemId(s) => {
-                let value = WireText::an_required(s, 30, "system_id")?;
-                seg.deg().de(value);
-            }
-            SyncData::MessageNumber(n) => {
-                let value = checked_number(*n)?;
-                seg.deg();
-                seg.deg().de(value);
-            }
-            SyncData::SecurityReferences { signing, digital } => {
-                if *signing >= 10u64.pow(16) || digital.is_some_and(|n| n >= 10u64.pow(16)) {
-                    return Err(WriteError::InvalidField("security reference"));
-                }
-                seg.deg();
-                seg.deg();
-                seg.deg().de(signing.to_string().as_bytes());
-                if let Some(n) = digital {
-                    seg.deg().de(n.to_string().as_bytes());
-                }
-            }
-        }
-        Ok(())
     }
 }

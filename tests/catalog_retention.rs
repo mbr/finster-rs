@@ -9,18 +9,18 @@ use finster::{
         },
     },
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
 };
 
 /// Parses a single framed body as a concrete layout.
-fn decode<T: DecodePayload<Error = CatalogError>>(
+fn decode<T: SegmentPayload<DecodeError = CatalogError>>(
     wire: &str,
 ) -> Result<T, DecodeError<CatalogError>> {
     parse_message(wire.as_bytes()).expect("valid framing")[0].decode_as::<T>()
 }
 
 /// Checks that malformed fields in a matching layout are rejected.
-fn reject<T: DecodePayload<Error = CatalogError>>(wire: &str) {
+fn reject<T: SegmentPayload<DecodeError = CatalogError>>(wire: &str) {
     assert!(
         matches!(decode::<T>(wire), Err(DecodeError::Payload(CatalogError))),
         "{wire}"
@@ -31,7 +31,7 @@ fn reject<T: DecodePayload<Error = CatalogError>>(wire: &str) {
 type Encoder<T> = fn(&T, u16, Option<u16>) -> Result<Vec<u8>, CatalogError>;
 
 /// Checks both reference paths using the Formals order inquiry header.
-fn check<T: DecodePayload<Error = CatalogError>>(
+fn check<T: SegmentPayload<DecodeError = CatalogError>>(
     id: &str,
     version: u16,
     fields: &str,
@@ -117,7 +117,7 @@ fn rejects_malformed_recognized_layouts() {
 }
 
 /// Checks a received tail against its canonical representation.
-fn canonical<T: DecodePayload<Error = CatalogError>>(
+fn canonical<T: SegmentPayload<DecodeError = CatalogError>>(
     received: &str,
     expected: &str,
     encode: Encoder<T>,

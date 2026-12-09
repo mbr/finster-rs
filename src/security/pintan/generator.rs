@@ -123,20 +123,17 @@ macro_rules! payloads {
             pub registration: generator::Registration,
         }
 
-        impl DecodePayload for $order {
-            type Error = SecurityError;
+        impl $crate::segments::SegmentPayload for $order {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HKTAU";
+            const VERSION: u16 = generator::Version::$v as u16;
 
-            fn decode_body(s: &$crate::wire::ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &$crate::wire::ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 Ok(Self {
                     registration: generator::order(s, generator::Version::$v)?,
                 })
             }
-        }
-
-        impl $crate::segments::SegmentPayload for $order {
-            const TYPE: &'static str = "HKTAU";
-            const VERSION: u16 = generator::Version::$v as u16;
 
             fn write(
                 &self,
@@ -154,19 +151,16 @@ macro_rules! payloads {
             pub requirements: generator::Requirements,
         }
 
-        impl DecodePayload for $params {
-            type Error = SecurityError;
+        impl $crate::segments::SegmentPayload for $params {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITAUS";
+            const VERSION: u16 = generator::Version::$v as u16;
 
-            fn decode_body(s: &$crate::wire::ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &$crate::wire::ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 let (job, requirements) = generator::parameters(s, generator::Version::$v)?;
                 Ok(Self { job, requirements })
             }
-        }
-
-        impl $crate::segments::SegmentPayload for $params {
-            const TYPE: &'static str = "HITAUS";
-            const VERSION: u16 = generator::Version::$v as u16;
 
             fn write(
                 &self,
@@ -467,7 +461,7 @@ mod tests {
             SecurityError,
             pintan::{Hitaus1, Hitaus2, Hitaus3, Hktau1, Hktau2, Hktau3},
         },
-        segments::{DecodePayload, SegmentPayload},
+        segments::SegmentPayload,
         wire::{
             ParsedSegment,
             writer::{MessageWriter, WriteError},
@@ -495,7 +489,7 @@ mod tests {
     }
 
     /// Checks canonical encoding and returns the decoded fields for inspection.
-    fn round_trip<T: DecodePayload<Error = SecurityError>>(wire: &[u8]) -> T {
+    fn round_trip<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) -> T {
         let s = parse(wire);
         let body = s.decode_as::<T>().expect("valid fixture");
         let mut out = Vec::new();

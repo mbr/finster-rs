@@ -5,7 +5,7 @@ use sec::Secret;
 use super::{Hitsys1, Hktsy1, check_reference, optional, wire_secret};
 use crate::{
     security::{SecurityError, groups, number, read_job, shape, text},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -29,10 +29,19 @@ fn flag(s: &ParsedSegment, d: usize) -> Result<bool, SecurityError> {
     }
 }
 
-impl DecodePayload for Hktsy1 {
-    type Error = SecurityError;
+/// Checks an optional identifier before writing it.
+fn wire_id(id: &Option<Secret<String>>) -> Result<Option<WireText<'_>>, WriteError> {
+    id.as_ref()
+        .map(|s| wire_secret(s, 30, "card identifier"))
+        .transpose()
+}
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hktsy1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKTSY";
+    const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference::<Self>(s)?;
         groups(s, 2, 4)?;
         shape(s, 0, 1, 1)?;
@@ -44,33 +53,6 @@ impl DecodePayload for Hktsy1 {
             card_sequence: card_id(s, 3)?,
         })
     }
-}
-
-impl DecodePayload for Hitsys1 {
-    type Error = SecurityError;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        check_reference::<Self>(s)?;
-        groups(s, 4, 4)?;
-        shape(s, 3, 2, 2)?;
-        Ok(Self {
-            header: read_job(s)?,
-            require_card_number: flag(s, 0)?,
-            require_card_sequence: flag(s, 1)?,
-        })
-    }
-}
-
-/// Checks an optional identifier before writing it.
-fn wire_id(id: &Option<Secret<String>>) -> Result<Option<WireText<'_>>, WriteError> {
-    id.as_ref()
-        .map(|s| wire_secret(s, 30, "card identifier"))
-        .transpose()
-}
-
-impl SegmentPayload for Hktsy1 {
-    const TYPE: &'static str = "HKTSY";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if self.atc > 99_999 {
@@ -94,8 +76,20 @@ impl SegmentPayload for Hktsy1 {
 }
 
 impl SegmentPayload for Hitsys1 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HITSYS";
     const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        check_reference::<Self>(s)?;
+        groups(s, 4, 4)?;
+        shape(s, 3, 2, 2)?;
+        Ok(Self {
+            header: read_job(s)?,
+            require_card_number: flag(s, 0)?,
+            require_card_sequence: flag(s, 1)?,
+        })
+    }
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         self.header.write(seg);

@@ -4,7 +4,7 @@ use super::{an, group, member, number};
 use crate::{
     extensions::{end, latin1, validated},
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{DegWriter, SegmentWriter, WriteError},
@@ -109,12 +109,10 @@ impl SegmentPayload for Hivpps1 {
             .de(an(&self.report_formats, 1024, "report formats")?);
         write_orders(&mut params, &self.payment_orders)
     }
-}
 
-impl DecodePayload for Hivpps1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             Ok(Self {
@@ -150,12 +148,10 @@ impl SegmentPayload for Hivpas1 {
         self.job.write(out);
         Ok(())
     }
-}
 
-impl DecodePayload for Hivpas1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 3)?;
             Ok(Self {
@@ -186,12 +182,10 @@ impl SegmentPayload for Hivoos1 {
         params.de(jn(self.structured_disclosure));
         write_orders(&mut params, &self.payment_orders)
     }
-}
 
-impl DecodePayload for Hivoos1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             Ok(Self {

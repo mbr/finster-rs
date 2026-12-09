@@ -6,13 +6,13 @@ use finster::{
         SecurityError,
         envelope::{Authentication, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
     },
-    segments::{DecodeError, DecodePayload, Segment, SegmentPayload},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::{MAX_BINARY_LENGTH, writer::MessageWriter},
 };
 use sec::Secret;
 
 /// Parses exactly one wire segment and performs envelope schema validation.
-fn read<T: DecodePayload<Error = SecurityError>>(
+fn read<T: SegmentPayload<DecodeError = SecurityError>>(
     bytes: &[u8],
 ) -> Result<T, DecodeError<SecurityError>> {
     let segments = parse_message(bytes).expect("lexically valid fixture");

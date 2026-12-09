@@ -6,13 +6,13 @@ use finster::{
     extensions::push::{
         Hiprb1, Hiprbs1, Hiprls1, Hipua1, Hipuas1, Hipur1, Hipurs1, Hkprb1, Hkprl1, Hkpua1, Hkpur1,
     },
-    segments::{DecodePayload, Segment},
+    segments::{Segment, SegmentPayload},
     wire::writer::{MessageWriter, WriteError},
 };
 use fixture::parsed;
 
 /// Decodes an original fixture and reproduces its exact escaped wire bytes.
-fn fixture<T: DecodePayload<Error = WriteError>>(wire: &[u8], reference: Option<u16>) -> T {
+fn fixture<T: SegmentPayload<DecodeError = WriteError>>(wire: &[u8], reference: Option<u16>) -> T {
     let payload = parsed(wire).decode_as::<T>().expect("valid push fixture");
     let mut bytes = Vec::new();
     {

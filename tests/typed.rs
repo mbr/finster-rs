@@ -12,14 +12,14 @@ use finster::{
         mobile::{Hkmtb3, Hkmts3},
         pintan::Hkpae1,
     },
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
 /// Checks that decoding and writing a concrete payload preserves its wire form.
-fn round_trip<T: DecodePayload>(raw: &ParsedSegment, expected: &[u8]) -> T
+fn round_trip<T: SegmentPayload>(raw: &ParsedSegment, expected: &[u8]) -> T
 where
-    T::Error: std::fmt::Debug,
+    T::DecodeError: std::fmt::Debug,
 {
     let body = raw.decode_as::<T>().expect("valid payload");
     let mut bytes = Vec::new();

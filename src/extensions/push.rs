@@ -8,7 +8,7 @@ use sec::Secret;
 use super::{Expiry, end, latin1, optional_scalar, scalar, validated};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -131,11 +131,10 @@ impl SegmentPayload for Hkpur1 {
         self.product.write(seg)?;
         write_services(seg, &self.services, 1)
     }
-}
-impl DecodePayload for Hkpur1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             Ok(Self {
                 product: Product::read(seg)?,
@@ -167,6 +166,12 @@ impl SegmentPayload for Hipur1 {
         }
         write_services(seg, &self.services, 1)
     }
+
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        validated(seg, || Self::read(seg))
+    }
 }
 impl Hipur1 {
     /// Reads the registration fields common to new and updated registrations.
@@ -176,14 +181,6 @@ impl Hipur1 {
             expiry: Expiry::read(seg, 1)?,
             services: read_services(seg, 2)?,
         })
-    }
-}
-
-impl DecodePayload for Hipur1 {
-    type Error = WriteError;
-
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
-        validated(seg, || Self::read(seg))
     }
 }
 
@@ -222,11 +219,10 @@ impl SegmentPayload for Hkpua1 {
         text(seg, &self.system_name, 32, "system name")?;
         write_services(seg, &self.services, 0)
     }
-}
-impl DecodePayload for Hkpua1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             Ok(Self {
                 token: Secret::new(latin1(scalar(seg, 0)?)),
@@ -257,11 +253,10 @@ impl SegmentPayload for Hipua1 {
             Self::Registered(value) => value.write(seg),
         }
     }
-}
-impl DecodePayload for Hipua1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             if optional_scalar(seg, 0)?.is_none() {
                 if Expiry::read(seg, 1)?.is_some() || !read_services(seg, 2)?.is_empty() {
@@ -312,11 +307,10 @@ impl SegmentPayload for Hkprb1 {
         }
         Ok(())
     }
-}
-impl DecodePayload for Hkprb1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 2)?;
             Ok(Self {
@@ -341,11 +335,10 @@ impl SegmentPayload for Hiprb1 {
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         self.product.write(seg)
     }
-}
-impl DecodePayload for Hiprb1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             Ok(Self {
@@ -367,11 +360,10 @@ impl SegmentPayload for Hkprl1 {
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         text(seg, &self.system_name, 32, "system name")
     }
-}
-impl DecodePayload for Hkprl1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 1)?;
             Ok(Self {
@@ -449,11 +441,10 @@ impl SegmentPayload for Hipurs1 {
         }
         Ok(())
     }
-}
-impl DecodePayload for Hipurs1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             let g = seg
@@ -494,11 +485,10 @@ impl SegmentPayload for Hiprbs1 {
         seg.deg().de(flag(self.allow_max_entries));
         Ok(())
     }
-}
-impl DecodePayload for Hiprbs1 {
-    type Error = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    type DecodeError = WriteError;
+
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             Ok(Self {
@@ -525,11 +515,10 @@ macro_rules! common_bpd {
                 self.job.write(seg);
                 Ok(())
             }
-        }
-        impl DecodePayload for $name {
-            type Error = WriteError;
 
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+            type DecodeError = WriteError;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 validated(seg, || {
                     end(seg, 3)?;
                     Ok(Self {

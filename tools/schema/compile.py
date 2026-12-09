@@ -337,7 +337,7 @@ use super::cursor::Cursor;
 use super::{Error, VirtualDate, scalar};
 use super::codes::{CustomerDecision, DirectDebitReturnReason, MaturityInstruction, ReceiptStatus, ScheduleUnit, SepaCancellation, StatementFormat, ThirdPartyRole};
 use crate::field::{Amount, BankId, Bic, CountryCode, CurrencyCode, Decimal, Iban, NationalAccount, job::SecurityClass};
-use crate::segments::{DecodePayload, SegmentPayload};
+use crate::segments::SegmentPayload;
 use crate::wire::{ParsedSegment, writer::{MessageWriter, SegmentWriter, WriteError}};
 use jiff::civil::{Date, Time};
 
@@ -355,6 +355,7 @@ trait WriteGroup {
 macro_rules! payload {
     ($name:ident, $code:literal, $ver:literal, $reference:literal, |$this:ident, $s:tt| $body:block) => {
         impl SegmentPayload for $name {
+            type DecodeError = Error;
             const TYPE: &'static str = $code;
             const VERSION: u16 = $ver;
 
@@ -362,11 +363,8 @@ macro_rules! payload {
                 let $s = &mut super::encode::Segment::new(out);
                 $body
             }
-        }
-        impl DecodePayload for $name {
-            type Error = Error;
 
-            fn decode_body(segment: &ParsedSegment) -> Result<Self, Error> {
+            fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 if segment.reference().is_some() != $reference {
                     return Err(Error("incorrect segment reference"));
                 }

@@ -9,7 +9,7 @@ use finster::{
         encode,
     },
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::ParsedSegment,
 };
 
@@ -25,7 +25,7 @@ fn parse(bytes: &[u8]) -> ParsedSegment {
 /// Checks the layouts from the bank-response tables in C.2.1.1.1, .2 and .5.
 #[test]
 fn statement_responses_match_literal_wire_in_both_directions() {
-    fn check<T: DecodePayload<Error = Error> + Debug + PartialEq>(wire: &[u8], expected: T) {
+    fn check<T: SegmentPayload<DecodeError = Error> + Debug + PartialEq>(wire: &[u8], expected: T) {
         let seg = parse(wire);
         assert_eq!(seg.decode_as::<T>().expect("valid response"), expected);
         assert_eq!(
@@ -72,7 +72,7 @@ fn statement_responses_match_literal_wire_in_both_directions() {
 /// Rejects unframed data, missing required DEs and surplus DEs or groups.
 #[test]
 fn malformed_statement_bodies_are_not_fallback_layouts() {
-    fn invalid<T: DecodePayload<Error = Error>>(wire: &[u8]) {
+    fn invalid<T: SegmentPayload<DecodeError = Error>>(wire: &[u8]) {
         assert!(matches!(
             parse(wire).decode_as::<T>(),
             Err(DecodeError::Payload(Error::Invalid(_)))

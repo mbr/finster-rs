@@ -3,11 +3,13 @@
 use finster::{
     parse_message,
     schema::Error,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
 };
 
 /// Requires valid wire framing before testing a specific layout.
-pub fn decode<T: DecodePayload<Error = Error>>(wire: &[u8]) -> Result<T, DecodeError<Error>> {
+pub fn decode<T: SegmentPayload<DecodeError = Error>>(
+    wire: &[u8],
+) -> Result<T, DecodeError<Error>> {
     let segments = parse_message(wire).expect("valid FinTS wire syntax");
     let [segment] = segments.as_slice() else {
         panic!("expected one segment");

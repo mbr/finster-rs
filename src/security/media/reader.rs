@@ -5,7 +5,7 @@ use sec::Secret;
 use super::{Hihsi1, Hihsis1, Hkhsi1, reference};
 use crate::{
     security::{SecurityError, groups, read_job, shape, text},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -66,9 +66,12 @@ fn field(value: &Option<Secret<String>>, max: usize) -> Result<Option<WireText<'
         .transpose()
 }
 
-impl DecodePayload for Hkhsi1 {
-    type Error = SecurityError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkhsi1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKHSI";
+    const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, false)?;
         groups(s, 1, 3)?;
         shape(s, 0, 1, 1)?;
@@ -83,11 +86,7 @@ impl DecodePayload for Hkhsi1 {
             _ => Err(SecurityError::Field("reader class")),
         }
     }
-}
 
-impl SegmentPayload for Hkhsi1 {
-    const TYPE: &'static str = "HKHSI";
-    const VERSION: u16 = 1;
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         let (class, id, confirmation) = match self {
             Self::Generator {
@@ -110,9 +109,12 @@ impl SegmentPayload for Hkhsi1 {
     }
 }
 
-impl DecodePayload for Hihsi1 {
-    type Error = SecurityError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hihsi1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HIHSI";
+    const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, true)?;
         groups(s, 0, 5)?;
         Ok(Self {
@@ -123,11 +125,7 @@ impl DecodePayload for Hihsi1 {
             firmware: optional(s, 4, 64)?,
         })
     }
-}
 
-impl SegmentPayload for Hihsi1 {
-    const TYPE: &'static str = "HIHSI";
-    const VERSION: u16 = 1;
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         fields(
             s,
@@ -143,9 +141,12 @@ impl SegmentPayload for Hihsi1 {
     }
 }
 
-impl DecodePayload for Hihsis1 {
-    type Error = SecurityError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hihsis1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HIHSIS";
+    const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, true)?;
         groups(s, 4, 4)?;
         shape(s, 3, 2, 2)?;
@@ -155,11 +156,7 @@ impl DecodePayload for Hihsis1 {
             confirmation_required: flag(s, 3, 1)?,
         })
     }
-}
 
-impl SegmentPayload for Hihsis1 {
-    const TYPE: &'static str = "HIHSIS";
-    const VERSION: u16 = 1;
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         self.header.write(s);
         s.deg()

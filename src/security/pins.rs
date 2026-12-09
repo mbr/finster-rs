@@ -3,7 +3,7 @@
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -55,8 +55,54 @@ fn identifier(value: &str) -> Result<WireText<'_>, WriteError> {
 }
 
 impl SegmentPayload for Hipins1 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIPINS";
     const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        if s.reference().is_none() {
+            return Err(SecurityError::Field("reference"));
+        }
+        groups(s, 4, 4)?;
+        shape(s, 3, 0, 5 + 2 * 999)?;
+        let header = read_job(s)?;
+        let n = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
+        let present = |d| !matches!(s.de(3, d), None | Some([])) || s.is_binary(3, d);
+        let length = |d| {
+            present(d)
+                .then(|| number(s, 3, d, 2).map(|v| v as u16))
+                .transpose()
+        };
+        let label = |d| present(d).then(|| text(s, 3, d, 30)).transpose();
+        let min_pin = length(0)?;
+        let max_pin = length(1)?;
+        if min_pin.zip(max_pin).is_some_and(|(lo, hi)| lo > hi) {
+            return Err(SecurityError::Field("PIN length range"));
+        }
+        let mut orders = Vec::new();
+        for d in (5..n).step_by(2) {
+            let segment = text(s, 3, d, 6)?;
+            identifier(&segment).map_err(|_| SecurityError::Field("order identifier"))?;
+            let tan_required = match text(s, 3, d + 1, 1)?.as_str() {
+                "J" => true,
+                "N" => false,
+                _ => return Err(SecurityError::Field("TAN required")),
+            };
+            orders.push(OrderRule {
+                segment,
+                tan_required,
+            });
+        }
+        Ok(Self {
+            header,
+            min_pin,
+            max_pin,
+            max_tan: length(2)?,
+            user_label: label(3)?,
+            customer_label: label(4)?,
+            orders,
+        })
+    }
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         self.header.write(seg);
@@ -110,55 +156,6 @@ impl SegmentPayload for Hipins1 {
             });
         }
         Ok(())
-    }
-}
-
-impl DecodePayload for Hipins1 {
-    type Error = SecurityError;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        if s.reference().is_none() {
-            return Err(SecurityError::Field("reference"));
-        }
-        groups(s, 4, 4)?;
-        shape(s, 3, 0, 5 + 2 * 999)?;
-        let header = read_job(s)?;
-        let n = s.deg(3).ok_or(SecurityError::Field("parameters"))?.0.len();
-        let present = |d| !matches!(s.de(3, d), None | Some([])) || s.is_binary(3, d);
-        let length = |d| {
-            present(d)
-                .then(|| number(s, 3, d, 2).map(|v| v as u16))
-                .transpose()
-        };
-        let label = |d| present(d).then(|| text(s, 3, d, 30)).transpose();
-        let min_pin = length(0)?;
-        let max_pin = length(1)?;
-        if min_pin.zip(max_pin).is_some_and(|(lo, hi)| lo > hi) {
-            return Err(SecurityError::Field("PIN length range"));
-        }
-        let mut orders = Vec::new();
-        for d in (5..n).step_by(2) {
-            let segment = text(s, 3, d, 6)?;
-            identifier(&segment).map_err(|_| SecurityError::Field("order identifier"))?;
-            let tan_required = match text(s, 3, d + 1, 1)?.as_str() {
-                "J" => true,
-                "N" => false,
-                _ => return Err(SecurityError::Field("TAN required")),
-            };
-            orders.push(OrderRule {
-                segment,
-                tan_required,
-            });
-        }
-        Ok(Self {
-            header,
-            min_pin,
-            max_pin,
-            max_tan: length(2)?,
-            user_label: label(3)?,
-            customer_label: label(4)?,
-            orders,
-        })
     }
 }
 

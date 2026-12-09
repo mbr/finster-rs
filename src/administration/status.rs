@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -119,7 +119,45 @@ pub struct Hkpro4 {
     pub continuation: Option<String>,
 }
 
+/// Reports a single status of a message or order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hipro4 {
+    /// Original customer message, not the current status request.
+    pub original: MessageReference,
+    /// Original order segment, absent for whole-message status.
+    pub order: Option<u16>,
+    /// Bank-local date.
+    pub date: Date,
+    /// Bank-local time with second resolution.
+    pub time: Time,
+    /// Feedback including any data element reference and parameters.
+    pub feedback: FeedbackEntry,
+}
+impl Hipro4 {
+    /// Returns the scope of the historical feedback, not its header binding.
+    fn scope(&self) -> Scope {
+        self.order.map_or(Scope::Message, Scope::Segment)
+    }
+}
+
+/// Signals that the client is still active.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Hklif1;
+
+/// Describes the bank's status request limits.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hipros4 {
+    /// Job limits advertised for status requests.
+    pub parameters: JobParameters,
+}
+
+impl NumberedPayload for Hkpro4 {
+    const REQUIRES_REFERENCE: bool = false;
+}
+
 impl SegmentPayload for Hkpro4 {
+    type DecodeError = DecodeError;
+
     const TYPE: &'static str = "HKPRO";
     const VERSION: u16 = 4;
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
@@ -147,30 +185,26 @@ impl SegmentPayload for Hkpro4 {
         }
         Ok(())
     }
-}
 
-/// Reports a single status of a message or order.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hipro4 {
-    /// Original customer message, not the current status request.
-    pub original: MessageReference,
-    /// Original order segment, absent for whole-message status.
-    pub order: Option<u16>,
-    /// Bank-local date.
-    pub date: Date,
-    /// Bank-local time with second resolution.
-    pub time: Time,
-    /// Feedback including any data element reference and parameters.
-    pub feedback: FeedbackEntry,
-}
-impl Hipro4 {
-    /// Returns the scope of the historical feedback, not its header binding.
-    fn scope(&self) -> Scope {
-        self.order.map_or(Scope::Message, Scope::Segment)
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        shape::<Self>(s, 0, &[(0, 1); 4])?;
+        let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
+        Ok(Self {
+            from: optional(0).map(date).transpose()?,
+            until: optional(1).map(date).transpose()?,
+            max_entries: optional(2).map(|b| number(b, 1, 9999)).transpose()?,
+            continuation: optional(3).map(|b| text(b, 35)).transpose()?,
+        })
     }
 }
 
+impl NumberedPayload for Hipro4 {
+    const REQUIRES_REFERENCE: bool = true;
+}
+
 impl SegmentPayload for Hipro4 {
+    type DecodeError = DecodeError;
+
     const TYPE: &'static str = "HIPRO";
     const VERSION: u16 = 4;
 
@@ -202,61 +236,8 @@ impl SegmentPayload for Hipro4 {
         .as_bytes());
         self.feedback.write_group(s, self.scope())
     }
-}
 
-/// Signals that the client is still active.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Hklif1;
-impl SegmentPayload for Hklif1 {
-    const TYPE: &'static str = "HKLIF";
-    const VERSION: u16 = 1;
-    fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
-        Ok(())
-    }
-}
-
-/// Describes the bank's status request limits.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Hipros4 {
-    /// Job limits advertised for status requests.
-    pub parameters: JobParameters,
-}
-
-impl SegmentPayload for Hipros4 {
-    const TYPE: &'static str = "HIPROS";
-    const VERSION: u16 = 4;
-
-    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
-        self.parameters.write(s);
-        Ok(())
-    }
-}
-
-impl NumberedPayload for Hkpro4 {
-    const REQUIRES_REFERENCE: bool = false;
-}
-
-impl DecodePayload for Hkpro4 {
-    type Error = DecodeError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        shape::<Self>(s, 0, &[(0, 1); 4])?;
-        let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
-        Ok(Self {
-            from: optional(0).map(date).transpose()?,
-            until: optional(1).map(date).transpose()?,
-            max_entries: optional(2).map(|b| number(b, 1, 9999)).transpose()?,
-            continuation: optional(3).map(|b| text(b, 35)).transpose()?,
-        })
-    }
-}
-
-impl NumberedPayload for Hipro4 {
-    const REQUIRES_REFERENCE: bool = true;
-}
-
-impl DecodePayload for Hipro4 {
-    type Error = DecodeError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         let field = |g, d| s.de(g, d).ok_or(DecodeError("missing field"));
         let optional = |g| s.de(g, 0).filter(|b| !b.is_empty());
         shape::<Self>(s, 5, &[(2, 2), (0, 1), (1, 1), (1, 1), (3, 13)])?;
@@ -280,9 +261,18 @@ impl NumberedPayload for Hipros4 {
     const REQUIRES_REFERENCE: bool = true;
 }
 
-impl DecodePayload for Hipros4 {
-    type Error = DecodeError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hipros4 {
+    type DecodeError = DecodeError;
+
+    const TYPE: &'static str = "HIPROS";
+    const VERSION: u16 = 4;
+
+    fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
+        self.parameters.write(s);
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         shape::<Self>(s, 3, &[(1, 1); 3])?;
         Ok(Self {
             parameters: JobParameters::read(s).map_err(|_| DecodeError("job parameters"))?,
@@ -294,9 +284,16 @@ impl NumberedPayload for Hklif1 {
     const REQUIRES_REFERENCE: bool = false;
 }
 
-impl DecodePayload for Hklif1 {
-    type Error = DecodeError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hklif1 {
+    type DecodeError = DecodeError;
+
+    const TYPE: &'static str = "HKLIF";
+    const VERSION: u16 = 1;
+    fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
+        Ok(())
+    }
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         shape::<Self>(s, 0, &[])?;
         Ok(Self)
     }

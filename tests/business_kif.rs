@@ -9,7 +9,7 @@ use finster::{
         },
     },
     parse_message,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::ParsedSegment,
 };
 
@@ -54,7 +54,7 @@ macro_rules! check {
 }
 
 /// Rejects a well-framed segment at the typed boundary.
-fn reject<T: DecodePayload>(wire: &[u8]) {
+fn reject<T: SegmentPayload>(wire: &[u8]) {
     assert!(
         segment(wire).decode_as::<T>().is_err(),
         "accepted {}",

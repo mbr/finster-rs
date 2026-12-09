@@ -9,7 +9,7 @@ use self::{
 use super::{SecurityError, groups, read_job, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -36,18 +36,18 @@ macro_rules! registration {
             /// Registration details.
             pub connection: Connection,
         }
-        impl DecodePayload for $ty {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $ty {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = 3;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, false)?;
                 Ok(Self {
                     connection: Connection::decode(s, 2)?,
                 })
             }
-        }
-        impl SegmentPayload for $ty {
-            const TYPE: &'static str = $id;
-            const VERSION: u16 = 3;
+
             fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 self.connection.write(s, None)
             }
@@ -68,19 +68,19 @@ macro_rules! change {
             /// Replacement details.
             pub connection: Connection,
         }
-        impl DecodePayload for $ty {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $ty {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = 3;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, false)?;
                 Ok(Self {
                     old: Secret::new(scalar(s, 2, 32)?),
                     connection: Connection::decode(s, 3)?,
                 })
             }
-        }
-        impl SegmentPayload for $ty {
-            const TYPE: &'static str = $id;
-            const VERSION: u16 = 3;
+
             fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 self.connection.write(s, Some(&self.old))
             }
@@ -100,9 +100,12 @@ pub struct Hkmtf3 {
     /// Activation code supplied by the bank.
     pub code: Secret<String>,
 }
-impl DecodePayload for Hkmtf3 {
-    type Error = SecurityError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hkmtf3 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKMTF";
+    const VERSION: u16 = 3;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, false)?;
         groups(s, 3, 3)?;
         Ok(Self {
@@ -111,10 +114,7 @@ impl DecodePayload for Hkmtf3 {
             code: Secret::new(scalar(s, 2, 64)?),
         })
     }
-}
-impl SegmentPayload for Hkmtf3 {
-    const TYPE: &'static str = "HKMTF";
-    const VERSION: u16 = 3;
+
     fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         s.deg().de(self.class.code());
         field(s, Some(&self.name), 32)?;
@@ -130,9 +130,12 @@ pub struct Hktml2 {
     /// Requested state change.
     pub action: Action,
 }
-impl DecodePayload for Hktml2 {
-    type Error = SecurityError;
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+impl SegmentPayload for Hktml2 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKTML";
+    const VERSION: u16 = 2;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, false)?;
         groups(s, 4, 4)?;
         Ok(Self {
@@ -144,10 +147,7 @@ impl DecodePayload for Hktml2 {
             },
         })
     }
-}
-impl SegmentPayload for Hktml2 {
-    const TYPE: &'static str = "HKTML";
-    const VERSION: u16 = 2;
+
     fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         self.target.write(s)?;
         s.deg().de(match self.action {
@@ -169,17 +169,17 @@ macro_rules! parameters {
             $(/// Connection-specific requirements.
             pub $requirements: Requirements,)?
         }
-        impl DecodePayload for $ty {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $ty {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $ver;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, true)?;
                 groups(s, $count, $count)?;
                 Ok(Self { header: read_job(s)?, $($requirements: Requirements::decode(s)?,)? })
             }
-        }
-        impl SegmentPayload for $ty {
-            const TYPE: &'static str = $id;
-            const VERSION: u16 = $ver;
+
             fn write(&self, s: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 self.header.write(s);
                 $(self.$requirements.write(s);)?

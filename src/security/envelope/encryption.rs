@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     security::{SecurityError, binary, groups, shape, text},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -94,10 +94,12 @@ impl fmt::Debug for Hnvsk3 {
     }
 }
 
-impl DecodePayload for Hnvsk3 {
-    type Error = SecurityError;
+impl SegmentPayload for Hnvsk3 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HNVSK";
+    const VERSION: u16 = 3;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         header(s, Some(998))?;
         groups(s, 8, 9)?;
         let payload = Self {
@@ -114,11 +116,6 @@ impl DecodePayload for Hnvsk3 {
         policy::encryption(&payload)?;
         Ok(payload)
     }
-}
-
-impl SegmentPayload for Hnvsk3 {
-    const TYPE: &'static str = "HNVSK";
-    const VERSION: u16 = 3;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         policy::encryption(self)?;

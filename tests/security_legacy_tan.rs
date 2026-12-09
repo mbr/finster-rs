@@ -8,7 +8,7 @@ use finster::{
             Hitan1, Hitan2, Hitan3, Hitan4, Hitan5, Hktan1, Hktan2, Hktan3, Hktan4, Hktan5,
         },
     },
-    segments::{DecodeError, DecodePayload, Segment, SegmentPayload},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 use sec::Secret;
@@ -19,7 +19,7 @@ fn parse(bytes: &[u8]) -> ParsedSegment {
 }
 
 /// Checks that decoding and writing preserve field positions and framing.
-fn round_trip<T: DecodePayload<Error = SecurityError> + std::fmt::Debug>(bytes: &[u8]) {
+fn round_trip<T: SegmentPayload<DecodeError = SecurityError> + std::fmt::Debug>(bytes: &[u8]) {
     let s = parse(bytes);
     let payload = s.decode_as::<T>().expect("valid payload");
     assert!(!format!("{payload:?}").contains("private"));
@@ -58,7 +58,7 @@ fn archived_layouts_match_independent_fixtures() {
 }
 
 /// Requires a field error rather than a header identity mismatch.
-fn invalid<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) {
+fn invalid<T: SegmentPayload<DecodeError = SecurityError>>(bytes: &[u8]) {
     assert!(
         matches!(
             parse(bytes).decode_as::<T>(),
@@ -71,8 +71,8 @@ fn invalid<T: DecodePayload<Error = SecurityError>>(bytes: &[u8]) {
 /// Checks header references and the version-specific Latin-1 challenge bound.
 fn check_version<Request, Response>(limit: usize)
 where
-    Request: DecodePayload<Error = SecurityError>,
-    Response: DecodePayload<Error = SecurityError> + std::fmt::Debug,
+    Request: SegmentPayload<DecodeError = SecurityError>,
+    Response: SegmentPayload<DecodeError = SecurityError> + std::fmt::Debug,
 {
     let version = Request::VERSION;
     invalid::<Request>(format!("HKTAN:7:{version}:1+4'").as_bytes());

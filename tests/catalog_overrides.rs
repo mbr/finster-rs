@@ -3,7 +3,7 @@
 use finster::{
     parse_message,
     schema::layouts::{Hifpb1, Hikau1, Hikau2, Hikau3, Hipkb1, Hkdsw1, Hkkaa1, Hkpvl1, Hkwek1},
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -49,7 +49,7 @@ fn checks_sparse_code_ranges_and_positive_limits_on_both_paths() {
 /// Checks GV dictionary domains and the narrower segment-specific constraints.
 #[test]
 fn distinguishes_numeric_width_from_value_and_prose_from_general_codes() {
-    fn check<T: DecodePayload>(good: &str, bad: &str) {
+    fn check<T: SegmentPayload>(good: &str, bad: &str) {
         assert!(segment(good).decode_as::<T>().is_ok(), "{good}");
         assert!(
             matches!(segment(bad).decode_as::<T>(), Err(DecodeError::Payload(_))),

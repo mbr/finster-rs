@@ -6,7 +6,7 @@
 
 use crate::{
     extensions::{end, latin1, optional_scalar, validated},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment, RawDeg,
         writer::{SegmentWriter, WireText, WriteError},
@@ -124,12 +124,10 @@ impl SegmentPayload for Hkvpp1 {
         }
         Ok(())
     }
-}
 
-impl DecodePayload for Hkvpp1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 4)?;
             let reports = group(seg, 0, 1, 99)?;
@@ -163,12 +161,10 @@ impl SegmentPayload for Hkvpa1 {
     fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
         write_binary(seg, &self.vop_id)
     }
-}
 
-impl DecodePayload for Hkvpa1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 1)?;
             Ok(Self {
@@ -188,12 +184,10 @@ impl SegmentPayload for Hkvoo1 {
     fn write(&self, _: &mut SegmentWriter) -> Result<(), WriteError> {
         Ok(())
     }
-}
 
-impl DecodePayload for Hkvoo1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 0)?;
             Ok(Self)
@@ -220,12 +214,10 @@ impl SegmentPayload for Hivoo1 {
         }
         Ok(())
     }
-}
 
-impl DecodePayload for Hivoo1 {
-    type Error = WriteError;
+    type DecodeError = WriteError;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         validated(seg, || {
             end(seg, 2)?;
             Ok(Self {

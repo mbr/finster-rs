@@ -18,7 +18,7 @@ use crate::{
         sal::{Account, Timestamp},
     },
     field::{Amount, BankId},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe,
         writer::{SegmentWriter, WireText, WriteError},
@@ -257,10 +257,12 @@ impl<'a> Group<'a> {
     }
 }
 
-impl DecodePayload for Hibaz1 {
-    type Error = Error;
+impl SegmentPayload for Hibaz1 {
+    const TYPE: &'static str = "HIBAZ";
+    const VERSION: u16 = 1;
+    type DecodeError = Error;
 
-    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         super::check_reference::<Self>(seg)?;
         if seg.deg(8).is_some() {
             return Err(Error::Invalid("too many HIBAZ groups"));
@@ -352,11 +354,6 @@ impl DecodePayload for Hibaz1 {
             missing,
         })
     }
-}
-
-impl SegmentPayload for Hibaz1 {
-    const TYPE: &'static str = "HIBAZ";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         let mut account = self

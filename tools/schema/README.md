@@ -1,6 +1,6 @@
 # Business schema compiler
 
-`compile.py` reads the numbered DE/DEG rows from `tools/catalog/inventory.json`. It checks the source digest, resolves chapter D groups and chapter B shared formats, and emits Rust records implementing `DecodePayload` and `SegmentPayload` into `src/schema/layouts.rs`. `specialized.tsv` excludes pairs already handled by other codecs. Normal builds use the checked-in Rust; no build script, PDF reader, Python installation or network access is required.
+`compile.py` reads the numbered DE/DEG rows from `tools/catalog/inventory.json`. It checks the source digest, resolves chapter D groups and chapter B shared formats, and emits Rust records implementing `SegmentPayload` into `src/schema/layouts.rs`. `specialized.tsv` excludes pairs already handled by other codecs. Normal builds use the checked-in Rust; no build script, PDF reader, Python installation or network access is required.
 
 From the repository root, regenerate with `python3 -B tools/schema/compile.py` followed by `python3 -B tools/schema/smoke.py`. Use the project's `rustfmt`. Run `cargo test --test schema_smoke --test schema_original --test schema_encode --test schema_boundaries --test catalog_overrides`. The smoke corpus exercises every generated codec via the test-only `smoke_layouts.rs` table; it does not establish the accuracy of the source tables. `schema_original` uses examples from the Formals PDF instead of computing expected bytes with the compiler.
 

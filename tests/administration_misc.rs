@@ -12,7 +12,7 @@ use finster::{
         job::{JobParameters, SecurityClass},
     },
     parse_message,
-    segments::{DecodeError, DecodePayload, Segment},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
@@ -27,7 +27,7 @@ fn bank() -> BankId {
 /// Checks independent typed and byte expectations in both directions.
 fn fixture<T>(body: T, number: u16, reference: Option<u16>, literal: &[u8])
 where
-    T: NumberedPayload + DecodePayload<Error = MiscError> + std::fmt::Debug + PartialEq,
+    T: NumberedPayload<DecodeError = MiscError> + std::fmt::Debug + PartialEq,
 {
     let mut bytes = Vec::new();
     body.encode(&mut MessageWriter::new(&mut bytes), number, reference)
@@ -37,7 +37,7 @@ where
 }
 
 /// Decodes the first segment without involving the typed writer.
-fn decode<T: DecodePayload>(bytes: &[u8]) -> Result<T, DecodeError<T::Error>> {
+fn decode<T: SegmentPayload>(bytes: &[u8]) -> Result<T, DecodeError<T::DecodeError>> {
     parse_message(bytes).expect("valid common syntax")[0].decode_as::<T>()
 }
 
@@ -153,7 +153,7 @@ fn communication_access() {
 }
 
 /// Each malformed literal must fail in the typed codec, not the lexer.
-fn rejects<T: DecodePayload>(fixtures: &[&[u8]]) {
+fn rejects<T: SegmentPayload>(fixtures: &[&[u8]]) {
     for literal in fixtures {
         assert!(
             decode::<T>(literal).is_err(),

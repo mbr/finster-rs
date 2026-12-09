@@ -7,19 +7,19 @@ use finster::{
     },
     field::Amount,
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
 /// Parses one complete segment using the binary-aware lexer.
-fn decode<T: DecodePayload>(wire: &[u8]) -> Result<T, DecodeError<T::Error>> {
+fn decode<T: SegmentPayload>(wire: &[u8]) -> Result<T, DecodeError<T::DecodeError>> {
     let segments = parse_message(wire).expect("valid wire syntax");
     assert_eq!(segments.len(), 1);
     segments[0].decode_as()
 }
 
 /// Checks that decoding recovers a body which writes the original bytes.
-fn roundtrip<T: DecodePayload<Error = ParameterError> + NumberedPayload>(wire: &[u8]) -> T {
+fn roundtrip<T: NumberedPayload<DecodeError = ParameterError>>(wire: &[u8]) -> T {
     let body = decode::<T>(wire).expect("valid parameter body");
     let mut bytes = Vec::new();
     assert!(
@@ -114,7 +114,7 @@ fn account_extension_after_transaction_slots() {
 #[test]
 fn rejects_unsupported_layouts_and_invalid_fields() {
     /// Checks each malformed fixture against its concrete layout.
-    fn reject<T: DecodePayload>(fixtures: &[&str]) {
+    fn reject<T: SegmentPayload>(fixtures: &[&str]) {
         for wire in fixtures {
             assert!(decode::<T>(wire.as_bytes()).is_err(), "accepted {wire}");
         }

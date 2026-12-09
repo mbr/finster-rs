@@ -8,7 +8,7 @@ use std::{fmt, str::FromStr};
 use super::NumberedPayload;
 use crate::{
     field::{Amount, BankId, CurrencyCode, Iban, NationalAccount},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -268,58 +268,6 @@ impl NumberedPayload for Hiupd6 {
     const REQUIRES_REFERENCE: bool = true;
 }
 
-impl SegmentPayload for Hibpa3 {
-    const TYPE: &'static str = "HIBPA";
-    const VERSION: u16 = 3;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(
-            seg,
-            vec![
-                one(self.bpd_version),
-                bank_fields(&self.bank),
-                one(&self.name),
-                one(self.max_transactions),
-                self.languages.iter().map(ToString::to_string).collect(),
-                self.versions.iter().map(ToString::to_string).collect(),
-                optional(self.max_message_size),
-                optional(self.min_timeout),
-                optional(self.max_timeout),
-            ],
-        )
-    }
-}
-
-impl SegmentPayload for Hiupa4 {
-    const TYPE: &'static str = "HIUPA";
-    const VERSION: u16 = 4;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(
-            seg,
-            vec![
-                one(&self.user_id),
-                one(self.upd_version),
-                one(match self.unlisted {
-                    UnlistedTransactions::Forbidden => 0,
-                    UnlistedTransactions::CheckOnline => 1,
-                }),
-                optional(self.name.as_ref()),
-                optional(self.extension.as_ref()),
-            ],
-        )
-    }
-}
-
-impl SegmentPayload for Hiupd6 {
-    const TYPE: &'static str = "HIUPD";
-    const VERSION: u16 = 6;
-    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
-        self.validate()?;
-        write_groups(seg, self.groups())
-    }
-}
-
 impl From<ParameterError> for WriteError {
     fn from(error: ParameterError) -> Self {
         match error {
@@ -345,8 +293,28 @@ fn write_groups(
     Ok(())
 }
 
-impl DecodePayload for Hibpa3 {
-    type Error = ParameterError;
+impl SegmentPayload for Hibpa3 {
+    type DecodeError = ParameterError;
+
+    const TYPE: &'static str = "HIBPA";
+    const VERSION: u16 = 3;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(
+            seg,
+            vec![
+                one(self.bpd_version),
+                bank_fields(&self.bank),
+                one(&self.name),
+                one(self.max_transactions),
+                self.languages.iter().map(ToString::to_string).collect(),
+                self.versions.iter().map(ToString::to_string).collect(),
+                optional(self.max_message_size),
+                optional(self.min_timeout),
+                optional(self.max_timeout),
+            ],
+        )
+    }
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self> {
         check(seg.reference().is_some(), "HKVVB reference")?;
@@ -396,8 +364,27 @@ impl Hibpa3 {
     }
 }
 
-impl DecodePayload for Hiupa4 {
-    type Error = ParameterError;
+impl SegmentPayload for Hiupa4 {
+    type DecodeError = ParameterError;
+
+    const TYPE: &'static str = "HIUPA";
+    const VERSION: u16 = 4;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(
+            seg,
+            vec![
+                one(&self.user_id),
+                one(self.upd_version),
+                one(match self.unlisted {
+                    UnlistedTransactions::Forbidden => 0,
+                    UnlistedTransactions::CheckOnline => 1,
+                }),
+                optional(self.name.as_ref()),
+                optional(self.extension.as_ref()),
+            ],
+        )
+    }
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self> {
         check(seg.reference().is_some(), "HKVVB reference")?;
@@ -493,8 +480,15 @@ impl Limit {
     }
 }
 
-impl DecodePayload for Hiupd6 {
-    type Error = ParameterError;
+impl SegmentPayload for Hiupd6 {
+    type DecodeError = ParameterError;
+
+    const TYPE: &'static str = "HIUPD";
+    const VERSION: u16 = 6;
+    fn write(&self, seg: &mut SegmentWriter) -> std::result::Result<(), WriteError> {
+        self.validate()?;
+        write_groups(seg, self.groups())
+    }
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self> {
         check(seg.reference().is_some(), "HKVVB reference")?;

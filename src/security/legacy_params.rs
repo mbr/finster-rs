@@ -5,7 +5,7 @@ use self::fields::{An, Codec, Flag, Input, Mode, Num, Opt, Output, ZeroOrTwo};
 use crate::{
     field::job::JobParameters,
     security::{SecurityError, groups, read_job},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -260,10 +260,20 @@ macro_rules! payload {
             pub methods: Vec<$method>,
         }
 
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl $name {
+            /// Checks cross-field process constraints for every advertisement.
+            fn valid_process(&self) -> bool {
+                let $o = &self.options;
+                self.methods.iter().all(|$m| $valid)
+            }
+        }
 
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITANS";
+            const VERSION: u16 = $version;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 if s.reference().is_none() {
                     return Err(SecurityError::Field("segment reference"));
                 }
@@ -281,19 +291,6 @@ macro_rules! payload {
                 }
                 Ok(body)
             }
-        }
-
-        impl $name {
-            /// Checks cross-field process constraints for every advertisement.
-            fn valid_process(&self) -> bool {
-                let $o = &self.options;
-                self.methods.iter().all(|$m| $valid)
-            }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HITANS";
-            const VERSION: u16 = $version;
 
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 if !self.valid_process() {

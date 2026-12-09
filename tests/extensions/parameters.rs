@@ -5,14 +5,14 @@ use std::fmt::Debug;
 use finster::{
     extensions::vop::parameters::{Hivoos1, Hivpas1, Hivpps1, ReportDelivery},
     field::job::{JobParameters, SecurityClass},
-    segments::DecodePayload,
+    segments::SegmentPayload,
     wire::writer::{MessageWriter, WriteError},
 };
 
 use super::fixture::parsed;
 
 /// Compares the typed payload and its wire image independently.
-fn fixture<T: DecodePayload<Error = WriteError> + Debug + Eq>(value: T, wire: &[u8]) {
+fn fixture<T: SegmentPayload<DecodeError = WriteError> + Debug + Eq>(value: T, wire: &[u8]) {
     assert_eq!(parsed(wire).decode_as::<T>().expect("valid fixture"), value);
     let mut bytes = Vec::new();
     value

@@ -5,7 +5,7 @@ use sec::Secret;
 use super::{SecurityError, groups, number, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -162,9 +162,12 @@ macro_rules! inventory {
             $(/// Medium class filter, including `A` for all classes.
             pub $class: char,)?
         }
-        impl DecodePayload for $request {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $request {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HKTAB";
+            const VERSION: u16 = $version;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, false)?;
                 let count = if Self::VERSION >= 4 { 2 } else { 1 };
                 groups(s, count, count)?;
@@ -173,10 +176,7 @@ macro_rules! inventory {
                     $($class: read_class(s, Self::VERSION)?,)?
                 })
             }
-        }
-        impl SegmentPayload for $request {
-            const TYPE: &'static str = "HKTAB";
-            const VERSION: u16 = $version;
+
             fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
                 $(if !classes(Self::VERSION).contains(self.$class) {
                     return Err(WriteError::InvalidField("media class"));
@@ -193,17 +193,17 @@ macro_rules! inventory {
             /// Zero to 99 media in wire order.
             pub entries: Vec<medium::Medium>,
         }
-        impl DecodePayload for $reply {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $reply {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITAB";
+            const VERSION: u16 = $version;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, true)?;
                 let (usage, entries) = read_inventory(s, Self::VERSION)?;
                 Ok(Self { usage, entries })
             }
-        }
-        impl SegmentPayload for $reply {
-            const TYPE: &'static str = "HITAB";
-            const VERSION: u16 = $version;
+
             fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
                 write_inventory(s, Self::VERSION, self.usage, &self.entries)
             }
@@ -213,17 +213,17 @@ macro_rules! inventory {
             /// Common business parameter fields.
             pub header: JobParameters,
         }
-        impl DecodePayload for $params {
-            type Error = SecurityError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $params {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = "HITABS";
+            const VERSION: u16 = $version;
+
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 reference(s, true)?;
                 groups(s, 3, 3)?;
                 Ok(Self { header: read_job(s)? })
             }
-        }
-        impl SegmentPayload for $params {
-            const TYPE: &'static str = "HITABS";
-            const VERSION: u16 = $version;
+
             fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.header.write(s);
                 Ok(())

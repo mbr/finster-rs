@@ -6,7 +6,7 @@ use sec::Secret;
 use super::{SecurityError, groups, read_job, shape, tan::Account, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -168,20 +168,19 @@ fn flag(s: &ParsedSegment, g: usize, d: usize) -> Result<bool, SecurityError> {
 /// Binds a typed body codec to its exact header.
 macro_rules! codec {
     ($name:ident, $id:literal, $v:literal, $bpd:literal, |$s:ident| $read:block, |$this:ident, $out:ident| $write:block) => {
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $id;
+            const VERSION: u16 = $v;
 
-            fn decode_body($s: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body($s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 if $s.reference().is_some() != $bpd {
                     let field = if $bpd { "HKVVB reference" } else { "order reference" };
                     return Err(SecurityError::Field(field));
                 }
                 $read
             }
-        }
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = $id;
-            const VERSION: u16 = $v;
+
             fn write(&$this, $out: &mut SegmentWriter<'_>) -> Result<(), WriteError> $write
         }
     };

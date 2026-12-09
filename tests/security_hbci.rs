@@ -6,7 +6,7 @@ use finster::{
         SecurityError,
         hbci::{Hicers1, Hiisa3, Hissp3, Hkisa3, Hksak3, Hkssp3, KeyName},
     },
-    segments::{DecodeError, DecodePayload, Segment},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::{ParsedSegment, writer::MessageWriter},
 };
 
@@ -20,7 +20,7 @@ fn parsed(wire: &[u8]) -> ParsedSegment {
 }
 
 /// Writes the decoded payload under its transmitted number and reference.
-fn roundtrip<T: DecodePayload<Error = SecurityError>>(wire: &[u8]) -> T {
+fn roundtrip<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) -> T {
     let s = parsed(wire);
     let value = s.decode_as::<T>().expect("decode fixture");
     let mut out = Vec::new();
@@ -104,7 +104,7 @@ fn bounds_policy_repetitions() {
 }
 
 /// Requires a concrete decoder to reject each malformed fixture.
-fn reject<T: DecodePayload>(fixtures: &[&str]) {
+fn reject<T: SegmentPayload>(fixtures: &[&str]) {
     for wire in fixtures {
         assert!(
             parsed(wire.as_bytes()).decode_as::<T>().is_err(),

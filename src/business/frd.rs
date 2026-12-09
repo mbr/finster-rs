@@ -5,7 +5,7 @@
 use crate::{
     business::{Error, check_reference, reject_binary},
     field::BankId,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe, RawDeg,
         writer::{SegmentWriter, WireText, WriteError},
@@ -88,8 +88,10 @@ fn group(fields: &[&str]) -> RawDeg {
     )
 }
 
-impl DecodePayload for Hkfrd4 {
-    type Error = Error;
+impl SegmentPayload for Hkfrd4 {
+    const TYPE: &'static str = "HKFRD";
+    const VERSION: u16 = 4;
+    type DecodeError = Error;
 
     fn decode_body(seg: &ParsedSegment) -> Result<Self, Error> {
         check_reference::<Self>(seg)?;
@@ -136,6 +138,14 @@ impl DecodePayload for Hkfrd4 {
             years,
             continuation: scalar(seg, 14)?.map(|b| text(b, 35)).transpose()?,
         })
+    }
+
+    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
+        let groups = self.groups().map_err(|e| match e {
+            Error::Invalid(name) => WriteError::InvalidField(name),
+            _ => WriteError::InvalidField("HKFRD bank identifier"),
+        })?;
+        seg.write_raw_body(&groups)
     }
 }
 
@@ -192,18 +202,5 @@ impl Hkfrd4 {
             put(14, group(&[s]));
         }
         Ok(groups)
-    }
-}
-
-impl SegmentPayload for Hkfrd4 {
-    const TYPE: &'static str = "HKFRD";
-    const VERSION: u16 = 4;
-
-    fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
-        let groups = self.groups().map_err(|e| match e {
-            Error::Invalid(name) => WriteError::InvalidField(name),
-            _ => WriteError::InvalidField("HKFRD bank identifier"),
-        })?;
-        seg.write_raw_body(&groups)
     }
 }

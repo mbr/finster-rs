@@ -6,20 +6,20 @@ use finster::{
         SecurityError,
         tan::{Hitan6, Hitan7, Hktan6, Hktan7, OrderDetails, Process},
     },
-    segments::{DecodeError, DecodePayload, Segment},
+    segments::{DecodeError, Segment, SegmentPayload},
     wire::writer::MessageWriter,
 };
 use sec::Secret;
 
 /// Checks whether the concrete TAN codec accepts the original fixture.
-fn accepted<T: DecodePayload>(wire: &[u8]) -> bool {
+fn accepted<T: SegmentPayload>(wire: &[u8]) -> bool {
     parse_message(wire).expect("lexically valid fixture")[0]
         .decode_as::<T>()
         .is_ok()
 }
 
 /// Reproduces original bytes with a specific payload and its parsed reference.
-fn roundtrip<T: DecodePayload<Error = SecurityError>>(wire: &[u8]) -> T {
+fn roundtrip<T: SegmentPayload<DecodeError = SecurityError>>(wire: &[u8]) -> T {
     let segments = parse_message(wire).expect("valid wire");
     let s = &segments[0];
     let payload = s.decode_as::<T>().expect("valid body");

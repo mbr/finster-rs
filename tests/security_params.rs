@@ -6,7 +6,7 @@ use finster::{
         SecurityError,
         params::{Hitans6, Hitans7},
     },
-    segments::{DecodeError, DecodePayload, SegmentPayload},
+    segments::{DecodeError, SegmentPayload},
     wire::writer::MessageWriter,
 };
 
@@ -18,13 +18,13 @@ const V7: &str = "HITANS:3:7:2+999+0+4+J:N:0:901:2:APP_1:Decoupled::Approve:::Ch
 const SINGLE: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
 
 /// Passes each independent fixture through the real wire parser.
-fn unpack<T: DecodePayload>(wire: &str) -> Result<T, DecodeError<T::Error>> {
+fn unpack<T: SegmentPayload>(wire: &str) -> Result<T, DecodeError<T::DecodeError>> {
     let segments = parse_message(wire.as_bytes()).expect("well-framed fixture");
     segments[0].decode_as::<T>()
 }
 
 /// Checks that encoding recreates the fixture, including reference and padding.
-fn fixture<T: DecodePayload<Error = SecurityError>>(wire: &str) -> T {
+fn fixture<T: SegmentPayload<DecodeError = SecurityError>>(wire: &str) -> T {
     let parsed = parse_message(wire.as_bytes()).expect("well-framed fixture");
     let segment = &parsed[0];
     let value = segment.decode_as::<T>().expect("valid HITANS");

@@ -7,12 +7,12 @@
 use finster::{
     catalog::{CatalogError, parameters},
     parse_message,
-    segments::{DecodeError, DecodePayload},
+    segments::{DecodeError, SegmentPayload},
     wire::ParsedSegment,
 };
 
 /// Checks that this layout, not merely its header, rejected the fixture.
-fn rejects<T: DecodePayload<Error = CatalogError>>(parsed: &ParsedSegment) -> bool {
+fn rejects<T: SegmentPayload<DecodeError = CatalogError>>(parsed: &ParsedSegment) -> bool {
     matches!(
         parsed.decode_as::<T>(),
         Err(DecodeError::Payload(CatalogError))

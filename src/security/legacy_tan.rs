@@ -7,7 +7,7 @@ use sec::Secret;
 use self::fields::Slot;
 use super::{SecurityError, groups, number, shape, tan::Account};
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         MAX_BINARY_LENGTH, ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -28,10 +28,21 @@ macro_rules! layout {
             $( $(#[$doc])* pub $field: $ty, )+
         }
 
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl $name {
+            /// Checks process dependencies that do not require dialog context.
+            fn validate(&self) -> Result<(), SecurityError> {
+                let $s = self;
+                if (1..=4).contains(&self.process) && ($valid) { Ok(()) }
+                else { Err(SecurityError::Field("TAN process fields")) }
+            }
+        }
 
-            fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::Error> {
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = $version;
+
+            fn decode_body(segment: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 if segment.reference().is_some() != (Self::TYPE == "HITAN") {
                     return Err(SecurityError::Field("TAN header reference"));
                 }
@@ -44,20 +55,7 @@ macro_rules! layout {
                 payload.validate()?;
                 Ok(payload)
             }
-        }
 
-        impl $name {
-            /// Checks process dependencies that do not require dialog context.
-            fn validate(&self) -> Result<(), SecurityError> {
-                let $s = self;
-                if (1..=4).contains(&self.process) && ($valid) { Ok(()) }
-                else { Err(SecurityError::Field("TAN process fields")) }
-            }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = $kind;
-            const VERSION: u16 = $version;
             fn write(&self, out: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.validate()?;
                 out.deg().de(WireText::an(&self.process.to_string())?);

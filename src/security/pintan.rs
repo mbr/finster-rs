@@ -10,7 +10,7 @@ use sec::Secret;
 use super::{SecurityError, groups, read_job, shape, text};
 use crate::{
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -97,10 +97,12 @@ pub struct Hkpae1 {
     pub pin: Option<Secret<String>>,
 }
 
-impl DecodePayload for Hkpae1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hkpae1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HKPAE";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference::<Self>(s)?;
         groups(s, 0, 1)?;
         if s.deg(0).is_some() {
@@ -110,11 +112,6 @@ impl DecodePayload for Hkpae1 {
             pin: optional(s, 0, 0, 99)?.map(Secret::new),
         })
     }
-}
-
-impl SegmentPayload for Hkpae1 {
-    const TYPE: &'static str = "HKPAE";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if let Some(pin) = &self.pin {
@@ -131,19 +128,16 @@ macro_rules! pin_order {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct $name;
 
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = 1;
 
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 groups(s, 0, 0)?;
                 Ok(Self)
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = $kind;
-            const VERSION: u16 = 1;
 
             fn write(&self, _: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 Ok(())
@@ -165,21 +159,18 @@ macro_rules! pin_parameters {
             pub header: JobParameters,
         }
 
-        impl DecodePayload for $name {
-            type Error = SecurityError;
+        impl SegmentPayload for $name {
+            type DecodeError = SecurityError;
+            const TYPE: &'static str = $kind;
+            const VERSION: u16 = 1;
 
-            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 check_reference::<Self>(s)?;
                 groups(s, 3, 3)?;
                 Ok(Self {
                     header: read_job(s)?,
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = $kind;
-            const VERSION: u16 = 1;
 
             fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
                 self.header.write(seg);

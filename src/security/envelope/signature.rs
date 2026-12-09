@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     security::{SecurityError, groups, shape, text},
-    segments::{DecodePayload, SegmentPayload, shared::control_reference},
+    segments::{SegmentPayload, shared::control_reference},
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -56,10 +56,12 @@ fn code(value: &str) -> Result<WireText<'_>, WriteError> {
     WireText::an_required(value, 3, "signature code")
 }
 
-impl DecodePayload for Hnshk4 {
-    type Error = SecurityError;
+impl SegmentPayload for Hnshk4 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HNSHK";
+    const VERSION: u16 = 4;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         header(s, None)?;
         groups(s, 11, 12)?;
         for g in [1, 2, 3, 4, 6] {
@@ -114,11 +116,6 @@ impl DecodePayload for Hnshk4 {
         policy::signature(&payload)?;
         Ok(payload)
     }
-}
-
-impl SegmentPayload for Hnshk4 {
-    const TYPE: &'static str = "HNSHK";
-    const VERSION: u16 = 4;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         policy::signature(self)?;

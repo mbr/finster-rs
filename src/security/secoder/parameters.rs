@@ -7,7 +7,7 @@ use super::{
     Hiazss1, Hiviss1, check_reference,
 };
 use crate::{
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WireText, WriteError},
@@ -128,10 +128,12 @@ fn field(s: &str, max: usize) -> Result<WireText<'_>, WriteError> {
     WireText::an_required(s, max, "Secoder parameter")
 }
 
-impl DecodePayload for Hiazss1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hiazss1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HIAZSS";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         check_reference(s, true)?;
         groups(s, 4, 4)?;
         let header = read_job(s)?;
@@ -155,37 +157,6 @@ impl DecodePayload for Hiazss1 {
             transactions,
         })
     }
-}
-
-impl DecodePayload for Hiviss1 {
-    type Error = SecurityError;
-
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
-        check_reference(s, true)?;
-        groups(s, 4, 4)?;
-        let header = read_job(s)?;
-        let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
-        shape(s, 3, 2, usize::MAX)?;
-        let display_table = text(s, 3, 0, 16384)?;
-        let indices = display_indices(&display_table)?;
-        let rules = (1..group.0.len())
-            .map(|i| {
-                let rule = text(s, 3, i, RULE_LIMIT)?;
-                check_rule(&rule, &indices)?;
-                Ok(rule)
-            })
-            .collect::<Result<_, SecurityError>>()?;
-        Ok(Self {
-            header,
-            display_table,
-            rules,
-        })
-    }
-}
-
-impl SegmentPayload for Hiazss1 {
-    const TYPE: &'static str = "HIAZSS";
-    const VERSION: u16 = 1;
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if self.transactions.is_empty() {
@@ -210,8 +181,31 @@ impl SegmentPayload for Hiazss1 {
 }
 
 impl SegmentPayload for Hiviss1 {
+    type DecodeError = SecurityError;
     const TYPE: &'static str = "HIVISS";
     const VERSION: u16 = 1;
+
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+        check_reference(s, true)?;
+        groups(s, 4, 4)?;
+        let header = read_job(s)?;
+        let group = s.deg(3).ok_or(SecurityError::Field("parameters"))?;
+        shape(s, 3, 2, usize::MAX)?;
+        let display_table = text(s, 3, 0, 16384)?;
+        let indices = display_indices(&display_table)?;
+        let rules = (1..group.0.len())
+            .map(|i| {
+                let rule = text(s, 3, i, RULE_LIMIT)?;
+                check_rule(&rule, &indices)?;
+                Ok(rule)
+            })
+            .collect::<Result<_, SecurityError>>()?;
+        Ok(Self {
+            header,
+            display_table,
+            rules,
+        })
+    }
 
     fn write(&self, seg: &mut SegmentWriter<'_>) -> Result<(), WriteError> {
         if self.rules.is_empty() {
@@ -241,7 +235,7 @@ mod tests {
         field::job::{JobParameters, SecurityClass},
         parse_message,
         security::SecurityError,
-        segments::{DecodePayload, SegmentPayload},
+        segments::SegmentPayload,
         wire::writer::MessageWriter,
     };
 
@@ -267,7 +261,7 @@ mod tests {
     }
 
     /// Checks the typed fields and exact bank segment encoding.
-    fn fixture<T: DecodePayload<Error = SecurityError> + PartialEq>(wire: &[u8], value: T) {
+    fn fixture<T: SegmentPayload<DecodeError = SecurityError> + PartialEq>(wire: &[u8], value: T) {
         let parsed = parse_message(wire).expect("wire fixture");
         assert!(parsed[0].decode_as::<T>().expect("parameters") == value);
         let mut out = Vec::new();

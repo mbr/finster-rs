@@ -58,16 +58,14 @@ macro_rules! parameter_types {
             pub $field: bool,)*
         }
         impl crate::segments::SegmentPayload for $name {
+            type DecodeError = super::CatalogError;
             const TYPE: &'static str = $id;
             const VERSION: u16 = $ver;
             fn write(&self, s: &mut crate::wire::writer::SegmentWriter<'_>) -> Result<(), crate::wire::writer::WriteError> {
                 super::bpd::write(self.common, s, &[$(self.$field),*]);
                 Ok(())
             }
-        }
-        impl crate::segments::DecodePayload for $name {
-            type Error = super::CatalogError;
-            fn decode_body(s: &crate::wire::ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(s: &crate::wire::ParsedSegment) -> Result<Self, Self::DecodeError> {
                 let (common, [$($field),*]) = super::bpd::decode(s)?;
                 Ok(Self { common, $($field),* })
             }

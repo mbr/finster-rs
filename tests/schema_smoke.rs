@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use finster::{
     parse_message,
     schema::{Error, layouts},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{MessageWriter, WriteError},
@@ -16,7 +16,11 @@ use finster::{
 type Encoder<T> = fn(&T, &mut MessageWriter<'_>, u16, Option<u16>) -> Result<(), WriteError>;
 
 /// Validates the concrete decoder and writer against one fixture's exact bytes.
-fn check<T: DecodePayload<Error = Error>>(segment: &ParsedSegment, wire: &str, encode: Encoder<T>) {
+fn check<T: SegmentPayload<DecodeError = Error>>(
+    segment: &ParsedSegment,
+    wire: &str,
+    encode: Encoder<T>,
+) {
     let body = segment.decode_as::<T>().expect("valid fixture body");
     let mut bytes = Vec::new();
     let mut out = MessageWriter::new(&mut bytes);

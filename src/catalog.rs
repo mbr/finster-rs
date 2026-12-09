@@ -51,15 +51,13 @@ macro_rules! layouts {
         #[derive(Clone, Debug, Eq, PartialEq)]
         pub struct $name(#[doc = "Business fields in wire order."] pub $body);
         impl crate::segments::SegmentPayload for $name {
+            type DecodeError = CatalogError;
             const TYPE: &'static str = $id;
             const VERSION: u16 = $ver;
             fn write(&self, s: &mut crate::wire::writer::SegmentWriter<'_>) -> Result<(), crate::wire::writer::WriteError> {
                 self.0.write(s).map_err(|_| crate::wire::writer::WriteError::InvalidField($id))
             }
-        }
-        impl crate::segments::DecodePayload for $name {
-            type Error = CatalogError;
-            fn decode_body(s: &ParsedSegment) -> Result<Self, CatalogError> {
+            fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 super::check_reference(s.reference(), $required)?;
                 Ok(Self(<$body>::read(s)?))
             }

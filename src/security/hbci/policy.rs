@@ -3,7 +3,7 @@
 use super::{Hicers1, reference, require};
 use crate::{
     security::{SecurityError, groups, number, read_job, shape},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -29,10 +29,12 @@ fn yes(s: &ParsedSegment, d: usize) -> Result<bool, SecurityError> {
     }
 }
 
-impl DecodePayload for Hicers1 {
-    type Error = SecurityError;
+impl SegmentPayload for Hicers1 {
+    type DecodeError = SecurityError;
+    const TYPE: &'static str = "HICERS";
+    const VERSION: u16 = 1;
 
-    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::Error> {
+    fn decode_body(s: &ParsedSegment) -> Result<Self, Self::DecodeError> {
         reference(s, true)?;
         groups(s, 4, 4)?;
         shape(s, 3, 2, 95)?;
@@ -86,10 +88,7 @@ impl DecodePayload for Hicers1 {
             procedures,
         })
     }
-}
-impl SegmentPayload for Hicers1 {
-    const TYPE: &'static str = "HICERS";
-    const VERSION: u16 = 1;
+
     /// Appends validated certificate-control parameters to a message.
     fn write(&self, s: &mut SegmentWriter) -> Result<(), WriteError> {
         if !(self.procedures.len() <= 9

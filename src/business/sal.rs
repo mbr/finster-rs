@@ -9,7 +9,7 @@ use jiff::civil::{Date, Time};
 use crate::{
     business::{Error, reject_binary},
     field::{Amount, BankId, Bic, CurrencyCode, Iban, NationalAccount, job::JobParameters},
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment, RawDe, RawDeg,
         writer::{SegmentWriter, WireText, WriteError},
@@ -472,10 +472,12 @@ macro_rules! enquiry {
             /// Bank's continuation token.
             pub continuation: Option<String>,
         }
-        impl DecodePayload for $name {
-            type Error = Error;
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HKSAL";
+            const VERSION: u16 = $v;
+            type DecodeError = Error;
 
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 super::check_reference::<Self>(seg)?;
                 check(seg, 4)?;
                 Ok(Self {
@@ -488,10 +490,7 @@ macro_rules! enquiry {
                     continuation: Group::read(seg, 3, 1)?.opt(0, 35)?.map(str::to_owned),
                 })
             }
-        }
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HKSAL";
-            const VERSION: u16 = $v;
+
             fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
                 if self.max_entries.is_some_and(|n| !(1..=9999).contains(&n)) {
                     return Err(WriteError::InvalidField("SAL max entries"));
@@ -612,10 +611,12 @@ macro_rules! report {
             )?
         }
 
-        impl DecodePayload for $name {
-            type Error = Error;
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HISAL";
+            const VERSION: u16 = $v;
+            type DecodeError = Error;
 
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 super::check_reference::<Self>(seg)?;
                 check(seg, $width)?;
                 let report = Report::read(seg)?;
@@ -626,11 +627,6 @@ macro_rules! report {
                     report,
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HISAL";
-            const VERSION: u16 = $v;
 
             fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
                 let account = self.account.group().map_err(write_error)?;
@@ -659,10 +655,12 @@ macro_rules! parameters {
             )?
         }
 
-        impl DecodePayload for $name {
-            type Error = Error;
+        impl SegmentPayload for $name {
+            const TYPE: &'static str = "HISALS";
+            const VERSION: u16 = $v;
+            type DecodeError = Error;
 
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
                 super::check_reference::<Self>(seg)?;
                 check(seg, $width)?;
                 Ok(Self {
@@ -670,11 +668,6 @@ macro_rules! parameters {
                     $($allowed: flag(Group::read(seg, 3, 1)?.req(0, 1)?)?,)?
                 })
             }
-        }
-
-        impl SegmentPayload for $name {
-            const TYPE: &'static str = "HISALS";
-            const VERSION: u16 = $v;
 
             fn write(&self, w: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.job.write(w);

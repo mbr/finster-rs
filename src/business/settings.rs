@@ -3,7 +3,7 @@
 use crate::{
     business::{Error, reject_binary},
     field::job::JobParameters,
-    segments::{DecodePayload, SegmentPayload},
+    segments::SegmentPayload,
     wire::{
         ParsedSegment,
         writer::{SegmentWriter, WriteError},
@@ -83,18 +83,15 @@ macro_rules! layout {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct $name(#[doc = "Advertised turnover parameters."] pub TurnoverParameters);
 
-        impl DecodePayload for $name {
-            type Error = Error;
-
-            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::Error> {
-                super::check_reference::<Self>(seg)?;
-                TurnoverParameters::decode(seg).map(Self)
-            }
-        }
-
         impl SegmentPayload for $name {
             const TYPE: &'static str = $code;
             const VERSION: u16 = $version;
+            type DecodeError = Error;
+
+            fn decode_body(seg: &ParsedSegment) -> Result<Self, Self::DecodeError> {
+                super::check_reference::<Self>(seg)?;
+                TurnoverParameters::decode(seg).map(Self)
+            }
 
             fn write(&self, seg: &mut SegmentWriter) -> Result<(), WriteError> {
                 self.0.write(seg)
