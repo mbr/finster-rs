@@ -9,6 +9,7 @@ pub mod investments;
 pub mod other;
 mod pages;
 pub mod payments;
+pub mod services;
 mod session;
 #[cfg(test)]
 mod session_tests;
