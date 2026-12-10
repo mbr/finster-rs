@@ -1,0 +1,248 @@
+//! Exports booked period reports without converting their bank-supplied bytes.
+
+mod xml;
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+use finster::{
+    client::{
+        Client, Error,
+        capabilities::{AccountId, Capabilities, CapabilityError},
+        statements::turnover::{TurnoverFormat, TurnoverPage, TurnoverReport},
+    },
+    segments::hi::Hicazs1,
+    transport::https::HttpsTransport,
+};
+
+/// Selects an advertised account-report namespace for a permitted period order.
+fn descriptor(caps: &Capabilities, id: &AccountId) -> Result<String, Error> {
+    let version = caps.negotiate(id, "HKCAZ", "HICAZS", &[1])?;
+    if caps.tan_required("HKCAZ")?.is_none() {
+        return Err(Error::Unsupported("no PIN/TAN rule for HKCAZ"));
+    }
+    let params = caps
+        .parameter("HICAZS", version)
+        .ok_or(Error::Unsupported("missing HKCAZ parameters"))?
+        .decode_as::<Hicazs1>()?;
+    params
+        .0
+        .formats
+        .into_iter()
+        .filter(|s| {
+            s.strip_prefix("urn:iso:std:iso:20022:tech:xsd:camt.052.001.")
+                .is_some_and(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .max()
+        .ok_or(Error::Unsupported("no camt.052 schema advertised"))
+}
+
+/// Creates missing directories privately and rejects unsafe destinations.
+#[cfg(unix)]
+fn prepare(directory: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)?;
+    let metadata = fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() || metadata.permissions().mode() & 0o022 != 0 {
+        return Err(io::Error::other(
+            "use a directory not writable by other users",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses export when private creation permissions cannot be enforced.
+#[cfg(not(unix))]
+fn prepare(_: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "private export requires Unix file permissions",
+    ))
+}
+
+/// Writes one document without replacing an earlier export or following a link.
+fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.write(true).create_new(true).open(path)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Keeps booked fields in wire order across records and continuation pages.
+fn booked_documents(
+    pages: Vec<TurnoverPage<TurnoverReport>>,
+    schema: &str,
+) -> Result<Vec<Vec<u8>>, Error> {
+    let mut fields = Vec::new();
+    for record in pages.into_iter().flat_map(|page| page.records) {
+        let TurnoverReport::Camt052(report) = record else {
+            return Err(Error::Protocol("expected camt.052 turnover"));
+        };
+        fields.extend(report.booked);
+    }
+    xml::documents(fields, schema)
+}
+
+/// Requests the entire available period, independently for each eligible account.
+pub(super) async fn run(
+    client: &mut Client<HttpsTransport>,
+    directory: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    prepare(directory).map_err(|e| format!("export directory {}: {e}", directory.display()))?;
+    let accounts: Vec<_> = client.accounts().map(|(id, _)| *id).collect();
+    let mut eligible = false;
+    for (index, id) in accounts.into_iter().enumerate() {
+        let account = index + 1;
+        let schema = match descriptor(client.capabilities(), &id) {
+            Ok(s) => s,
+            Err(
+                e @ (Error::Unsupported(_)
+                | Error::NotAllowed { .. }
+                | Error::NotSupported { .. }
+                | Error::Capability(CapabilityError::MultipleSignatures)),
+            ) => {
+                eprintln!("Skipping account {account}: HKCAZ unavailable: {e}");
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        eligible = true;
+        let pages = client
+            .transactions(&id, None, None, TurnoverFormat::Camt052(&schema))
+            .await
+            .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
+        let docs =
+            booked_documents(pages, &schema).map_err(|e| format!("account {account}: {e}"))?;
+        for (i, bytes) in docs.iter().enumerate() {
+            let path = directory.join(format!("account-{account}-report-{}.xml", i + 1));
+            save(&path, bytes).map_err(|e| format!("cannot export {}: {e}", path.display()))?;
+        }
+        println!(
+            "Account {account}: exported {} booked camt.052 reports.",
+            docs.len()
+        );
+    }
+    if !eligible {
+        return Err(
+            Error::Unsupported("no account eligible for booked camt.052 history (HKCAZ)").into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt};
+
+    use finster::{
+        client::{
+            capabilities::Capabilities,
+            statements::turnover::{TurnoverPage, TurnoverReport},
+        },
+        parse_message,
+        segments::hi::Hicaz1,
+    };
+
+    use super::{booked_documents, descriptor};
+    #[cfg(unix)]
+    use super::{prepare, save};
+
+    /// Requires account permission and an advertised account-report schema.
+    #[test]
+    fn negotiates_only_booked_camt_period_orders() {
+        for (job, family, ok) in [
+            ("HKCAZ", "052", true),
+            ("HKCAN", "052", false),
+            ("HKCAZ", "053", false),
+        ] {
+            let wire = format!(
+                "HIUPA:2:4:4+12345+4+0'HIUPD:3:6:4+1234567::280:10020030++12345+1+EUR+Holder++Giro++{job}:1'HICAZS:4:1:4+1+1+1+90:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.{family}.001.08'HIPINS:6:1:4+1+1+0+:::::HKCAZ:N'"
+            );
+            let caps = Capabilities::from_init(
+                &parse_message(wire.as_bytes()).expect("synthetic parameters"),
+            )
+            .expect("capabilities");
+            let id = caps.accounts().next().expect("one account").0;
+            assert_eq!(descriptor(&caps, id).is_ok(), ok);
+        }
+    }
+
+    /// Reassembles the booked payload alone when a report spans pages.
+    #[test]
+    fn ignores_pending_fields_on_every_page() {
+        let schema = "urn:iso:std:iso:20022:tech:xsd:camt.052.001.08";
+        let document = format!(
+            "<Document xmlns='{schema}'><BkToCstmrAcctRpt><Rpt/></BkToCstmrAcctRpt></Document>"
+        );
+        let pages = document
+            .as_bytes()
+            .chunks(50)
+            .enumerate()
+            .map(|(i, part)| {
+                let mut wire = format!(
+                    "HICAZ:4:1:3+IBAN:BIC+{}+@{}@",
+                    schema.replace(':', "?:"),
+                    part.len()
+                )
+                .into_bytes();
+                wire.extend(part);
+                wire.extend(b"+@7@pending'");
+                let report = parse_message(&wire).expect("synthetic response")[0]
+                    .decode_as::<Hicaz1>()
+                    .expect("CAMT fields")
+                    .0;
+                TurnoverPage {
+                    records: vec![TurnoverReport::Camt052(report)],
+                    more: (i + 1) * 50 < document.len(),
+                }
+            })
+            .collect();
+        assert_eq!(
+            booked_documents(pages, schema).expect("booked report"),
+            [document.into_bytes()]
+        );
+    }
+
+    /// Creates private exports and preserves an existing destination on collision.
+    #[cfg(unix)]
+    #[test]
+    fn private_creation_never_replaces_files() {
+        let directory =
+            std::env::temp_dir().join(format!("finster-export-{:032x}", rand::random::<u128>()));
+        prepare(&directory).expect("new directory");
+        let path = directory.join("account-1-report-1.xml");
+        save(&path, b"original").expect("new file");
+        assert_eq!(
+            fs::metadata(&directory)
+                .expect("directory")
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
+        assert_eq!(
+            fs::metadata(&path).expect("file").permissions().mode() & 0o077,
+            0
+        );
+        assert_eq!(
+            save(&path, b"new").expect_err("existing file").kind(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(path).expect("unchanged file"), b"original");
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+}

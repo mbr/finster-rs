@@ -2,6 +2,25 @@
 
 A [FinTS 3.0](https://www.fints.org/) client for Rust. FinTS is a protocol used by German banks for programmatic account access.
 
+## Command line
+
+```sh
+finster personal.toml accounts
+finster personal.toml transactions export ./exports/personal
+```
+
+Install the binary with `cargo install --path . --locked`, or use `cargo run --` in place of `finster`. The first argument is always a TOML file for one bank login; there is no default config or export directory. Keep it outside version control and readable only by you (e.g. `chmod 600 personal.toml`). Use strings for every field, including the PIN:
+
+```toml
+endpoint = "https://bank.example/fints"
+bank_code = "12345678"
+user_id = "your-login"
+pin = "your-pin"
+# tan_medium = "exact registered device name"
+```
+
+`accounts` prints accounts and booked balances to stdout. `transactions export` requests all available booked history, not just new entries. It writes the bank's original ISO 20022 `camt.052` XML documents without conversion or overwriting earlier files. It does not convert MT940 to XML. If the bank requests approval, verify the request in your banking app before confirming on the terminal.
+
 ## Getting account balances
 
 For a login that doesn't require user input:

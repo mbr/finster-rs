@@ -1,0 +1,101 @@
+//! Queries account balances and exports bank-supplied transaction reports.
+
+mod accounts;
+mod export;
+mod session;
+
+use std::{error::Error, path::PathBuf, process::ExitCode};
+
+use clap::{Parser, Subcommand};
+
+/// Accesses a FinTS bank using an explicitly selected login.
+#[derive(Parser)]
+#[command(
+    name = "finster",
+    version,
+    about = "Query FinTS accounts and export booked transactions"
+)]
+struct Cli {
+    /// Bank login configuration (TOML).
+    config: PathBuf,
+    /// Operation to perform.
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// Top-level banking operations.
+#[derive(Subcommand)]
+enum Command {
+    /// List accounts and booked balances.
+    #[command(override_usage = "finster <CONFIG> accounts")]
+    Accounts,
+    /// Work with booked transaction history.
+    #[command(subcommand, override_usage = "finster <CONFIG> transactions <COMMAND>")]
+    Transactions(Transactions),
+}
+
+/// Transaction history operations.
+#[derive(Subcommand)]
+enum Transactions {
+    /// Write all available booked camt.052 XML reports, without conversion.
+    #[command(override_usage = "finster <CONFIG> transactions export <DIRECTORY>")]
+    Export {
+        /// Destination directory for private XML files.
+        directory: PathBuf,
+    },
+}
+
+/// Runs one enquiry per invocation and closes the completed dialog.
+async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
+    let mut client = session::connect(&cli.config).await?;
+    match cli.command {
+        Command::Accounts => accounts::run(&mut client).await?,
+        Command::Transactions(Transactions::Export { directory }) => {
+            export::run(&mut client, &directory).await?;
+        }
+    }
+    client.close().await?;
+    Ok(())
+}
+
+/// Prints command errors without exposing debug representations.
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("finster: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Command, Transactions};
+
+    /// Requires positional paths and never substitutes implicit destinations.
+    #[test]
+    fn parses_only_explicit_invocations() {
+        for args in [
+            vec!["finster", "accounts"],
+            vec!["finster", "bank.toml", "transactions", "export"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["finster", "bank.toml", "accounts"])
+                .expect("accounts invocation")
+                .command,
+            Command::Accounts
+        ));
+        let cli = Cli::try_parse_from(["finster", "bank.toml", "transactions", "export", "out"])
+            .expect("export invocation");
+        assert_eq!(cli.config.to_str(), Some("bank.toml"));
+        assert!(
+            matches!(cli.command, Command::Transactions(Transactions::Export { directory }) if directory.to_str() == Some("out"))
+        );
+    }
+}
