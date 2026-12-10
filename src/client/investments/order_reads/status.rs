@@ -1,6 +1,6 @@
 //! Reads securities order status and partial executions (FinTS C.4.2.2).
 
-use jiff::{SignedDuration, Zoned, civil::Date};
+use jiff::{SignedDuration, civil::Date};
 
 use super::{OrderReference, OrderState, OrderTimestamp, SwiftDocument};
 use crate::{
@@ -162,7 +162,7 @@ impl<T: Transport> Client<T> {
             .ok_or(CapabilityError::Unsupported)?
             .decode_as::<Hiwsos3>()
             .map_err(Error::Decode)?;
-        query.validate(&params.0.group, Zoned::now().date())?;
+        query.validate(&params.0.group, crate::client::banking_now()?.date())?;
         let depot = caps
             .account(account)?
             .account

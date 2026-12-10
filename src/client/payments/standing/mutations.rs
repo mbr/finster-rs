@@ -131,14 +131,6 @@ fn execution_date(s: &DauerauftragdetailsV3, end: Date) -> bool {
     }
 }
 
-/// Returns the current German banking date for calendar-day limits.
-fn today() -> Result<Date, Error> {
-    Ok(jiff::Zoned::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-        .date())
-}
-
 impl<T: Transport> Client<T> {
     /// Rejects limits that cannot be evaluated against all outstanding executions.
     fn standing_mutation_guard(&self, account: &AccountId, job: &'static str) -> Result<(), Error> {
@@ -173,7 +165,7 @@ impl<T: Transport> Client<T> {
             return Err(Error::Unsupported("standing transfer format"));
         }
         let first = schedule.first;
-        let schedule = schedule.checked(&p, today()?)?;
+        let schedule = schedule.checked(&p, crate::client::banking_now()?.date())?;
         let debtor = self.payment_account(account).await?;
         let terms = super::terms::read(document, &debtor)?;
         if terms.document_date != date(1999, 1, 1) && terms.document_date != first {
@@ -223,7 +215,7 @@ impl<T: Transport> Client<T> {
         if order.amendable != Some(true) || order.suspension.is_some() {
             return Err(Error::Unsupported("standing order cannot be amended"));
         }
-        let now = today()?;
+        let now = crate::client::banking_now()?.date();
         if end.is_some_and(|end| end < now || !execution_date(&order.schedule, end)) {
             return Err(Error::Protocol("end date outside supported recurrence"));
         }

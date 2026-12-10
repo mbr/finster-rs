@@ -1,6 +1,6 @@
 //! Submits merchant-acquired card payments for SEPA clearing (C.10.5).
 
-use jiff::{Timestamp, civil::Date};
+use jiff::civil::Date;
 
 use super::{
     document::{Instrument, Pain008},
@@ -75,10 +75,7 @@ impl<T: Transport> Client<T> {
             .debit_parameter::<Hisccs1>()?
             .parameter_sepa_card_clearing_nachricht_einreichen;
         let account = self.debit_account(merchant, &document.metadata().creditor.bic)?;
-        let today = Timestamp::now()
-            .in_tz("Europe/Berlin")
-            .map_err(|_| Error::Protocol("German clearing date unavailable"))?
-            .date();
+        let today = crate::client::banking_now()?.date();
         let response = self
             .exchange(order(account, document, today, params)?)
             .await?;

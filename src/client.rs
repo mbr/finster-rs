@@ -25,6 +25,13 @@ use crate::{
     wire::writer::WriteError,
 };
 
+/// Returns the current German banking time for client-side validation.
+fn banking_now() -> Result<jiff::Zoned, Error> {
+    jiff::Timestamp::now()
+        .in_tz("Europe/Berlin")
+        .map_err(|_| Error::Protocol("bank timezone unavailable"))
+}
+
 /// Describes a local preflight failure, transport uncertainty or bank response.
 ///
 /// An error after submission does not establish that the bank did nothing.

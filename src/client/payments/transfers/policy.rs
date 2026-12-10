@@ -1,7 +1,5 @@
 //! Converts version-specific transfer parameters into preflight constraints.
 
-use jiff::Timestamp;
-
 use super::document::Summary;
 use crate::{client::Error, segments::hi, wire::ParsedSegment};
 
@@ -165,9 +163,7 @@ impl Policy {
             ));
         }
         if let Some((min, max)) = self.days {
-            let now = Timestamp::now()
-                .in_tz("Europe/Berlin")
-                .map_err(|_| Error::Unsupported("bank time zone unavailable"))?;
+            let now = crate::client::banking_now()?;
             let days = now.date().duration_until(s.date).as_secs() / 86400;
             let midnight = s
                 .date

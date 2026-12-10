@@ -623,10 +623,7 @@ fn calendar(v: &crate::field::schema::VirtualDate) -> Result<Date, Error> {
 
 /// Tests the BPD lead window in bank-local calendar days.
 fn check_window(day: Date, min: u64, max: u64) -> Result<(), Error> {
-    let today = jiff::Zoned::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-        .date();
+    let today = crate::client::banking_now()?.date();
     if !today
         .until(day)
         .ok()
@@ -708,7 +705,7 @@ mod tests {
 
     /// Keeps the first collection inside the fixture's advertised lead window.
     fn fixture_year() -> u16 {
-        (jiff::Zoned::now().year() + 1) as u16
+        (crate::client::banking_now().expect("bank timezone").year() + 1) as u16
     }
 
     impl Transport for Peer {

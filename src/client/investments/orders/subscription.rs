@@ -320,9 +320,7 @@ fn listing(
 /// Compares bank-local date and optional time, treating date-only boundaries
 /// as inclusive for the whole German banking day.
 fn compare_issue_time(bound: IssueDate) -> Result<Ordering, Error> {
-    let now = jiff::Timestamp::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Unsupported("bank time zone unavailable"))?;
+    let now = crate::client::banking_now()?;
     Ok(now
         .date()
         .cmp(&bound.date)

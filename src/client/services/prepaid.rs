@@ -30,14 +30,6 @@ use crate::{
     transport::Transport,
 };
 
-/// Returns the civil date used to check lead times for German accounts.
-fn today() -> Result<Date, Error> {
-    Ok(jiff::Zoned::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Protocol("bank time zone unavailable"))?
-        .date())
-}
-
 /// Fetches the negotiated parameter body without accepting an alternate version.
 fn parameters<P: SegmentPayload>(caps: &Capabilities) -> Result<P, Error> {
     caps.parameter(P::TYPE, P::VERSION)
@@ -179,7 +171,7 @@ impl<T: Transport> Client<T> {
             parameters::<Hippes1>(caps)?.parameter_dauerauftrag_prepaidkarte_laden_einrichten;
         if !offered(&top_up, &policy.providermerkmale)
             || !within_limit(caps.account(account)?, "HKPPE", top_up.amount)
-            || !schedule_allowed(&schedule, &policy, today()?)
+            || !schedule_allowed(&schedule, &policy, crate::client::banking_now()?.date())
         {
             return Err(Error::Unsupported(
                 "invalid or unadvertised recurring top-up",
@@ -282,7 +274,7 @@ impl<T: Transport> Client<T> {
         if let Some(date) = execution
             && (!policy.permits_scheduled_deletion
                 || !timely(
-                    today()?,
+                    crate::client::banking_now()?.date(),
                     date,
                     policy.lead_time.minimum_days.into(),
                     policy.lead_time.maximum_days.into(),

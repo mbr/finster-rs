@@ -118,9 +118,7 @@ impl OrderAmendment {
                 return Err(Error::Unsupported("limit amendment not advertised by bank"));
             }
         }
-        if self
-            .expiry
-            .is_some_and(|date| date < jiff::Zoned::now().date())
+        if matches!(self.expiry, Some(date) if date < crate::client::banking_now()?.date())
             || matches!(
                 (self.validity_kind.as_deref(), self.expiry),
                 (Some("GTHD"), None) | (Some("GDAY" | "GTMO" | "GTCA" | "OPEN" | "CLOS"), Some(_))

@@ -374,10 +374,7 @@ impl<T: Transport> Client<T> {
         if caps.account(id)?.iban.as_ref() != Some(&m.creditor.iban) {
             return Err(Error::Protocol("batch creditor does not match account"));
         }
-        let today = jiff::Timestamp::now()
-            .in_tz("Europe/Berlin")
-            .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-            .date();
+        let today = crate::client::banking_now()?.date();
         if m.collection_date <= today {
             return Err(Error::Protocol(
                 "scheduled batch collection date must be in the future",
@@ -633,8 +630,7 @@ mod tests {
         let id = *client.capabilities().accounts().next().expect("creditor").0;
         let descriptor = SUPPORTED_DESCRIPTORS[0];
         let tx = "<DrctDbtTxInf><InstdAmt Ccy='EUR'>11.05</InstdAmt><DrctDbtTx><MndtRltdInf><MndtId>A1</MndtId><DtOfSgntr>2024-01-01</DtOfSgntr></MndtRltdInf></DrctDbtTx><Dbtr><Nm>Example</Nm></Dbtr><DbtrAcct><Id><IBAN>DE12500105170648489890</IBAN></Id></DbtrAcct></DrctDbtTxInf>";
-        let date = jiff::Timestamp::now()
-            .in_tz("Europe/Berlin")
+        let date = crate::client::banking_now()
             .expect("bank timezone")
             .date()
             .checked_add(jiff::Span::new().days(10))

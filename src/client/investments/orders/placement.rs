@@ -224,10 +224,7 @@ impl Rules {
                     ));
                 }
                 if let Some(validity) = validity {
-                    let today = jiff::Zoned::now()
-                        .in_tz("Europe/Berlin")
-                        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-                        .date();
+                    let today = crate::client::banking_now()?.date();
                     check_horizon(
                         today,
                         *validity,

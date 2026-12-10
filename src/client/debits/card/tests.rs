@@ -115,10 +115,7 @@ async fn lost_merchant_acknowledgement_is_never_retried() {
     );
     client.login().await.expect("initialized dialog");
     let id = *client.capabilities().accounts().next().expect("merchant").0;
-    let today = jiff::Timestamp::now()
-        .in_tz("Europe/Berlin")
-        .expect("bank timezone")
-        .date();
+    let today = crate::client::banking_now().expect("bank timezone").date();
     let doc = Pain008::parse(fixture(&today.to_string()), SCC.into()).expect("SCC payment");
     assert!(matches!(
         client.submit_card_clearing(&id, &doc).await,

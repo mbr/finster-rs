@@ -221,10 +221,7 @@ macro_rules! check_window {
 
 /// Returns the positive calendar distance from the German submission date.
 fn lead_days(document: &Pain008) -> Result<u64, Error> {
-    let today = jiff::Timestamp::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-        .date();
+    let today = crate::client::banking_now()?.date();
     let days = today
         .duration_until(document.metadata().collection_date)
         .as_secs()
@@ -666,8 +663,7 @@ mod tests {
     const IBAN: &str = "DE89370400440532013000";
     /// Builds a single collection with a mandate and known creditor.
     fn xml(instrument: &str) -> String {
-        let date = jiff::Timestamp::now()
-            .in_tz("Europe/Berlin")
+        let date = crate::client::banking_now()
             .expect("bank timezone")
             .date()
             .checked_add(jiff::Span::new().days(30))

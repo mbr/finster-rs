@@ -123,10 +123,7 @@ fn releasable(report: &hi::Hibaz1) -> Result<(), Error> {
 
 /// Applies the BPD calendar-day limit using the German banking date.
 fn lead(date: Date, max: u64) -> Result<(), Error> {
-    let today = jiff::Timestamp::now()
-        .in_tz("Europe/Berlin")
-        .map_err(|_| Error::Protocol("bank timezone unavailable"))?
-        .date();
+    let today = crate::client::banking_now()?.date();
     let days = today.duration_until(date).as_hours() / 24;
     if u64::try_from(days).map_or(true, |days| days > max) {
         return Err(Error::Unsupported("payment file date outside lead time"));
