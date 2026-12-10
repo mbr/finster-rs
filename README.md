@@ -30,7 +30,7 @@ To run the [complete example](examples/hello.rs) against your bank:
 cargo run --example hello < examples/credentials.json
 ```
 
-Use `examples/credentials.json.example` as the template for `examples/credentials.json`, which Git ignores. The file has four string fields: `endpoint` (the bank's FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin`. This example requires a bank that allows login and balance enquiries with a PIN alone. In your own application, use `login_with` to supply your registered FinTS product ID and version.
+Use `examples/credentials.json.example` as the template for `examples/credentials.json`, which Git ignores. The required fields are `endpoint` (the bank's FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin`, all strings. If you have several registered TAN devices, you can also set `tan_medium` to the bank's name for the device. Selecting a device is not approval: this example stops if the bank requires a TAN or app confirmation. In your own application, use `login_with` to supply your registered FinTS product ID and version.
 
 The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 

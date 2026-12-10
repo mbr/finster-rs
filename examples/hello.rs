@@ -3,7 +3,7 @@
 use std::{error::Error, io};
 
 use finster::{
-    client::{Client, Error as ClientError},
+    client::{Client, Error as ClientError, auth::integration::Authorization},
     dialog::DialogConfig,
     transport::https::HttpsTransport,
 };
@@ -24,11 +24,20 @@ struct Credentials {
     user_id: String,
     /// FinTS PIN.
     pin: Secret<String>,
+    /// Bank-registered device name when a TAN medium must be selected.
+    tan_medium: Option<Secret<String>>,
 }
 
 /// Prints each account's booked balance when the bank allows the enquiry.
-async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<dyn Error>> {
+async fn print_balances(
+    endpoint: &str,
+    config: DialogConfig,
+    medium: Option<Secret<String>>,
+) -> Result<(), Box<dyn Error>> {
     let mut client = Client::new(HttpsTransport::new(endpoint)?, config);
+    if let Some(name) = medium {
+        client.set_authorization(Authorization::default().with_medium(name))?;
+    }
     client.login().await?;
 
     let accounts: Vec<_> = client
@@ -80,5 +89,5 @@ async fn main() -> Result<(), Box<dyn Error>> {
         system_id: None,
     };
 
-    print_balances(&creds.endpoint, config).await
+    print_balances(&creds.endpoint, config, creds.tan_medium).await
 }
