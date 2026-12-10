@@ -1,38 +1,37 @@
 # finster
 
-A sans-io [FinTS 3.0](https://www.fints.org/) library for Rust. FinTS is a protocol used by German banks for programmatic account access. The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
+A [FinTS 3.0](https://www.fints.org/) client for Rust. FinTS is a protocol used by German banks for programmatic account access.
 
-**Note:** This implementation focuses on the PIN/TAN authentication path for read-only operations. Many enums contain an `Unknown` variant to handle bank responses; these typically represent spec-defined values that are not yet implemented rather than truly unknown data.
-
-## Features
-
-**Wire format** - Parser and serializer for the FinTS wire format, handling the segment/DEG/DE hierarchy, escape sequences, and binary data.
-
-**Segment types** - Typed representations of core segments: message envelope (`HNHBK`, `HNHBS`), security wrapper (`HNVSK`, `HNVSD`, `HNSHK`, `HNSHA`), and response messages (`HIRMS`).
-
-**Sans-io design** - The core library performs no I/O. It transforms bytes to structured data and back, leaving HTTP transport to the caller. This enables use with `reqwest`, `ureq`, WASM `fetch`, or any other HTTP client.
-
-## Usage
+## Getting an account balance
 
 ```rust
-use finster::parse_message;
+use std::error::Error;
 
-// Parse a message header segment (HNHBK version 3).
-let raw = b"HNHBK:1:3+000000000123+300+dialogid+1'";
-let segments = parse_message(raw).expect("failed to parse raw message");
+use finster::{client::Client, dialog::DialogConfig, transport::https::HttpsTransport};
 
-let header = &segments[0];
-assert_eq!(header.seg_type(), "HNHBK");
-assert_eq!(header.version(), 3);
+async fn print_balance(endpoint: &str, config: DialogConfig) -> Result<(), Box<dyn Error>> {
+    let mut client = Client::new(HttpsTransport::new(endpoint)?, config);
+    client.login().await?;
+    let id = client.accounts().next().map(|(id, _)| *id);
+    if let Some(id) = id {
+        let balance = client.balance(&id).await?;
+        println!("Booked: {}", balance.booked);
+    } else {
+        println!("No accounts returned.");
+    }
+    client.close().await?;
+    Ok(())
+}
 ```
 
-## Planned
+To run the [complete example](examples/hello.rs) against your bank:
 
-- Dialog state machine with message sequencing
-- Account statement retrieval (`HKKAZ`/`HIKAZ`) with MT940 parsing
-- Optional `reqwest` integration behind a feature flag
-- Two-step TAN authentication
+```sh
+cargo run --example hello < /path/to/credentials.json
+```
 
-## References
+Supply a private JSON file with four string fields: `endpoint` (the bank's FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin`. This example requires a bank that allows login and balance enquiries with a PIN alone. In your own application, use `login_with` to supply your registered FinTS product ID and version.
 
-The FinTS 3.0 specification documents are included in the [`spec/`](spec/) directory. See [`spec/README.md`](spec/README.md) for details and license terms.
+The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
+
+The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol. The FinTS 3.0 specification documents are included in [`spec/`](spec/); see [`spec/README.md`](spec/README.md) for details and license terms.

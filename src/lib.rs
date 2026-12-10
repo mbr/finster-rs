@@ -1,4 +1,8 @@
-#![doc = include_str!("../README.md")]
+#![cfg_attr(feature = "https", doc = include_str!("../README.md"))]
+#![cfg_attr(
+    not(feature = "https"),
+    doc = "A FinTS 3.0 client and message codec. Supply a [`transport::Transport`] to use [`client::Client`], or enable `https` to use the built-in HTTPS transport."
+)]
 
 #[macro_use]
 mod payload_macros;
