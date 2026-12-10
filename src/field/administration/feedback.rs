@@ -138,9 +138,11 @@ impl FeedbackEntry {
     /// Checks syntax shared by inbound and outbound feedback groups.
     fn validate(&self, scope: Scope) -> Result<(), FeedbackError> {
         let code = self.message.code().as_bytes();
+        // Formals 3.0 lists classes 0, 3 and 9. Also accept class 1 notes
+        // (Rueckmeldungscodes B.2): FinTS 3 servers send them in practice.
         if code.len() != 4
             || !code.iter().all(u8::is_ascii_digit)
-            || !matches!(code[0], b'0' | b'3' | b'9')
+            || !matches!(code[0], b'0' | b'1' | b'3' | b'9')
         {
             return Err(FeedbackError::Field("return code"));
         }

@@ -1,6 +1,7 @@
 //! Protocol checks for message-wide and segment-bound feedback.
 
 use finster::{
+    dialog::request::{ResponseCode, Severity},
     field::administration::feedback::FeedbackEntry,
     parse_message,
     segments::hi::{Hipro4, Hirmg2, Hirms2},
@@ -41,6 +42,21 @@ fn bound_feedback_positions() {
     assert_eq!(feedback.entries[1].element.as_deref(), Some("3,4"));
 }
 
+/// Preserves a BPD update note alongside the message acknowledgement.
+#[test]
+fn bpd_update_note_round_trips() {
+    let wire = b"HIRMG:2:2+0010::OK+1040::Neue BPD'";
+    let feedback = segment(wire).decode_as::<Hirmg2>().expect("BPD update");
+    let mut bytes = Vec::new();
+    feedback
+        .encode(&mut MessageWriter::new(&mut bytes), 2)
+        .expect("encode note");
+    assert_eq!(bytes, wire);
+    let note = ResponseCode::from(feedback.entries[1].clone());
+    assert_eq!(note.severity, Severity::Note);
+    assert!(!note.is_error());
+}
+
 /// Rejects invalid scope, position, code, text and repetition counts.
 #[test]
 fn rejects_invalid_feedback() {
@@ -59,7 +75,7 @@ fn rejects_invalid_feedback() {
         b"HIRMG:2:2+0010:OK'",
         b"HIRMG:2:2+010::OK'",
         b"HIRMG:2:2+0x10::OK'",
-        b"HIRMG:2:2+1010::FinTS4'",
+        b"HIRMG:2:2+2010::Unknown class'",
         b"HIRMG:2:2+0010:: OK'",
         b"HIRMG:2:2+0010::OK:a:b:c:d:e:f:g:h:i:j:k'",
         b"HIRMG:2:2+0010::OK:@0@'",
