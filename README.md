@@ -34,6 +34,8 @@ Use `examples/credentials.json.example` as the template for `examples/credential
 
 The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 
+Some banks also send settings from the older [HBCI 2.2 PIN/TAN extension](spec/extensions/hbci22-pintan/README.md). The wire codec supports all 16 segment types from that extension under `segments::extensions::hbci22_pintan`: `dk` for customer requests and `di` for bank replies and settings. For example, use `segment.decode_as::<di::Dipins1>()` to read the legacy TAN rules. These are segment types only; the client does not open HBCI 2.2 dialogs or offer PIN/TAN management methods for them.
+
 ## Will it work with my bank?
 
 It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.
