@@ -109,20 +109,29 @@ fn choose(
                 return None;
             }
             uncertain |= unspecified;
-            Some(name)
+            let cardless_generator = entry.class == 'G' && entry.card_number.is_none();
+            Some((name, cardless_generator))
         })
         .collect();
     let mut matching = candidates
         .iter()
         .enumerate()
-        .filter(|(_, s)| preferred.is_none_or(|p| p == *s));
+        .filter(|(_, (name, _))| preferred.is_none_or(|p| p == name));
     if let Some((i, _)) = matching.next()
         && matching.next().is_none()
         && (!uncertain || preferred.is_some())
     {
-        return Ok(candidates.swap_remove(i));
+        let (name, cardless_generator) = candidates.swap_remove(i);
+        if cardless_generator {
+            tracing::warn!(
+                "Selected a cardless HITAB:4 class G entry for Decoupled authentication by compatibility rule; the inventory does not declare this method binding"
+            );
+        }
+        return Ok(name);
     }
-    Err(AuthError::MediumSelectionRequired { candidates })
+    Err(AuthError::MediumSelectionRequired {
+        candidates: candidates.into_iter().map(|(name, _)| name).collect(),
+    })
 }
 
 impl<T: Transport> Client<T> {
