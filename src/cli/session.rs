@@ -2,7 +2,7 @@
 
 use std::{error::Error, path::Path};
 
-use finster::{client::Client, transport::https::HttpsTransport};
+use finster::{client::Client, transport::https::HttpsTransport, wire::writer::WireText};
 use sec::Secret;
 
 #[path = "headless.rs"]
@@ -12,11 +12,72 @@ mod headless;
 async fn credentials(path: &Path) -> Result<headless::Credentials, Box<dyn Error>> {
     let input = Secret::new(tokio::fs::read_to_string(path).await?);
     toml::from_str(input.reveal()).map_err(|_| {
-        "expected TOML with endpoint, bank_code, user_id and pin in the configuration file".into()
+        "expected TOML strings for endpoint, bank_code, user_id, pin and optional system_id or tan_medium".into()
     })
 }
 
-/// Logs in without prompting using the named configuration.
+/// Verifies a stored FinTS identifier without silently normalizing it.
+fn validate_id(id: &str) -> Result<(), &'static str> {
+    if !(1..=30).contains(&id.chars().count())
+        || id == "0"
+        || id.trim_matches(' ') != id
+        || WireText::an(id).is_err()
+    {
+        return Err("invalid system_id: use the bank-issued value for this login");
+    }
+    Ok(())
+}
+
+/// Renders a single pasteable TOML assignment, never interpolating unescaped text.
+fn assignment(id: &str) -> Result<String, Box<dyn Error>> {
+    validate_id(id)?;
+    // JSON string escaping is valid TOML basic-string escaping for this repertoire.
+    Ok(format!("system_id = {}", serde_json::to_string(id)?))
+}
+
+/// Requests an ID for an unconfigured profile without opening a business dialog.
+pub(super) async fn synchronize(path: &Path) -> Result<(), Box<dyn Error>> {
+    let creds = credentials(path).await?;
+    if creds.system_id.is_some() {
+        return Err(
+            "system_id is already configured; remove it only to explicitly register a new system"
+                .into(),
+        );
+    }
+    let mut client = headless::client(creds)?;
+    client.synchronize_system_id().await?;
+    println!(
+        "{}",
+        assignment(
+            client
+                .system_id()
+                .ok_or("bank did not supply a system_id")?
+        )?
+    );
+    Ok(())
+}
+
+/// Logs in using the configured ID, never registering a new system implicitly.
 pub(super) async fn connect(path: &Path) -> Result<Client<HttpsTransport>, Box<dyn Error>> {
-    headless::connect(credentials(path).await?).await
+    let creds = credentials(path).await?;
+    validate_id(creds.system_id.as_deref().ok_or(
+        "missing system_id: run `finster <CONFIG> sync` and add its output to this configuration",
+    )?)?;
+    headless::connect(creds).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assignment;
+
+    /// Preserves an opaque bank ID as one TOML field, including quotes and escapes.
+    #[test]
+    fn assignment_round_trips() {
+        let id = "a'\"\\# +?:@ä";
+        let line = assignment(id).expect("valid system ID");
+        assert_eq!(line.lines().count(), 1);
+        let table: toml::Table = toml::from_str(&line).expect("one TOML assignment");
+        assert_eq!(table.len(), 1);
+        assert_eq!(table["system_id"].as_str(), Some(id));
+    }
 }

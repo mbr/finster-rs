@@ -5,6 +5,7 @@ A [FinTS 3.0](https://www.fints.org/) client for Rust. FinTS is a protocol used 
 ## Command line
 
 ```sh
+finster personal.toml sync                 # once per bank login and installation
 finster personal.toml accounts
 finster personal.toml transactions export ./exports/personal
 ```
@@ -18,6 +19,10 @@ user_id = "your-login"
 pin = "your-pin"
 # tan_medium = "exact registered device name"
 ```
+
+Start without a `system_id` field and run `finster personal.toml sync`. It requests an ID from the bank, closes the synchronization dialog, and prints one TOML assignment on stdout. Paste that line into the same config. Do not redirect stdout onto the config with `>`: the shell would truncate your credentials. Finster never rewrites the config or stores a separate cache.
+
+`accounts` and `transactions export` require the configured ID and never register a replacement. If the bank invalidates the ID, explicitly remove its line and run `sync` again. Reusing an ID does not waive bank approval requirements.
 
 `accounts` prints accounts and booked balances to stdout. `transactions export` requests all available booked history, not just new entries. It writes the bank's original ISO 20022 `camt.052` XML documents without conversion or overwriting earlier files. It does not convert MT940 to XML. The CLI never prompts. If the bank permits automatic status checks, the CLI prints the challenge to stderr and waits for the bank's response. Verify the request in your banking app before approving it. If the bank requires a TAN or a manual status check, the command exits with an error instead.
 

@@ -158,7 +158,7 @@ impl<'a, T: Transport> Driver<'a, T> {
         };
         let reply = self
             .client
-            .authorized_login(&self.req, version, inventory)
+            .authenticated_identification(&self.req, version, inventory)
             .await?;
         if matches!(&self.phase, Phase::Fresh { previous, .. } if previous == self.client.dialog.id())
         {
@@ -229,6 +229,30 @@ impl<'a, T: Transport> Driver<'a, T> {
 }
 
 impl<T: Transport> Client<T> {
+    /// Obtains a system ID on a fresh client without a configured ID.
+    ///
+    /// Sends authenticated mode-0 synchronization and waits for the bank to
+    /// acknowledge dialog end. Does not discover or select a TAN method. On
+    /// success, copy [`Self::system_id`] for use with a new client; this one
+    /// is closed. An ID alone does not confirm that dialog end succeeded.
+    pub async fn synchronize_system_id(&mut self) -> Result<(), Error> {
+        if self.state != State::New || self.system_id().is_some() {
+            return Err(Error::State);
+        }
+        self.state = State::Poisoned;
+        let reply = self
+            .authenticated_identification(&InitRequest::new(), 0, None)
+            .await?;
+        if let LoginReply::Challenge(_) = reply {
+            return Err(Error::Unsupported(
+                "system ID synchronization requires approval",
+            ));
+        }
+        self.finish_dialog().await?;
+        self.state = State::Closed;
+        Ok(())
+    }
+
     /// Starts login, synchronizing first if needed, and returns the next decision.
     pub async fn login(&mut self) -> Result<LoginStep<'_, T>, Error> {
         self.login_with(&InitRequest::new()).await

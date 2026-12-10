@@ -26,6 +26,9 @@ struct Cli {
 /// Top-level banking operations.
 #[derive(Subcommand)]
 enum Command {
+    /// Register a new customer system and print its system_id as TOML.
+    #[command(override_usage = "finster <CONFIG> sync")]
+    Sync,
     /// List accounts and booked balances.
     #[command(override_usage = "finster <CONFIG> accounts")]
     Accounts,
@@ -47,13 +50,19 @@ enum Transactions {
 
 /// Runs one enquiry per invocation and closes the completed dialog.
 async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
-    let mut client = session::connect(&cli.config).await?;
-    match cli.command {
-        Command::Accounts => accounts::run(&mut client).await?,
-        Command::Transactions(Transactions::Export { directory }) => {
-            export::run(&mut client, &directory).await?;
+    let mut client = match cli.command {
+        Command::Sync => return session::synchronize(&cli.config).await,
+        Command::Accounts => {
+            let mut client = session::connect(&cli.config).await?;
+            accounts::run(&mut client).await?;
+            client
         }
-    }
+        Command::Transactions(Transactions::Export { directory }) => {
+            let mut client = session::connect(&cli.config).await?;
+            export::run(&mut client, &directory).await?;
+            client
+        }
+    };
     client.close().await?;
     Ok(())
 }

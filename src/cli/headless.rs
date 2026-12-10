@@ -50,6 +50,8 @@ pub(super) struct Credentials {
     user_id: String,
     /// FinTS PIN.
     pin: Secret<String>,
+    /// Bank-issued customer system ID for this login.
+    pub(super) system_id: Option<String>,
     /// Bank-registered device name when a TAN medium must be selected.
     tan_medium: Option<Secret<String>>,
 }
@@ -133,14 +135,14 @@ fn init_tracing() -> Result<(), tracing_subscriber::util::TryInitError> {
         .try_init()
 }
 
-/// Logs in and retains the headless policy for business authorization.
-pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>, Box<dyn Error>> {
+/// Builds a client without sending a message to the bank.
+pub(super) fn client(creds: Credentials) -> Result<Client<HttpsTransport>, Box<dyn Error>> {
     init_tracing()?;
     let config = DialogConfig {
         bank_code: creds.bank_code,
         user_id: creds.user_id,
         pin: creds.pin,
-        system_id: None,
+        system_id: creds.system_id,
     };
     let mut client = Client::new(HttpsTransport::new(&creds.endpoint)?, config);
     let mut auth = Authorization::default()
@@ -150,6 +152,12 @@ pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>
         auth = auth.with_medium(name);
     }
     client.set_authorization(auth)?;
+    Ok(client)
+}
+
+/// Logs in and retains the headless policy for business authorization.
+pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>, Box<dyn Error>> {
+    let mut client = client(creds)?;
     login(&mut client).await.map_err(|error| match error {
         ClientError::Authorization(AuthError::MediumSelectionRequired { .. }) => MEDIUM.into(),
         other => other,

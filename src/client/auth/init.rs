@@ -205,7 +205,7 @@ impl<T: Transport> Client<T> {
 
     /// Emits one identification message. Any further message contains only
     /// the bound HKTAN continuation, never a replay of identification or sync.
-    pub(crate) async fn authorized_login(
+    pub(crate) async fn authenticated_identification(
         &mut self,
         req: &InitRequest,
         bpd_version: u16,

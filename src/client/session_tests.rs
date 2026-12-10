@@ -39,15 +39,15 @@ struct Peer {
     rejection: Option<&'static str>,
     /// Replaces the synchronization dialog's termination acknowledgment.
     sync_end: Option<&'static str>,
-    /// Suspends the first request after observing its bytes.
-    hang: bool,
+    /// Suspends the given request after observing its bytes.
+    hang: Option<usize>,
 }
 
 impl Transport for Peer {
     type Error = Infallible;
     async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Infallible> {
         let n = self.count.fetch_add(1, Ordering::Relaxed);
-        if self.hang {
+        if self.hang == Some(n) {
             return pending().await;
         }
         let (id, number, reply_id, jobs): (_, _, _, &[&str]) = match n {
@@ -68,6 +68,15 @@ impl Transport for Peer {
                 .map(|s| s.seg_type())
                 .eq(jobs.iter().copied())
         );
+        assert_eq!(inner[0].seg_type(), "HNSHK");
+        assert_eq!(inner[0].de(1, 0), Some(b"999".as_slice()));
+        let trailer = inner.last().expect("signature trailer");
+        assert_eq!(trailer.seg_type(), "HNSHA");
+        assert_eq!(trailer.de(2, 0), Some(b"test".as_slice()));
+        if n == 0 {
+            assert_eq!(inner[1].de(2, 0), Some(b"0".as_slice()));
+            assert_eq!(inner[3].de(0, 0), Some(b"0".as_slice()));
+        }
         if n == 2 {
             assert_eq!(inner[1].de(2, 0), Some(b"customer-system".as_slice()));
         }
@@ -91,15 +100,17 @@ impl Transport for Peer {
 
 /// Creates a new unsynchronized test client.
 fn client(peer: Peer) -> Client<Peer> {
-    Client::new(
-        peer,
-        DialogConfig {
-            bank_code: "12345678".into(),
-            user_id: "tester".into(),
-            pin: Secret::new("test".into()),
-            system_id: None,
-        },
-    )
+    Client::new(peer, config())
+}
+
+/// Supplies synthetic identification and signing parameters.
+fn config() -> DialogConfig {
+    DialogConfig {
+        bank_code: "12345678".into(),
+        user_id: "tester".into(),
+        pin: Secret::new("test".into()),
+        system_id: None,
+    }
 }
 
 /// Keeps credentials and caller-supplied transport state out of diagnostics.
@@ -130,6 +141,40 @@ async fn sync_then_reinitialize_and_refuse_stale_close() {
     }
 }
 
+/// A standalone sync stops at confirmed end, even with method advertisements.
+#[tokio::test]
+async fn standalone_sync_closes_without_selecting_a_method() {
+    let mut c = client(Peer {
+        rejection: Some(
+            "HIRMG:2:2+0010::OK'HISYN:3:4:5+customer-system'HIRMS:4:2:4+3920::Allowed:920'",
+        ),
+        ..Peer::default()
+    });
+    c.synchronize_system_id().await.expect("confirmed sync");
+    assert_eq!(c.system_id(), Some("customer-system"));
+    assert_eq!(c.state, super::session::State::Closed);
+    assert!(matches!(c.login().await, Err(Error::State)));
+    assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
+    assert_eq!(c.transport.count.load(Ordering::Relaxed), 2);
+}
+
+/// Only an absent configured ID requests synchronization.
+#[tokio::test]
+async fn standalone_sync_refuses_configured_ids_before_io() {
+    for id in ["existing", "0", ""] {
+        let mut c = Client::new(
+            Peer::default(),
+            DialogConfig {
+                system_id: Some(id.into()),
+                ..config()
+            },
+        );
+        assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
+        assert_eq!(c.state, super::session::State::New);
+        assert_eq!(c.transport.count.load(Ordering::Relaxed), 0);
+    }
+}
+
 /// Permission feedback cannot replace a bound system ID, and a close must
 /// acknowledge termination without returning any new data.
 #[tokio::test]
@@ -145,6 +190,7 @@ async fn incomplete_sync_or_ambiguous_end_never_opens_a_business_dialog() {
             Some("HIRMG:2:2+0100::Ended'HISYN:3:4:3+unexpected'"),
             2,
         ),
+        (Some("HIRMG:2:2+0010::OK'HISYN:3:4:4+misbound'"), None, 1),
         (None, Some("HIRMG:2:2+0010::OK'"), 2),
         (
             None,
@@ -152,14 +198,23 @@ async fn incomplete_sync_or_ambiguous_end_never_opens_a_business_dialog() {
             2,
         ),
     ] {
-        let mut c = client(Peer {
-            rejection,
-            sync_end,
-            ..Peer::default()
-        });
-        assert!(c.login().await.is_err());
-        assert!(matches!(c.close().await, Err(Error::State)));
-        assert_eq!(c.transport.count.load(Ordering::Relaxed), calls);
+        for standalone in [false, true] {
+            let mut c = client(Peer {
+                rejection,
+                sync_end,
+                ..Peer::default()
+            });
+            if standalone {
+                assert!(c.synchronize_system_id().await.is_err());
+            } else {
+                assert!(c.login().await.is_err());
+            }
+            assert_eq!(c.state, super::session::State::Poisoned);
+            assert!(matches!(c.login().await, Err(Error::State)));
+            assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
+            assert!(matches!(c.close().await, Err(Error::State)));
+            assert_eq!(c.transport.count.load(Ordering::Relaxed), calls);
+        }
     }
 }
 
@@ -177,10 +232,30 @@ async fn bank_denial_preserves_codes_without_leaking_feedback() {
     assert!(matches!(c.login().await, Err(Error::State)));
 }
 
+/// Cancellation while awaiting dialog end cannot be mistaken for success.
+#[tokio::test]
+async fn dropping_sync_end_does_not_enable_a_retry() {
+    let mut c = client(Peer {
+        hang: Some(1),
+        ..Peer::default()
+    });
+    {
+        let mut sync = std::pin::pin!(c.synchronize_system_id());
+        assert!(
+            sync.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    assert_eq!(c.state, super::session::State::Poisoned);
+    assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
+    assert_eq!(c.transport.count.load(Ordering::Relaxed), 2);
+}
+
 #[tokio::test]
 async fn dropping_a_sent_request_does_not_enable_a_retry() {
     let mut c = client(Peer {
-        hang: true,
+        hang: Some(0),
         ..Peer::default()
     });
     {
