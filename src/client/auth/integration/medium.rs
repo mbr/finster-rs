@@ -2,6 +2,8 @@
 
 mod order;
 
+use std::collections::HashSet;
+
 use sec::Secret;
 
 use super::Authorization;
@@ -64,17 +66,31 @@ fn inventory(
 }
 
 /// Recognizes inventory data and inert HKVVB parameter declarations.
-fn inventory_init_segment(s: &ParsedSegment) -> bool {
-    match s.seg_type() {
-        "HIRMG" | "HIRMS" | "HITAN" | "HITAB" | "HNSHK" | "HNSHA" => true,
-        "HIBPA" | "HIKOM" | "DIPINS" | "DIPAES" => s.reference() == Some(4),
-        name => {
-            s.reference() == Some(4)
-                && name.len() == 6
-                && name.starts_with("HI")
-                && name.ends_with('S')
+fn inventory_init_segments(segments: &[ParsedSegment], settings_reference: u16) -> bool {
+    let mut skipped = HashSet::new();
+    segments.iter().all(|s| {
+        let name = s.seg_type();
+        match name {
+            "HIRMG" | "HIRMS" | "HITAN" | "HITAB" | "HNSHK" | "HNSHA" => true,
+            _ if s.reference() != Some(settings_reference) => false,
+            "HIBPA" | "HIKOM" => true,
+            _ => match name.as_bytes() {
+                [b'H', b'I', _, _, _, b'S'] => true,
+                // Formals D.6: leave association and bilateral job parameters opaque.
+                [b'B' | b'D' | b'G' | b'V' | b'X', b'I', _, _, _, b'S'] => {
+                    if skipped.insert(name) {
+                        tracing::debug!(
+                            segment = name,
+                            version = s.version(),
+                            "Ignoring extension parameters during TAN device discovery"
+                        );
+                    }
+                    true
+                }
+                _ => false,
+            },
         }
-    }
+    })
 }
 
 /// Requires an active, named medium attributable to the selected method.
@@ -160,18 +176,23 @@ impl<T: Transport> Client<T> {
         }
         // B.4.3.1.3: the bank ignores the designation only for this probe.
         let flow = AuthFlow::new(*version, method, Some(Secret::new("noreference".into())))?;
-        let mut builder = self.dialog.identification_builder(req, 0)?;
+        let (mut builder, settings_reference) = self.dialog.identification_builder(req, 0)?;
         let n = flow.start(&mut builder, "HKTAB")?;
         let function = self.auth.function();
         let reply = self
-            .send(builder, &function, Submission::Control(None), &[3, 4, n])
+            .send(
+                builder,
+                &function,
+                Submission::Control(None),
+                &[3, settings_reference, n],
+            )
             .await?;
         if reply.feedback().any(|(_, c)| {
             !matches!(
                 c.message.code(),
                 "0010" | "0020" | "0940" | "1040" | "3050" | "3060" | "3076" | "3920"
             )
-        }) || reply.raw().iter().any(|s| !inventory_init_segment(s))
+        }) || !inventory_init_segments(reply.raw(), settings_reference)
         {
             return Err(AuthError::Unexpected("unexpected TAN inventory response").into());
         }
@@ -183,7 +204,7 @@ impl<T: Transport> Client<T> {
         } else {
             check_unchallenged(reply.raw())?;
         }
-        let caps = Capabilities::from_init(reply.raw())?;
+        let caps = Capabilities::from_init_for(reply.raw(), settings_reference)?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
         self.auth.ingest(&caps)?;
         let (version, entries) = if reply.raw().iter().any(|s| s.seg_type() == "HITAB") {
@@ -210,5 +231,21 @@ impl<T: Transport> Client<T> {
         self.dialog.restart();
         self.auth.medium = Some(selected?);
         Ok(Some(closed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inventory_init_segments;
+    use crate::parse_message;
+
+    /// An extension is inert only as a parameter of the settings request.
+    #[test]
+    fn extensions_are_scoped_to_settings() {
+        let settings = parse_message(b"XITSTS:9:1:6+opaque'").expect("parameter");
+        assert!(inventory_init_segments(&settings, 6));
+        assert!(!inventory_init_segments(&settings, 4));
+        let unrelated = parse_message(b"XITST:9:1:6+opaque'").expect("non-parameter");
+        assert!(!inventory_init_segments(&unrelated, 6));
     }
 }

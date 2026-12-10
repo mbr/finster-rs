@@ -64,8 +64,8 @@ impl<T: Transport> Client<T> {
         let Some(function) = self.auth.requested_function() else {
             return Ok(());
         };
-        let builder = self.dialog.identification_builder(req, 0)?;
-        let reply = self.probe(builder, "999", &[3, 4]).await?;
+        let (builder, settings_reference) = self.dialog.identification_builder(req, 0)?;
+        let reply = self.probe(builder, "999", &[3, settings_reference]).await?;
         let closed = discovery_closed(reply.raw())?;
         let caps = Capabilities::from_init(reply.raw())?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
@@ -96,8 +96,9 @@ impl<T: Transport> Client<T> {
         bpd_version: u16,
     ) -> Result<Capabilities, Error> {
         let inventory_dialog = self.discover_medium(req).await?;
-        let mut builder = self.dialog.identification_builder(req, bpd_version)?;
-        let mut refs = vec![3, 4];
+        let (mut builder, settings_reference) =
+            self.dialog.identification_builder(req, bpd_version)?;
+        let mut refs = vec![3, settings_reference];
         let mut flow = if self.auth.requested_function().is_some() {
             let flow = self.auth.init_flow()?;
             let n = flow.start(&mut builder, "HKIDN")?;

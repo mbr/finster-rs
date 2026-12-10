@@ -112,8 +112,9 @@ impl Transport for Peer {
         } else {
             format!("{SYNC_PREFIX}{BPD}HITABS:8:5:4+1+1+1'HISYN:9:4:5+new-system'")
         };
-        let exempt_probe =
-            format!("{EXEMPT_PROBE}{BPD}{LEGACY_PARAMS}DIPINS:11:1:4+1'DIPAES:12:1:4+1'");
+        let exempt_probe = format!(
+            "{EXEMPT_PROBE}{BPD}{LEGACY_PARAMS}DIPINS:11:1:4+1'DIPAES:12:1:4+1'XITSTS:13:2:4+opaque'"
+        );
         let closed = "HIRMG:2:2+0100::Closed'";
         let (id, reply_id, n, function, jobs, body): (_, _, _, _, &[&str], _) = match (
             call, self.case,
