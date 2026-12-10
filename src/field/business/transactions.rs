@@ -28,7 +28,7 @@ pub struct ChangedOrder {
 }
 
 /// Selection and continuation fields of a paged account inquiry.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Inquiry {
     /// A customer's account, even for an all-accounts inquiry.
     pub account: Account,
@@ -41,6 +41,8 @@ pub struct Inquiry {
     #[serde(with = "Bounded::<35>")]
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Inquiry, all_accounts, max_entries);
 
 /// Account inquiry with optional start and end dates.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

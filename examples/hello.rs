@@ -9,6 +9,9 @@ use finster::{
 };
 use sec::Secret;
 use serde::Deserialize;
+use tracing_subscriber::{
+    EnvFilter, filter::filter_fn, fmt, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 /// Connection details supplied as JSON on standard input.
 #[derive(Deserialize)]
@@ -52,9 +55,22 @@ async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<
     Ok(())
 }
 
+/// Emits library diagnostics on stderr without enabling HTTP or TLS logs.
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::registry()
+        .with(filter_fn(|metadata| {
+            metadata.target() == "finster" || metadata.target().starts_with("finster::")
+        }))
+        .with(filter)
+        .with(fmt::layer().with_writer(io::stderr))
+        .init();
+}
+
 /// Reads connection details from standard input and runs the example.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
+    init_tracing();
     let creds: Credentials = serde_json::from_reader(io::stdin().lock())
         .map_err(|_| "expected JSON with endpoint, bank_code, user_id and pin on stdin")?;
     let config = DialogConfig {

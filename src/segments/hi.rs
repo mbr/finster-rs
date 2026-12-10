@@ -3292,7 +3292,7 @@ pub struct Hitsys1 {
 }
 
 /// General user parameters (`HIUPA:4`).
-#[derive(Clone, Debug, Eq, PartialEq, ::serde::Deserialize)]
+#[derive(Clone, Eq, PartialEq, ::serde::Deserialize)]
 #[serde(try_from = "crate::field::administration::parameters::body::UserParameters")]
 pub struct Hiupa4 {
     /// User to whom the parameters apply.
@@ -3307,6 +3307,8 @@ pub struct Hiupa4 {
     pub extension: Option<String>,
 }
 
+redacted_debug!(Hiupa4, upd_version, unlisted);
+
 impl crate::field::administration::NumberedPayload for Hiupa4 {}
 
 impl crate::segments::SegmentPayload for Hiupa4 {
@@ -3315,7 +3317,7 @@ impl crate::segments::SegmentPayload for Hiupa4 {
 }
 
 /// Account-specific user parameters (`HIUPD:6`).
-#[derive(Clone, Debug, Eq, PartialEq, ::serde::Deserialize)]
+#[derive(Clone, Eq, PartialEq, ::serde::Deserialize)]
 #[serde(try_from = "crate::serde::value::Body")]
 pub struct Hiupd6 {
     /// National account identification, absent for non-account transactions.
@@ -3341,6 +3343,8 @@ pub struct Hiupd6 {
     /// Account extension text (Formals E.3.1).
     pub extension: Option<String>,
 }
+
+redacted_debug!(Hiupd6, account_type, currency);
 
 impl crate::field::administration::NumberedPayload for Hiupd6 {}
 
@@ -3400,7 +3404,7 @@ catalog_parameter_types! {
 }
 
 /// Acknowledges an opt-out request.
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hivoo1 {
     /// Identifier bound to the original payment order.
     #[serde(with = "crate::field::extensions::binary")]
@@ -3409,6 +3413,8 @@ pub struct Hivoo1 {
     #[serde(with = "crate::field::extensions::fields::OptionalText::<65535>")]
     pub disclosure: Option<String>,
 }
+
+redacted_debug!(Hivoo1);
 
 /// Advertises the payment orders eligible for opt-out (`HIVOOS`).
 #[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq)]
@@ -3431,7 +3437,7 @@ pub struct Hivpas1 {
 }
 
 /// Bank response to a verification request or continuation poll.
-#[derive(Clone, Debug, Default, ::serde::Deserialize, Eq, PartialEq)]
+#[derive(Clone, Default, ::serde::Deserialize, Eq, PartialEq)]
 #[serde(try_from = "crate::field::extensions::vop::result::ResponseSlots")]
 pub struct Hivpp1 {
     /// Identifier released on completion, for use in subsequent authorization.
@@ -3448,6 +3454,8 @@ pub struct Hivpp1 {
     /// Delay in seconds before requesting the next delivery.
     pub wait_seconds: Option<u8>,
 }
+
+redacted_debug!(Hivpp1, expiry, wait_seconds);
 
 /// Advertises verification requirements and supported report formats (`HIVPPS`).
 #[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq)]

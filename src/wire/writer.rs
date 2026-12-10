@@ -131,6 +131,14 @@ impl<'a> MessageWriter<'a> {
         }
         self.out.extend_from_slice(&body);
         self.out.push(b'\'');
+        tracing::debug!(
+            segment_type = T::TYPE,
+            version = T::VERSION,
+            number,
+            reference,
+            body_bytes = body.len(),
+            "encoded FinTS segment"
+        );
         Ok(())
     }
 }

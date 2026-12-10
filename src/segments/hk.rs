@@ -910,11 +910,13 @@ record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkekp2,
 );
 
 /// End the named dialog (`HKEND:1`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Hkend1 {
     /// Identifier of the dialog to close.
     pub id: String,
 }
+
+redacted_debug!(Hkend1);
 
 impl crate::field::administration::NumberedPayload for Hkend1 {}
 
@@ -1106,7 +1108,7 @@ record!(Hkfrd3,
 );
 
 /// Names the institution, account and years whose exemption data are sought.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct Hkfrd4 {
     /// Bank selected by national identifier.
     pub bank: Option<crate::field::BankId>,
@@ -1123,6 +1125,8 @@ pub struct Hkfrd4 {
     /// Opaque continuation supplied by the bank.
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hkfrd4, all_institutions, max_entries, years);
 
 impl crate::segments::SegmentPayload for Hkfrd4 {
     const TYPE: &'static str = "HKFRD";
@@ -1176,7 +1180,7 @@ pub enum Hkhsi1 {
 }
 
 /// Customer identification (`HKIDN:2`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Hkidn2 {
     /// Requested institution.
     pub bank: crate::field::BankId,
@@ -1187,6 +1191,8 @@ pub struct Hkidn2 {
     /// Whether a system ID is required.
     pub system_required: bool,
 }
+
+redacted_debug!(Hkidn2, bank, system_required);
 
 impl crate::field::administration::NumberedPayload for Hkidn2 {}
 
@@ -1377,7 +1383,7 @@ business_transactions_hk! {
 }
 
 /// Request access details (`HKKOM:4`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Hkkom4 {
     /// Inclusive lower institution bound.
     pub from: Option<crate::field::BankId>,
@@ -1388,6 +1394,8 @@ pub struct Hkkom4 {
     /// Continuation value returned by the bank.
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hkkom4, from, to, limit);
 
 impl crate::field::administration::NumberedPayload for Hkkom4 {}
 
@@ -1651,7 +1659,7 @@ record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkppl1,
 );
 
 /// Requests a page of registered products.
-#[derive(Clone, Debug, Default, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, Default, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hkprb1 {
     /// Maximum entries, only if the bank permits this request parameter.
     #[serde(with = "crate::field::extensions::fields::PageSize")]
@@ -1660,6 +1668,8 @@ pub struct Hkprb1 {
     #[serde(with = "crate::field::extensions::fields::OptionalText::<35>")]
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hkprb1, max_entries);
 
 /// Requests removal of a named installation.
 #[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
@@ -1670,7 +1680,7 @@ pub struct Hkprl1 {
 }
 
 /// Requests status entries within optional date and pagination limits.
-#[derive(Clone, Debug, Default, Eq, PartialEq, ::serde::Deserialize)]
+#[derive(Clone, Default, Eq, PartialEq, ::serde::Deserialize)]
 #[serde(try_from = "crate::field::administration::status::body::Request")]
 pub struct Hkpro4 {
     /// Inclusive first date.
@@ -1682,6 +1692,8 @@ pub struct Hkpro4 {
     /// Opaque continuation token returned by the bank.
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hkpro4, from, until, max_entries);
 
 impl crate::field::administration::NumberedPayload for Hkpro4 {}
 
@@ -1823,7 +1835,7 @@ pub struct Hksak3 {
 }
 
 /// Requests balance information for the given account or all accounts.
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hksal6 {
     /// Identifiers of the customer account.
     #[serde(with = "crate::field::business::sal::payload::account")]
@@ -1838,13 +1850,15 @@ pub struct Hksal6 {
     pub continuation: Option<String>,
 }
 
+redacted_debug!(Hksal6, all_accounts, max_entries);
+
 impl crate::segments::SegmentPayload for Hksal6 {
     const TYPE: &'static str = "HKSAL";
     const VERSION: u16 = 6;
 }
 
 /// Requests balance information for the given account or all accounts.
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hksal7 {
     /// Identifiers of the customer account.
     #[serde(with = "crate::field::business::sal::payload::account")]
@@ -1859,13 +1873,15 @@ pub struct Hksal7 {
     pub continuation: Option<String>,
 }
 
+redacted_debug!(Hksal7, all_accounts, max_entries);
+
 impl crate::segments::SegmentPayload for Hksal7 {
     const TYPE: &'static str = "HKSAL";
     const VERSION: u16 = 7;
 }
 
 /// Requests balance information for the given account or all accounts.
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hksal8 {
     /// Identifiers of the customer account.
     #[serde(with = "crate::field::business::sal::payload::account")]
@@ -1879,6 +1895,8 @@ pub struct Hksal8 {
     #[serde(with = "crate::field::business::sal::payload::token")]
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hksal8, all_accounts, max_entries);
 
 impl crate::segments::SegmentPayload for Hksal8 {
     const TYPE: &'static str = "HKSAL";
@@ -2209,15 +2227,17 @@ record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkvmk1,
 pub struct Hkvoo1;
 
 /// Confirms the verification result for the accompanying payment order.
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 pub struct Hkvpa1 {
     /// Identifier from the corresponding bank result.
     #[serde(with = "crate::field::extensions::binary")]
     pub vop_id: Vec<u8>,
 }
 
+redacted_debug!(Hkvpa1);
+
 /// Requests verification or retrieves the next page of a pending result.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Hkvpp1 {
     /// Supported payment status report descriptors.
     pub report_descriptors: Vec<String>,
@@ -2228,6 +2248,8 @@ pub struct Hkvpp1 {
     /// Continuation point from the previous response.
     pub continuation: Option<String>,
 }
+
+redacted_debug!(Hkvpp1, max_entries);
 
 /// Processing preparation (`HKVVB:3`).
 #[derive(Clone, Debug, Eq, PartialEq)]

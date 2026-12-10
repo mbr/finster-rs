@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Identifies a message within a dialog.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MessageReference {
     /// Bank-assigned dialog identifier when referring to an init request.
     #[serde(with = "body::identifier")]
@@ -25,8 +25,10 @@ pub struct MessageReference {
     pub message_number: u16,
 }
 
+redacted_debug!(MessageReference, message_number);
+
 /// Contains exactly the data associated with one synchronization mode.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "body::Sync", into = "body::Sync")]
 pub enum SyncData {
     /// Assigned identifier for the customer system (mode 0).
@@ -40,6 +42,16 @@ pub enum SyncData {
         /// Digital signature key's ID for profiles with a separate D key.
         digital: Option<u64>,
     },
+}
+
+impl std::fmt::Debug for SyncData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SystemId(_) => f.write_str("SystemId(..)"),
+            Self::MessageNumber(n) => f.debug_tuple("MessageNumber").field(n).finish(),
+            Self::SecurityReferences { .. } => f.write_str("SecurityReferences { .. }"),
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Hisyn4 {

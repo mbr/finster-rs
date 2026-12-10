@@ -553,6 +553,12 @@ impl Dialog {
         hnhbk.write_to(&mut MessageWriter::new(&mut bytes))?;
         bytes.extend(body);
 
+        tracing::debug!(
+            message_number = msg_num,
+            business_segments = hnsha_seg_num - 3,
+            wire_bytes = bytes.len(),
+            "wrapped signed FinTS message"
+        );
         Ok(Secret::new(Message(bytes)))
     }
 
@@ -708,6 +714,19 @@ impl Dialog {
             self.sequencer.advance();
         }
 
+        tracing::debug!(
+            message_number = header.message_number,
+            outer_segments = outer_segments.len(),
+            response_segments = response.raw.len(),
+            accepted,
+            "handled FinTS response"
+        );
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            for (reference, code) in response.feedback() {
+                tracing::debug!(reference, code = code.message.code(), severity = ?code.severity,
+                    parameter_count = code.parameters.len(), "FinTS response status");
+            }
+        }
         Ok(response)
     }
 }

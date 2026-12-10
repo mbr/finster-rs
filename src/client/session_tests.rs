@@ -97,6 +97,15 @@ fn client(peer: Peer) -> Client<Peer> {
     )
 }
 
+/// Keeps credentials and caller-supplied transport state out of diagnostics.
+#[test]
+fn client_debug_only_shows_lifecycle_state() {
+    assert_eq!(
+        format!("{:?}", client(Peer::default())),
+        "Client { state: New, .. }"
+    );
+}
+
 #[tokio::test]
 async fn sync_then_reinitialize_and_refuse_stale_close() {
     for stale in [false, true] {

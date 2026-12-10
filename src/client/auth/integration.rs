@@ -9,7 +9,11 @@ use sec::Secret;
 
 use super::{AuthError, AuthFlow, AuthOutcome, check_unchallenged};
 use crate::{
-    client::{Client, Error, capabilities::Capabilities, session::State},
+    client::{
+        Client, Error,
+        capabilities::Capabilities,
+        session::{State, Submission},
+    },
     dialog::{MessageBuilder, request::ResponseSegments},
     field::security::{params::Method, tan::ChallengeDetails},
     segments::{
@@ -230,15 +234,18 @@ impl<T: Transport> Client<T> {
         let mut builder = MessageBuilder::new();
         let order = builder.push(request)?;
         let function = self.auth.function();
+        let submission = Submission::Job(P::TYPE, P::VERSION);
         let Some(mut flow) = flow else {
-            let reply = self.send(builder, &function, None, &[order]).await?;
+            let reply = self.send(builder, &function, submission, &[order]).await?;
             check_unchallenged(reply.raw())?;
             let result = reply.into_job_segments(order, P::TYPE)?;
             self.activate();
             return Ok(result);
         };
         let mut hktan = flow.start(&mut builder, P::TYPE)?;
-        let mut reply = self.send(builder, &function, None, &[order, hktan]).await?;
+        let mut reply = self
+            .send(builder, &function, submission, &[order, hktan])
+            .await?;
         loop {
             match flow.receive(reply.raw(), order, hktan)? {
                 AuthOutcome::Complete => {
@@ -275,7 +282,7 @@ impl<T: Transport> Client<T> {
                         .send(
                             next,
                             &function,
-                            credential.as_ref().map(|s| s.reveal().as_str()),
+                            Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
                             &[order, n],
                         )
                         .await?;

@@ -125,3 +125,11 @@ pub struct Client<T: Transport> {
     /// PIN/TAN selection and challenge handler.
     auth: Authorization,
 }
+
+impl<T: Transport> std::fmt::Debug for Client<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}

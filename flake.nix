@@ -72,7 +72,9 @@
               devToolchain
               pkgs.nixfmt
             ];
-            RUST_LOG = "debug";
+            shellHook = ''
+              export RUST_LOG="''${RUST_LOG-info}"
+            '';
           }
         );
       }

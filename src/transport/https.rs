@@ -77,7 +77,9 @@ impl HttpsTransport {
 impl Transport for HttpsTransport {
     type Error = HttpsError;
 
+    #[tracing::instrument(name = "https_exchange", level = "debug", skip_all)]
     async fn exchange(&self, request: &[u8]) -> Result<Vec<u8>, Self::Error> {
+        tracing::debug!(request_bytes = request.len(), "sending FinTS request");
         let reply = self
             .client
             .post(self.endpoint.clone())
@@ -85,8 +87,19 @@ impl Transport for HttpsTransport {
             .body(STANDARD.encode(request))
             .send()
             .await
-            .map_err(|_| HttpsError::Request)?;
-        read_reply(reply, MAX_REPLY_BYTES).await
+            .map_err(|_| {
+                tracing::warn!("HTTPS request failed; delivery unknown");
+                HttpsError::Request
+            })?;
+        let status = reply.status().as_u16();
+        let result = read_reply(reply, MAX_REPLY_BYTES).await;
+        match &result {
+            Ok(message) => {
+                tracing::debug!(status, reply_bytes = message.len(), "received FinTS reply");
+            }
+            Err(error) => tracing::warn!(status, reason = %error, "unusable HTTPS reply"),
+        }
+        result
     }
 }
 

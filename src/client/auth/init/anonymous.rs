@@ -138,9 +138,7 @@ impl<T: Transport> Client<T> {
     pub(super) async fn anonymous_bpd(&mut self, req: &InitRequest) -> Result<Capabilities, Error> {
         let bank = self.dialog.bank_code();
         let request = initialization(bank, req)?;
-        let bytes = self
-            .transport
-            .exchange(&request)
+        let bytes = crate::diagnostics::exchange(&self.transport, &request)
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
         let (id, data) = reply(&bytes, None, 1)?;
@@ -159,9 +157,7 @@ impl<T: Transport> Client<T> {
         let mut end = Vec::new();
         Segment::new(2, Hkend1 { id: id.clone() }).write_to(&mut MessageWriter::new(&mut end))?;
         let request = frame(&id, 2, 3, end)?;
-        let bytes = self
-            .transport
-            .exchange(&request)
+        let bytes = crate::diagnostics::exchange(&self.transport, &request)
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
         reply(&bytes, Some(&id), 2)?;

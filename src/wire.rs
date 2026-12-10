@@ -90,17 +90,36 @@ pub(crate) fn parse_message(input: &[u8]) -> Result<Vec<ParsedSegment>, ParseErr
     let mut remaining = input;
     let mut segments = Vec::new();
     while !remaining.is_empty() {
-        let mut data = Vec::new();
-        let mut binary_fields = Vec::new();
-        let (header, mut separator) = parse_group(&mut remaining, None, &mut binary_fields)?;
-        while separator == b'+' {
-            let (group, end) = parse_group(&mut remaining, Some(data.len()), &mut binary_fields)?;
-            data.push(group);
-            separator = end;
-        }
-        segments.push(ParsedSegment::from_fields(header, data, binary_fields)?);
+        let start = input.len() - remaining.len();
+        let segment = parse_segment(&mut remaining).inspect_err(|_| {
+            tracing::debug!(
+                segment_offset = start,
+                parsed_segments = segments.len(),
+                wire_bytes = input.len(),
+                "invalid FinTS segment framing"
+            );
+        })?;
+        segments.push(segment);
     }
+    tracing::debug!(
+        wire_bytes = input.len(),
+        segments = segments.len(),
+        "parsed FinTS frame"
+    );
     Ok(segments)
+}
+
+/// Consumes the common header and all physical groups of one segment.
+fn parse_segment(remaining: &mut &[u8]) -> Result<ParsedSegment, ParseError> {
+    let mut data = Vec::new();
+    let mut binary_fields = Vec::new();
+    let (header, mut separator) = parse_group(remaining, None, &mut binary_fields)?;
+    while separator == b'+' {
+        let (group, end) = parse_group(remaining, Some(data.len()), &mut binary_fields)?;
+        data.push(group);
+        separator = end;
+    }
+    ParsedSegment::from_fields(header, data, binary_fields)
 }
 
 /// Consumes one group and its delimiter, rejecting binary fields in the header.
@@ -275,7 +294,18 @@ impl ParsedSegment {
                 "invalid segment header",
             )));
         }
-        crate::serde::de::from_body(self).map_err(DecodeError::Payload)
+        let result = crate::serde::de::from_body(self).map_err(DecodeError::Payload);
+        tracing::debug!(
+            segment_type = T::TYPE,
+            version = T::VERSION,
+            number = self.seg_num,
+            reference = self.reference,
+            groups = self.data.len(),
+            binary_elements = self.binary_fields.len(),
+            decoded = result.is_ok(),
+            "interpreted FinTS segment"
+        );
+        result
     }
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").

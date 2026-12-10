@@ -6,7 +6,7 @@ mod tests;
 
 use super::{AuthError, AuthOutcome, check_unchallenged};
 use crate::{
-    client::{Client, Error, capabilities::Capabilities},
+    client::{Client, Error, capabilities::Capabilities, session::Submission},
     dialog::{MessageBuilder, Responses, init::InitRequest},
     segments::hi::{Hirmg2, Hirms2},
     transport::Transport,
@@ -98,7 +98,9 @@ impl<T: Transport> Client<T> {
         let sync = self.dialog.append_sync(&mut builder)?;
         refs.extend(sync);
         let function = self.auth.function();
-        let mut reply = self.send(builder, &function, None, &refs).await?;
+        let mut reply = self
+            .send(builder, &function, Submission::Control(None), &refs)
+            .await?;
         loop {
             if reply.feedback().any(|(_, c)| c.message.code() == "3040") {
                 return Err(AuthError::Unexpected("incomplete initialization response").into());
@@ -153,7 +155,7 @@ impl<T: Transport> Client<T> {
                 .send(
                     next,
                     &function,
-                    credential.as_ref().map(|s| s.reveal().as_str()),
+                    Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
                     &refs,
                 )
                 .await?;

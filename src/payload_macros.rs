@@ -1,5 +1,18 @@
 //! Shared implementation macros for segment payloads.
 
+/// Formats only explicitly listed diagnostic fields, omitting sensitive data.
+macro_rules! redacted_debug {
+    ($name:ident $(, $field:ident)*) => {
+        impl ::std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish_non_exhaustive()
+            }
+        }
+    };
+}
+
 /// Declares the field types and their wire order together.
 macro_rules! record {
     ($(#[$record_attr:meta])* $name:ident, $($(#[$attr:meta])* $field:ident: $ty:ty,)*) => {

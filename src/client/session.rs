@@ -13,8 +13,17 @@ use crate::{
     transport::Transport,
 };
 
+/// Distinguishes initial business orders from control and challenge messages.
+#[derive(Clone, Copy)]
+pub(super) enum Submission<'a> {
+    /// A locally typed job's segment identifier and version, never its payload.
+    Job(&'static str, u16),
+    /// A dialog control message, optionally carrying a TAN.
+    Control(Option<&'a str>),
+}
+
 /// Restricts each client to one authenticated business dialog.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum State {
     /// Initialization has not been sent.
     New,
@@ -63,6 +72,7 @@ impl<T: Transport> Client<T> {
         if self.state != State::New {
             return Err(Error::State);
         }
+        tracing::debug!("Starting FinTS login");
         self.discover_init(req).await?;
         let sync = self.dialog.system_id().is_none();
         let mut response = self.authorized_login(req).await?;
@@ -80,6 +90,7 @@ impl<T: Transport> Client<T> {
         self.auth.ingest(&caps)?;
         self.capabilities = caps;
         self.activate();
+        tracing::info!("FinTS login complete");
         Ok(())
     }
 
@@ -88,6 +99,7 @@ impl<T: Transport> Client<T> {
         self.ensure_active()?;
         self.finish_dialog().await?;
         self.state = State::Closed;
+        tracing::debug!("FinTS dialog closed");
         Ok(())
     }
 
@@ -103,7 +115,7 @@ impl<T: Transport> Client<T> {
             id: self.dialog.id().into(),
         })?;
         let response = self
-            .exchange_frame(builder, function, None, &[reference])
+            .exchange_frame(builder, function, Submission::Control(None), &[reference])
             .await?;
         check_feedback(&response)?;
         auth::check_unchallenged(response.raw())?;
@@ -165,10 +177,12 @@ impl<T: Transport> Client<T> {
         &mut self,
         builder: MessageBuilder,
         function: &str,
-        tan: Option<&str>,
+        submission: Submission<'_>,
         refs: &[u16],
     ) -> Result<Responses, Error> {
-        let response = self.exchange_frame(builder, function, tan, refs).await?;
+        let response = self
+            .exchange_frame(builder, function, submission, refs)
+            .await?;
         check_feedback(&response)?;
         if response.feedback().any(|(_, c)| c.message.code() == "0100") {
             return Err(Error::Protocol("bank closed dialog unexpectedly"));
@@ -183,7 +197,8 @@ impl<T: Transport> Client<T> {
         function: &str,
         refs: &[u16],
     ) -> Result<Responses, Error> {
-        self.exchange_frame(builder, function, None, refs).await
+        self.exchange_frame(builder, function, Submission::Control(None), refs)
+            .await
     }
 
     /// Validates framing and reference bindings before interpreting status.
@@ -191,9 +206,13 @@ impl<T: Transport> Client<T> {
         &mut self,
         builder: MessageBuilder,
         function: &str,
-        tan: Option<&str>,
+        submission: Submission<'_>,
         refs: &[u16],
     ) -> Result<Responses, Error> {
+        let tan = match submission {
+            Submission::Job(..) => None,
+            Submission::Control(tan) => tan,
+        };
         let message = self.dialog.wrap_with_auth(
             builder,
             &mut rand::rng(),
@@ -211,9 +230,10 @@ impl<T: Transport> Client<T> {
             ));
         }
         self.state = State::Poisoned;
-        let bytes = self
-            .transport
-            .exchange(message.reveal().as_bytes())
+        if let Submission::Job(job, version) = submission {
+            tracing::info!(job, version, "Submitting FinTS job");
+        }
+        let bytes = crate::diagnostics::exchange(&self.transport, message.reveal().as_bytes())
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
         let profile = if function == "999" { 1 } else { 2 };

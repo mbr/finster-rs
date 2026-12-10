@@ -8,6 +8,7 @@
 mod payload_macros;
 
 pub mod client;
+mod diagnostics;
 pub mod dialog;
 pub mod field;
 pub mod segments;

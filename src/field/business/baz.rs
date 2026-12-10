@@ -112,7 +112,7 @@ pub struct FileInfo {
 }
 
 /// Signing party at a particular institution.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Signer {
     /// Institution at which the party signs.
     pub bank: BankId,
@@ -121,6 +121,8 @@ pub struct Signer {
     /// Signer's name.
     pub name: Option<String>,
 }
+
+redacted_debug!(Signer, bank);
 
 /// Signature already attached to the file.
 #[derive(Clone, Debug, Eq, PartialEq)]

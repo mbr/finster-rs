@@ -1,7 +1,7 @@
 //! Concrete `HN` segment payloads.
 
 /// Declares the message size and identity (`HNHBK:3`, Formals B.5.2).
-#[derive(Clone, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+#[derive(Clone, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
 #[serde(
     try_from = "crate::field::administration::envelope::body::Header",
     into = "crate::field::administration::envelope::body::Header"
@@ -16,6 +16,8 @@ pub struct Hnhbk3 {
     /// Required for bank messages and absent on customer messages.
     pub reference: Option<crate::field::administration::envelope::MessageReference>,
 }
+
+redacted_debug!(Hnhbk3, message_size, message_number, reference);
 
 impl crate::segments::SegmentPayload for Hnhbk3 {
     const TYPE: &'static str = "HNHBK";

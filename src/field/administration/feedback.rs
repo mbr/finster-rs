@@ -23,7 +23,7 @@ pub enum Scope {
 /// A return code and its text, classified together so a push password cannot
 /// become ordinary display text. FinTS push authentication uses the text of
 /// code `3090` as the password (Echtzeitbenachrichtigungen, WebSocket login).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct FeedbackMessage {
     /// Original code including leading zeroes.
     code: String,
@@ -31,8 +31,10 @@ pub struct FeedbackMessage {
     value: ReturnText,
 }
 
+redacted_debug!(FeedbackMessage, code);
+
 /// Separates diagnostic prose from authentication material on receipt.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 enum ReturnText {
     /// Displayable text from the bank.
     Message(String),
@@ -88,7 +90,7 @@ impl fmt::Display for FeedbackMessage {
 }
 
 /// One return code and its associated information, in transmission order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct FeedbackEntry {
     /// Bank feedback or a push authentication credential.
     pub message: FeedbackMessage,
@@ -98,6 +100,8 @@ pub struct FeedbackEntry {
     /// omitted positions before later parameters.
     pub parameters: Vec<String>,
 }
+
+redacted_debug!(FeedbackEntry, message);
 
 /// Failure to interpret a segment as feedback. Never contains wire values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -169,5 +173,24 @@ impl Hirms2 {
     /// Writes a complete response bound to the indicated customer segment.
     pub fn encode(&self, writer: &mut MessageWriter<'_>, number: u16) -> Result<(), WriteError> {
         writer.write_payload(number, Some(self.reference), self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FeedbackEntry, FeedbackMessage};
+
+    /// Checks both format modes without relying on the redaction spelling.
+    #[test]
+    fn debug_omits_feedback_text_and_parameters() {
+        let entry = FeedbackEntry {
+            message: FeedbackMessage::new("3040".into(), "private prose".into()),
+            element: None,
+            parameters: vec!["private cursor".into()],
+        };
+        for rendered in [format!("{entry:?}"), format!("{entry:#?}")] {
+            assert!(rendered.contains("3040"));
+            assert!(!rendered.contains("private"));
+        }
     }
 }
