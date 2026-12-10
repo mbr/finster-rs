@@ -32,6 +32,10 @@ The Markdown companions reproduce the German text, page by page. Each `Seite` he
 
 Official source: <https://www.fints.org/>
 
+## Historical extension
+
+The [HBCI 2.2 PIN/TAN extension](extensions/hbci22-pintan/README.md) (SIZ/GAD, version 1.01, 08.05.2002) is catalogued separately, with its own publishers, source, PDF and page-linked transcription. It is not part of the FinTS 3.0 document set above.
+
 ## Segment coverage
 
 The [segment inventory](segment-inventory.tsv) gives PDF page numbers for each segment ID and version. It distinguishes full definitions from aliases, profile-specific qualifications, and mentions without a layout. In the [coverage report](segment-coverage.tsv), `recognized` means the pair has a concrete payload type for both decoding and encoding. Tests compare these types against the report and check the report's classifications against the source inventory. The wire parser preserves unknown layouts; callers use `ParsedSegment::decode_as::<T>()` to request a specific layout. Look up the payload type by wire prefix in `src/segments/hi.rs`, `hk.rs`, or `hn.rs`; shared field types live under `src/field/`. Codec coverage does not imply support for the banking operation, signature verification, or every profile-specific rule. For business tables that cannot be decoded without guessing a field rule, the [schema coverage report](../tools/schema/coverage.tsv) records the source line and reason; these pairs remain available through the raw parser.
