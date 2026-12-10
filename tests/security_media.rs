@@ -161,6 +161,16 @@ fn malformed_media_segments() {
     reject::<Hitab4>(over.as_bytes());
 }
 
+/// Allows only the exact cardless app inventory shape, and only on input.
+#[test]
+fn cardless_app_is_a_read_only_v4_exception() {
+    let app = decode::<Hitab4>(b"HITAB:4:4:3+0+G:1:::::::::::Phone'").expect("legacy app");
+    assert!(encoded(&app, 4, Some(3)).is_err());
+    reject::<Hitab4>(b"HITAB:4:4:3+0+G:1:CARD::::::::::Phone'");
+    reject::<Hitab4>(b"HITAB:4:4:3+0+G:2:::::::::::Phone'");
+    reject::<Hitab5>(b"HITAB:4:5:3+0+G:1::::::::::::Phone'");
+}
+
 /// Rejects invalid reader classes, attributes and BPD requirements.
 #[test]
 fn malformed_reader_segments() {

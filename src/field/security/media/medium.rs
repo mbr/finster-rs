@@ -248,6 +248,7 @@ impl Medium {
         if !(2..=slots.clone().count()).contains(&group.0.len()) {
             return Err(SecurityError::Field("element count"));
         }
+        let count = group.0.len();
         let mut fields: [Option<String>; SINCE.len()] = Default::default();
         for (i, element) in slots.zip(group.0) {
             fields[i] = match element {
@@ -275,6 +276,27 @@ impl Medium {
                 .transpose()
         };
         let status = num(1)?.ok_or(SecurityError::Field("number"))?;
+        // Some HITAB4 inventories put a named app in the generator slot with
+        // no card data. Accept only that exact read-side layout; a physical
+        // generator and all serialized entries still require both card fields.
+        if version == 4
+            && class == 'G'
+            && status == 1
+            && count == 13
+            && fields[2..13].iter().all(Option::is_none)
+            && let Some(name) = fields[13].as_deref()
+        {
+            if name.trim_matches(' ') != name {
+                return Err(SecurityError::Field("medium element"));
+            }
+            WireText::an_required(name, WIDTH[13], "medium element")?;
+            return Ok(Self {
+                class,
+                status,
+                name: Some(Secret::new(name.to_owned())),
+                ..Default::default()
+            });
+        }
         medium_from_slots(
             version,
             class,
