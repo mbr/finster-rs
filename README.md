@@ -36,11 +36,11 @@ The client uses HTTPS by default. See [client coverage](docs/client-coverage.md)
 
 ## Will it work with my bank?
 
-It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library took about half a month on a maxed-out AI subscription. Passing the tests tells us how the client handles the replies we've accounted for, not what your bank will send.
+It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.
 
 FinTS 3.0 uses its own wire format: each message is a sequence of numbered segments with fields separated by delimiters. FinTS 4.0 uses XML instead. The distinction can blur at the field level: we've seen a bank send `1040` (updated bank parameters), a return code the catalogue lists for FinTS 4, inside an otherwise ordinary FinTS 3.0 reply. That's a FinTS 4 code, not an XML message, and it doesn't switch the dialog to FinTS 4.
 
-Banks don't always follow the spec either. For example, a bank can negotiate two-step authentication and then label its reply as one-step. Finster tolerates that particular mismatch and emits a `tracing::warn!` without changing the authentication method. Try the read-only balance example first. If your bank sends something unexpected, start with `RUST_LOG=finster=debug`. Supporting it may mean adding another narrowly scoped compatibility rule; document the deviation, warn when the client relies on it, and test it with a synthetic reply rather than real account data.
+Banks don't always follow the spec either. For example, a bank can negotiate two-step authentication and then label its reply as one-step. Finster tolerates that particular mismatch and emits a `tracing::warn!` without changing the authentication method.
 
 ## Tracing
 
