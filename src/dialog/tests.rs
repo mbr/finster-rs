@@ -132,6 +132,9 @@ fn two_step_accepts_both_pin_reply_profiles() {
         let data = wrapped_with_security("HIRMG:2:2+0010::OK'", profile, "998", "0");
         d.handle_profile(&data, 2).expect("plaintext PIN/TAN reply");
         assert_eq!(d.sequencer.message_number, 2);
+        assert_eq!(d.warned_reply_profile, profile == "PIN:1");
+        d.restart();
+        assert!(!d.warned_reply_profile);
     }
 }
 
@@ -152,6 +155,7 @@ fn rejects_incompatible_bank_envelopes_without_advancing() {
             Err(DialogError::InconsistentFrame | DialogError::InvalidContainer(_))
         ));
         assert_initial(&d);
+        assert!(!d.warned_reply_profile);
     }
 }
 

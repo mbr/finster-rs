@@ -345,6 +345,8 @@ pub struct Dialog {
     dialog_id: String,
     /// Compatibility diagnostics for the current dialog.
     feedback_warnings: crate::diagnostics::FeedbackWarnings,
+    /// Whether a nonconforming inbound `HNVSK` profile has been reported.
+    warned_reply_profile: bool,
     /// Request segment awaiting a mode-0 synchronization response.
     sync_reference: Option<u16>,
     /// Message and security reference sequencing.
@@ -362,6 +364,7 @@ impl Dialog {
             dialog_id: "0".to_owned(),
             sync_reference: None,
             feedback_warnings: Default::default(),
+            warned_reply_profile: false,
             sequencer: Sequencer::new(),
         }
     }
@@ -370,6 +373,7 @@ impl Dialog {
     pub(crate) fn restart(&mut self) {
         self.dialog_id = "0".into();
         self.feedback_warnings = Default::default();
+        self.warned_reply_profile = false;
         self.sequencer = Sequencer::new();
         self.sync_reference = None;
     }
@@ -609,6 +613,7 @@ impl Dialog {
             return Err(DialogError::InconsistentFrame);
         }
         let payload = outer_segments.iter().find(|s| s.seg_type() == Hnvsd1::TYPE);
+        let mut legacy_reply_profile = false;
         let segments = if let Some(payload) = payload {
             let container = payload
                 .decode_as::<Hnvsd1>()
@@ -630,6 +635,7 @@ impl Dialog {
             {
                 return Err(DialogError::InconsistentFrame);
             }
+            legacy_reply_profile = profile == 2 && key.profile.version == 1;
             parse_message(container.data.reveal())?
         } else if let [_, status, trailer] = outer_segments.as_slice()
             && status.seg_type() == Hirmg2::TYPE
@@ -728,6 +734,12 @@ impl Dialog {
             self.sequencer.advance();
         }
 
+        if legacy_reply_profile && !self.warned_reply_profile {
+            tracing::warn!(
+                "Nonconforming HNVSK profile: received PIN:1 in a PIN:2 dialog; retaining negotiated PIN:2 (FinTS PIN/TAN B.9.1)"
+            );
+            self.warned_reply_profile = true;
+        }
         tracing::debug!(
             message_number = header.message_number,
             outer_segments = outer_segments.len(),
