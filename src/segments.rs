@@ -4,11 +4,13 @@
 //! its ID and version. Wrap a payload in [`Segment`] to add a segment number
 //! and serialize it via [`Segment::write_to`].
 //!
-//! Payloads are grouped by their two-letter wire prefix: [`hi`], [`hk`], and [`hn`].
+//! Core payloads are grouped by wire prefix: [`hi`], [`hk`], and [`hn`].
+//! Protocol-specific additions live under [`extensions`].
 
 use crate::wire::writer::{MessageWriter, WriteError};
 
 mod administration;
+pub mod extensions;
 pub mod hi;
 pub mod hk;
 pub mod hn;
