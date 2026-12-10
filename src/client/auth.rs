@@ -77,6 +77,9 @@ pub enum AuthError {
     /// The local or advertised query limit is exhausted.
     #[error("decoupled status query limit reached")]
     PollLimit,
+    /// A caller's deadline expired before bank confirmation.
+    #[error("approval timed out; order outcome unknown; do not resubmit")]
+    PollTimeout,
     /// A bank payload could not be decoded.
     #[error("invalid authorization payload")]
     Decode(#[source] DecodeError),

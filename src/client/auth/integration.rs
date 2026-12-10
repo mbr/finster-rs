@@ -4,18 +4,18 @@ pub(crate) mod medium;
 #[cfg(test)]
 mod tests;
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use sec::Secret;
 
-use super::{AuthError, AuthFlow, AuthOutcome, check_unchallenged};
+use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
 use crate::{
     client::{
         Client, Error,
         capabilities::Capabilities,
         session::{State, Submission},
     },
-    dialog::{MessageBuilder, request::ResponseSegments},
+    dialog::{MessageBuilder, Responses, request::ResponseSegments},
     field::security::{params::Method, tan::ChallengeDetails},
     segments::{
         SegmentPayload,
@@ -68,6 +68,8 @@ pub struct Authorization {
     medium: Option<Secret<String>>,
     /// Optional display and approval interface for business orders.
     handler: Option<Box<dyn ChallengeHandler>>,
+    /// Total time available for one business order's decoupled approval.
+    poll_timeout: Option<Duration>,
 }
 
 /// Pins the chosen function so that continuations cannot switch methods.
@@ -97,6 +99,14 @@ impl Authorization {
     /// Installs a challenge handler for business orders after login.
     pub fn with_handler(mut self, handler: Box<dyn ChallengeHandler>) -> Self {
         self.handler = Some(handler);
+        self
+    }
+
+    /// Bounds decoupled business approval after the initial order reply, including
+    /// handler time, bank-prescribed delays and status exchanges. A timeout does
+    /// not cancel the order at the bank and must not trigger resubmission.
+    pub fn with_poll_timeout(mut self, timeout: Duration) -> Self {
+        self.poll_timeout = Some(timeout);
         self
     }
 
@@ -295,6 +305,31 @@ impl<T: Transport> Client<T> {
         Ok(Some(self.auth.init_flow()?))
     }
 
+    /// Answers one challenge with a continuation, never the original order.
+    async fn continue_order(
+        &mut self,
+        pending: Pending,
+        function: &str,
+        order: u16,
+    ) -> Result<(AuthFlow, u16, Responses), Error> {
+        let tan = pending.answer(self.auth.handler()?).await?;
+        let delay = pending.delay();
+        let mut next = MessageBuilder::new();
+        let (resumed, n, credential) = pending.resume(&mut next, tan)?;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        let reply = self
+            .send(
+                next,
+                function,
+                Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
+                &[order, n],
+            )
+            .await?;
+        Ok((resumed, n, reply))
+    }
+
     /// Exchanges one business order, never replaying it on a challenge.
     pub(crate) async fn authorized_exchange<P: SegmentPayload>(
         &mut self,
@@ -316,6 +351,7 @@ impl<T: Transport> Client<T> {
         let mut reply = self
             .send(builder, &function, submission, &[order, hktan])
             .await?;
+        let started = tokio::time::Instant::now();
         loop {
             match flow.receive(reply.raw(), order, hktan)? {
                 AuthOutcome::Complete => {
@@ -338,24 +374,19 @@ impl<T: Transport> Client<T> {
                         )
                         .into());
                     }
-                    let handler = self.auth.handler()?;
-                    let tan = pending.answer(handler).await?;
-                    let delay = pending.delay();
-                    let mut next = MessageBuilder::new();
-                    let (resumed, n, credential) = pending.resume(&mut next, tan)?;
-                    if !delay.is_zero() {
-                        tokio::time::sleep(delay).await;
-                    }
-                    reply = self
-                        .send(
-                            next,
-                            &function,
-                            Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
-                            &[order, n],
-                        )
-                        .await?;
-                    flow = resumed;
-                    hktan = n;
+                    let limit = self.auth.poll_timeout.filter(|_| pending.decoupled());
+                    let next = self.continue_order(pending, &function, order);
+                    (flow, hktan, reply) = if let Some(limit) = limit {
+                        let remaining = limit
+                            .checked_sub(started.elapsed())
+                            .filter(|d| !d.is_zero())
+                            .ok_or(AuthError::PollTimeout)?;
+                        tokio::time::timeout(remaining, next)
+                            .await
+                            .map_err(|_| AuthError::PollTimeout)??
+                    } else {
+                        next.await?
+                    };
                 }
             }
         }

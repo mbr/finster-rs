@@ -3,6 +3,7 @@
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
 };
 
 use sec::Secret;
@@ -50,12 +51,17 @@ fn automatic_binding_needs_permission_and_supported_parameters() {
 
 /// Counts messages and verifies that the TAN is only in the second trailer.
 #[derive(Default)]
-struct Peer(AtomicUsize);
+struct Peer {
+    /// Number of submitted messages.
+    sent: AtomicUsize,
+    /// Whether approval happens on a separate device.
+    decoupled: bool,
+}
 
 impl Transport for Peer {
     type Error = Infallible;
     async fn exchange(&self, wire: &[u8]) -> Result<Vec<u8>, Self::Error> {
-        let n = self.0.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
         let outer = parse_message(wire).expect("message");
         let signed = parse_message(outer[2].de(0, 0).expect("container")).expect("signed payload");
         let [signature, jobs @ .., trailer] = signed.as_slice() else {
@@ -67,7 +73,11 @@ impl Transport for Peer {
                 assert_eq!((transfer.seg_type(), hktan.seg_type()), ("HKCCS", "HKTAN"));
                 assert_eq!(hktan.de(0, 0), Some(&b"4"[..]));
                 assert_eq!(trailer.de(2, 1), None);
-                "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0030::Authorization required'HITAN:4:7:4+4++ref+Check amount'"
+                if self.decoupled {
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3955::Approve in app'HITAN:4:7:4+4++ref+Check amount'"
+                } else {
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0030::Authorization required'HITAN:4:7:4+4++ref+Check amount'"
+                }
             }
             (2, [hktan]) => {
                 assert_eq!(hktan.seg_type(), "HKTAN");
@@ -94,7 +104,9 @@ impl ChallengeHandler for Prompt {
         details: &'a ChallengeDetails,
         decoupled: bool,
     ) -> ChallengeAnswer<'a> {
-        assert!(!decoupled);
+        if decoupled {
+            return Box::pin(async { Ok(None) });
+        }
         assert_eq!(
             details.challenge.as_ref().expect("challenge").reveal(),
             "Check amount"
@@ -113,9 +125,12 @@ impl ChallengeHandler for Prompt {
 /// disable the client rather than retrying the original transfer.
 #[tokio::test]
 async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() {
-    for approve in [true, false] {
+    for (approve, decoupled) in [(true, false), (false, false), (true, true)] {
         let mut client = Client::new(
-            Peer::default(),
+            Peer {
+                decoupled,
+                ..Default::default()
+            },
             DialogConfig {
                 user_id: "12345".into(),
                 bank_code: "10020030".into(),
@@ -127,11 +142,20 @@ async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() 
             .set_authorization(
                 Authorization::two_step(900)
                     .expect("function")
-                    .with_handler(Box::new(Prompt(approve))),
+                    .with_handler(Box::new(Prompt(approve)))
+                    .with_poll_timeout(Duration::from_millis(5)),
             )
             .expect("new client");
+        let parameters = if decoupled {
+            PARAMETERS.replace(
+                "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+                "APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:15:3::J'",
+            )
+        } else {
+            PARAMETERS.to_owned()
+        };
         client.capabilities =
-            Capabilities::from_init(&parse_message(PARAMETERS.as_bytes()).expect("parameters"))
+            Capabilities::from_init(&parse_message(parameters.as_bytes()).expect("parameters"))
                 .expect("capabilities");
         client
             .auth
@@ -142,7 +166,13 @@ async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() 
             .decode_as::<Hkccs1>()
             .expect("transfer");
         let result = client.authorized_exchange(request).await;
-        if approve {
+        if decoupled {
+            assert!(matches!(
+                result,
+                Err(Error::Authorization(AuthError::PollTimeout))
+            ));
+            assert!(client.ensure_active().is_err());
+        } else if approve {
             let receipt = result.expect("payment completed");
             assert!(receipt.data.is_empty());
             assert_eq!(receipt.codes[0].message.code(), "0020");
@@ -155,8 +185,8 @@ async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() 
             assert!(client.ensure_active().is_err());
         }
         assert_eq!(
-            client.transport.0.load(Ordering::Relaxed),
-            if approve { 2 } else { 1 }
+            client.transport.sent.load(Ordering::Relaxed),
+            if approve && !decoupled { 2 } else { 1 }
         );
     }
 }
