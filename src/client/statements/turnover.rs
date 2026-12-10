@@ -180,6 +180,11 @@ fn read_page<R: SegmentPayload, O>(
 
 impl<T: Transport> Client<T> {
     /// Retrieves booked and optional pending data for an inclusive date range.
+    ///
+    /// For camt, uses the bank-supplied IBAN/BIC and includes known national
+    /// identifiers when HISPAS explicitly allows them. An incomplete UPD pair
+    /// can require HKSPA discovery. A failed lookup or rejected inquiry is not
+    /// retried with a different selector.
     pub async fn transactions(
         &mut self,
         account: &AccountId,
@@ -262,7 +267,7 @@ impl<T: Transport> Client<T> {
                         caps.negotiate(account, "HKCAZ", "HICAZS", &[1])?;
                         let params = parameters::<Hicazs1>(caps)?;
                         camt_format(descriptor, &params.0.formats)?;
-                        let kti = self.account_identifiers(account).await?;
+                        let kti = self.period_account_identifiers(account).await?;
                         let expected =
                             RequestedAccount::new(&kti, self.capabilities().account(account)?)?;
                         self.turnover_pages(
@@ -441,6 +446,18 @@ mod tests {
         transport::Transport,
     };
 
+    mod hkcaz;
+
+    /// Wraps fixture segments in a correlated dialog response.
+    fn envelope(n: usize, reply: &str) -> Vec<u8> {
+        let trailer = reply.matches('\'').count() + 2;
+        let tail = format!(
+            "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{reply}'HNHBS:{trailer}:1+{n}'",
+            reply.len()
+        );
+        format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes()
+    }
+
     /// Scripted peer for a bank-state-advancing camt retrieval with a continuation.
     struct NewEntriesBank(Arc<AtomicUsize>);
 
@@ -506,12 +523,7 @@ mod tests {
                 }
                 _ => panic!("unexpected exchange"),
             };
-            let trailer = reply.matches('\'').count() + 2;
-            let tail = format!(
-                "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{reply}'HNHBS:{trailer}:1+{n}'",
-                reply.len()
-            );
-            Ok(format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes())
+            Ok(self::envelope(n, reply))
         }
     }
 

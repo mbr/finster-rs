@@ -31,3 +31,8 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
 name = "hello"
 path = "examples/hello.rs"
 required-features = ["https"]
+
+[[example]]
+name = "activity"
+path = "examples/activity/main.rs"
+required-features = ["https"]

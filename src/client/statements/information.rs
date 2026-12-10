@@ -5,7 +5,7 @@ use crate::{
     client::{Client, Error, capabilities::AccountId},
     dialog::request::ResponseSegments,
     field::{
-        Iban, NationalAccount,
+        Bic, Iban, NationalAccount,
         business::{sal::Account, transactions::Inquiry},
         schema::layouts::{KontoverbindungInternationalV1, KontoverbindungZvInternationalV1},
     },
@@ -93,18 +93,26 @@ impl AccountInformation {
     }
 }
 
+/// Account discovery and addressing permissions from `HISPAS`.
+struct SepaPolicy {
+    /// Whether HKSPA can name individual national accounts.
+    individual: bool,
+    /// Whether KTI can include the national account fields.
+    national: bool,
+}
+
 /// Reads the individual-account and national-identifier flags from `HISPAS`.
-fn sepa_policy(segment: &ParsedSegment) -> Result<(bool, bool), Error> {
+fn sepa_policy(segment: &ParsedSegment) -> Result<SepaPolicy, Error> {
     macro_rules! policy {
         ($p:ty) => {{
             let p = segment
                 .decode_as::<$p>()
                 .map_err(Error::Decode)?
                 .parameter_sepakontoverbindung_anfordern;
-            (
-                p.einzelkontenabruf_erlaubt,
-                p.nationale_kontoverbindung_erlaubt,
-            )
+            SepaPolicy {
+                individual: p.einzelkontenabruf_erlaubt,
+                national: p.nationale_kontoverbindung_erlaubt,
+            }
         }};
     }
     Ok(match segment.version() {
@@ -193,6 +201,33 @@ fn matches(row: &KontoverbindungZvInternationalV1, account: &NationalAccount) ->
     row.konto_depotnummer == account.number
         && row.unterkontomerkmal == account.subaccount
         && row.kreditinstitutskennung == account.bank
+}
+
+/// Populates the B.3.2 group from complete sets of identifiers.
+fn kti(
+    international: Option<(Iban, Bic)>,
+    national: Option<NationalAccount>,
+) -> Result<KontoverbindungInternationalV1, Error> {
+    if international.is_none() && national.is_none() {
+        return Err(Error::Unsupported("no permitted account identifiers"));
+    }
+    let (iban, bic) = international.unzip();
+    let mut account = KontoverbindungInternationalV1 {
+        iban,
+        bic,
+        konto_depotnummer: None,
+        unterkontomerkmal: None,
+        kreditinstitutskennung: None,
+    };
+    if let Some(n) = national {
+        n.bank
+            .validate_german_blz()
+            .map_err(|_| Error::Protocol("invalid bank code in national account"))?;
+        account.konto_depotnummer = Some(n.number);
+        account.unterkontomerkmal = n.subaccount;
+        account.kreditinstitutskennung = Some(n.bank);
+    }
+    Ok(account)
 }
 
 /// Compares every shared identifier; never accepts a report with no comparable key.
@@ -312,8 +347,8 @@ impl<T: Transport> Client<T> {
         let bpd = caps
             .parameter("HISPAS", version)
             .ok_or(Error::Unsupported("HISPAS"))?;
-        let (individual, _) = sepa_policy(bpd)?;
-        if !accounts.is_empty() && !individual {
+        let policy = sepa_policy(bpd)?;
+        if !accounts.is_empty() && !policy.individual {
             return Err(Error::Unsupported("HKSPA individual accounts"));
         }
         let general = caps.general_listed("HKSPA");
@@ -384,15 +419,52 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    /// Builds a KTI, resolving international identifiers when domestic ones may not be sent.
-    pub(in crate::client) async fn account_identifiers(
+    /// Obtains the unique HISPA row matching every known account key. Returns
+    /// `None` only when HKSPA is unlisted, never after attempting discovery.
+    pub(in crate::client) async fn discover_account_identifiers(
         &mut self,
         id: &AccountId,
-    ) -> Result<KontoverbindungInternationalV1, Error> {
+    ) -> Result<Option<KontoverbindungZvInternationalV1>, Error> {
         let caps = self.capabilities();
         let upd = caps.account(id)?;
-        let domestic = upd.account.clone();
+        if upd.permissions.iter().any(|p| p.transaction == "HKSPA") {
+            caps.check_account(id, "HKSPA")?;
+        } else if !caps.general_listed("HKSPA") {
+            return Ok(None);
+        }
+        let national = upd.account.clone();
         let iban = upd.iban.clone();
+        if national.is_none() && iban.is_none() {
+            return Err(Error::Protocol("no account key for HKSPA"));
+        }
+        let individual = self
+            .identifier_policy()?
+            .is_some_and(|policy| policy.individual);
+        let selected = if individual && national.is_some() {
+            std::slice::from_ref(id)
+        } else {
+            &[]
+        };
+        let mut entries = self
+            .sepa_account_details(selected)
+            .await?
+            .into_iter()
+            .filter(|row| {
+                iban.as_ref().is_none_or(|i| row.iban.as_ref() == Some(i))
+                    && national.as_ref().is_none_or(|n| matches(row, n))
+            });
+        let entry = entries
+            .next()
+            .ok_or(Error::Unsupported("no matching SEPA account"))?;
+        if entries.next().is_some() {
+            return Err(Error::Protocol("ambiguous SEPA account"));
+        }
+        Ok(Some(entry))
+    }
+
+    /// Reads the highest understood HISPAS policy without treating an unknown layout as absent.
+    fn identifier_policy(&self) -> Result<Option<SepaPolicy>, Error> {
+        let caps = self.capabilities();
         let policy = [3, 2, 1]
             .into_iter()
             .find_map(|v| caps.parameter("HISPAS", v))
@@ -401,53 +473,62 @@ impl<T: Transport> Client<T> {
         if policy.is_none() && caps.parameters("HISPAS").next().is_some() {
             return Err(Error::Unsupported("unknown HISPAS layout"));
         }
-        let national_allowed = policy.is_none_or(|(_, national)| national);
-        if national_allowed && let Some(n) = &domestic {
-            return Ok(KontoverbindungInternationalV1 {
-                iban: None,
-                bic: None,
-                konto_depotnummer: Some(n.number.clone()),
-                unterkontomerkmal: n.subaccount.clone(),
-                kreditinstitutskennung: Some(n.bank.clone()),
-            });
+        Ok(policy)
+    }
+
+    /// Builds a KTI, resolving international identifiers when domestic ones may not be sent.
+    pub(in crate::client) async fn account_identifiers(
+        &mut self,
+        id: &AccountId,
+    ) -> Result<KontoverbindungInternationalV1, Error> {
+        let upd = self.capabilities().account(id)?;
+        if self
+            .identifier_policy()?
+            .is_none_or(|policy| policy.national)
+            && upd.account.is_some()
+        {
+            return kti(None, upd.account.clone());
         }
-        if let (Some(iban), Some(bic)) = (&iban, extension_bic(upd.extension.as_deref())?) {
-            return Ok(KontoverbindungInternationalV1 {
-                iban: Some(iban.clone()),
-                bic: Some(bic),
-                konto_depotnummer: None,
-                unterkontomerkmal: None,
-                kreditinstitutskennung: None,
-            });
+        self.resolve_identifiers(id, false).await
+    }
+
+    /// Resolves a period inquiry selector, including national fields on explicit permission.
+    pub(super) async fn period_account_identifiers(
+        &mut self,
+        id: &AccountId,
+    ) -> Result<KontoverbindungInternationalV1, Error> {
+        let include_national = self
+            .identifier_policy()?
+            .is_some_and(|policy| policy.national);
+        self.resolve_identifiers(id, include_national).await
+    }
+
+    /// Uses the UPD pair (Formals E.3.1), otherwise consults authorized HKSPA.
+    async fn resolve_identifiers(
+        &mut self,
+        id: &AccountId,
+        include_national: bool,
+    ) -> Result<KontoverbindungInternationalV1, Error> {
+        let upd = self.capabilities().account(id)?;
+        let pair = upd
+            .iban
+            .clone()
+            .zip(extension_bic(upd.extension.as_deref())?);
+        let national = upd.account.as_ref().filter(|_| include_national).cloned();
+        if pair.is_some() {
+            return kti(pair, national);
         }
-        let selected = if domestic.is_some() && policy.is_some_and(|(individual, _)| individual) {
-            std::slice::from_ref(id)
-        } else {
-            &[]
+        let Some(row) = self.discover_account_identifiers(id).await? else {
+            return kti(None, national);
         };
-        let mut candidates = self
-            .sepa_account_details(selected)
-            .await?
-            .into_iter()
-            .filter(|row| {
-                row.kontoverwendung_sepa
-                    && domestic.as_ref().is_none_or(|n| matches(row, n))
-                    && iban.as_ref().is_none_or(|i| row.iban.as_ref() == Some(i))
-                    && (domestic.is_some() || iban.is_some())
-            });
-        let row = candidates
-            .next()
-            .ok_or(Error::Unsupported("no matching international account"))?;
-        if candidates.next().is_some() {
-            return Err(Error::Protocol("ambiguous international account"));
-        }
-        Ok(KontoverbindungInternationalV1 {
-            iban: row.iban,
-            bic: row.bic,
-            konto_depotnummer: None,
-            unterkontomerkmal: None,
-            kreditinstitutskennung: None,
-        })
+        kti(
+            row.iban.zip(row.bic),
+            include_national.then_some(NationalAccount {
+                number: row.konto_depotnummer,
+                subaccount: row.unterkontomerkmal,
+                bank: row.kreditinstitutskennung,
+            }),
+        )
     }
 }
 

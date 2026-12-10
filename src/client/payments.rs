@@ -21,8 +21,8 @@ pub mod transfers;
 pub(crate) mod verification;
 
 impl<T: Transport> Client<T> {
-    /// Reads the account selector policy and global formats of the bank.
-    fn sepa_policy_for_payments(&self) -> Result<(bool, Vec<String>), Error> {
+    /// Reads global formats when the operation does not override them.
+    fn pain_formats(&self) -> Result<Vec<String>, Error> {
         let seg = self
             .capabilities()
             .parameters("HISPAS")
@@ -30,27 +30,18 @@ impl<T: Transport> Client<T> {
             .max_by_key(|s| s.version())
             .ok_or(Error::Unsupported("no global SEPA formats"))?;
         macro_rules! fields {
-            ($layout:ty) => {{
-                let p = seg
-                    .decode_as::<$layout>()
+            ($layout:ty) => {
+                seg.decode_as::<$layout>()
                     .map_err(Error::Decode)?
-                    .parameter_sepakontoverbindung_anfordern;
-                (
-                    p.einzelkontenabruf_erlaubt,
-                    p.unterstuetzte_sepadatenformate,
-                )
-            }};
+                    .parameter_sepakontoverbindung_anfordern
+                    .unterstuetzte_sepadatenformate
+            };
         }
-        Ok(match seg.version() {
+        let formats = match seg.version() {
             3 => fields!(Hispas3),
             2 => fields!(Hispas2),
             _ => fields!(Hispas1),
-        })
-    }
-
-    /// Reads global formats when the operation does not override them.
-    fn pain_formats(&self) -> Result<Vec<String>, Error> {
-        let (_, formats) = self.sepa_policy_for_payments()?;
+        };
         if formats.is_empty() {
             return Err(Error::Unsupported("empty global SEPA formats"));
         }
@@ -62,43 +53,13 @@ impl<T: Transport> Client<T> {
         &mut self,
         id: &AccountId,
     ) -> Result<KontoverbindungInternationalV1, Error> {
-        let caps = self.capabilities();
-        let row = caps.account(id)?;
-        if row.permissions.iter().any(|p| p.transaction == "HKSPA") {
-            caps.check_account(id, "HKSPA")?;
-        } else if !caps.general_listed("HKSPA") {
-            return Err(Error::Unsupported(
-                "HKSPA not listed for the selected account",
-            ));
-        }
-        let national = row.account.clone();
-        let iban = row.iban.clone();
-        let individual = national.is_some() && self.sepa_policy_for_payments()?.0;
-        let selected = if individual {
-            std::slice::from_ref(id)
-        } else {
-            &[]
-        };
-        let mut entries = self
-            .sepa_account_details(selected)
+        let entry = self
+            .discover_account_identifiers(id)
             .await?
-            .into_iter()
-            .filter(|row| {
-                row.kontoverwendung_sepa
-                    && iban.as_ref().is_none_or(|i| row.iban.as_ref() == Some(i))
-                    && national.as_ref().is_none_or(|n| {
-                        row.konto_depotnummer == n.number
-                            && row.unterkontomerkmal == n.subaccount
-                            && row.kreditinstitutskennung == n.bank
-                    })
-            });
-        let entry = entries
-            .next()
-            .ok_or(Error::Unsupported("no matching SEPA account"))?;
-        if entries.next().is_some() || (national.is_none() && iban.is_none()) {
-            return Err(Error::Protocol("ambiguous SEPA account"));
-        }
-        if entry.iban.is_none() || entry.bic.is_none() {
+            .ok_or(Error::Unsupported(
+                "HKSPA not listed for the selected account",
+            ))?;
+        if !entry.kontoverwendung_sepa {
             return Err(Error::Unsupported(
                 "missing international account identifiers",
             ));

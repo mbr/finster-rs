@@ -137,9 +137,9 @@ impl Reply {
                 }
             }
         }
-        // A message-level summary can accompany 3076. It cannot authorize a
-        // continuation, and never suppresses checks on individual warnings.
-        if warning_summary && !codes.exempt {
+        // A summary can accompany an exemption or an app approval workflow.
+        // It never authorizes a continuation or masks an individual warning.
+        if warning_summary && !(codes.exempt || codes.decoupled || codes.pending) {
             return Err(AuthError::Feedback(3060));
         }
         let (process, details) = hitan.ok_or(AuthError::Unexpected("missing HITAN"))?;

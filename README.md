@@ -40,6 +40,14 @@ Credentials can also be piped on stdin. When a device choice is needed, the exam
 
 For a bank challenge, verify the displayed request before entering a TAN (input is hidden) or approving in your banking app. Type `yes` to check app approval status; each check requires confirmation. Without a terminal, the example stops if a choice or approval is required. The library never prompts. Login needs no callback; the example registers a challenge handler for subsequent balance enquiries. Use `login_with` to supply a registered product ID and version.
 
+To list the documents and booked transactions your bank makes available over FinTS, run the [activity example](examples/activity/main.rs):
+
+```sh
+cargo run --example activity < examples/credentials.json
+```
+
+Pass `-- mailbox` or `-- history` after `activity` to run just one enquiry. The mailbox enquiry lists metadata without opening documents or acknowledging receipt. A bank may offer PDFs in its online banking portal but not over FinTS. The history enquiry requests all available bookings without advancing the bank's new-transactions marker. It prints private transaction details to stdout, along with the advertised retention period and the dates actually returned.
+
 The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 
 Some banks also send settings from the older [HBCI 2.2 PIN/TAN extension](spec/extensions/hbci22-pintan/README.md). The wire codec supports all 16 segment types from that extension under `segments::extensions::hbci22_pintan`: `dk` for customer requests and `di` for bank replies and settings. For example, use `segment.decode_as::<di::Dipins1>()` to read the legacy TAN rules. These are segment types only; the client does not open HBCI 2.2 dialogs or offer PIN/TAN management methods for them.

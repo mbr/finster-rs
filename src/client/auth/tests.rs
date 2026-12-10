@@ -188,8 +188,9 @@ async fn manual_confirmation_defaults_to_denial() {
 /// Pending status cannot override query limits, change the reference or trigger a TAN prompt.
 #[test]
 fn decoupled_status_is_bounded_and_never_resubmits() {
-    let start = "HIRMG:5:2+3955::Approve in app'HITAN:6:7:4+4++r1+Check app'";
-    let wait = "HITAN:8:7:3+S++r1+nochallenge'HIRMG:9:2+3956::Pending'";
+    let start =
+        "HIRMG:5:2+3060::Warnings'HIRMS:6:2:4+3955::Approve in app'HITAN:7:7:4+4++r1+Check app'";
+    let wait = "HITAN:8:7:3+S++r1+nochallenge'HIRMG:9:2+3060::Warnings+3956::Pending'";
     let first = || pending(flow(APP), start, 4);
     let step = |p: Pending| {
         let (flow, n, tan) = p
