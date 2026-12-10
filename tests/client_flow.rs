@@ -11,7 +11,7 @@ use std::{env, io, process::Command};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use finster::{
-    client::{Client, Error},
+    client::{Client, Error, login::LoginStep},
     dialog::DialogConfig,
 };
 use peer::Peer;
@@ -30,7 +30,10 @@ async fn login(account: &str) -> (Client<Peer>, Peer) {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("dialog initialized");
+    assert!(matches!(
+        client.login().await.expect("dialog initialized"),
+        LoginStep::Ready
+    ));
     (client, peer)
 }
 

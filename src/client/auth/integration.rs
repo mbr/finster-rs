@@ -1,6 +1,6 @@
 //! Binds a dialog's selected security function to its bank-advertised method.
 
-mod medium;
+pub(crate) mod medium;
 #[cfg(test)]
 mod tests;
 
@@ -28,17 +28,6 @@ use crate::{
 /// Returns the user's decision without exposing the TAN through logging.
 pub type ChallengeAnswer<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Secret<String>>, AuthError>> + Send + 'a>>;
-
-/// Returns the index of the chosen device in the offered inventory.
-pub type MediumAnswer<'a> = Pin<Box<dyn Future<Output = Result<usize, AuthError>> + Send + 'a>>;
-
-/// Chooses a TAN device when discovery cannot establish a unique match.
-pub trait MediumSelector: Send + Sync {
-    /// Presents bank-supplied names as inert text, without logging them.
-    /// Return a zero-based index or [`AuthError::Cancelled`] to stop login.
-    /// Choosing a device does not approve any challenge.
-    fn select_medium<'a>(&'a mut self, candidates: &'a [Secret<String>]) -> MediumAnswer<'a>;
-}
 
 /// Confirms a single manual status query without accepting a TAN.
 pub type StatusConfirmation<'a> = Pin<Box<dyn Future<Output = Result<(), AuthError>> + Send + 'a>>;
@@ -77,9 +66,7 @@ pub struct Authorization {
     preferred_medium: Option<Secret<String>>,
     /// Verified name for the pinned function.
     medium: Option<Secret<String>>,
-    /// Application-owned device choice interface.
-    selector: Option<Box<dyn MediumSelector>>,
-    /// Application-owned display and approval interface.
+    /// Optional display and approval interface for business orders.
     handler: Option<Box<dyn ChallengeHandler>>,
 }
 
@@ -94,7 +81,7 @@ struct TwoStep {
 impl Authorization {
     /// Chooses a known two-step function; the current BPD and user permissions
     /// must confirm it before any business request can be sent.
-    pub fn two_step(function: u16, handler: Box<dyn ChallengeHandler>) -> Result<Self, AuthError> {
+    pub fn two_step(function: u16) -> Result<Self, AuthError> {
         if !(900..=997).contains(&function) {
             return Err(AuthError::NoMethod);
         }
@@ -103,53 +90,14 @@ impl Authorization {
                 function,
                 selected: None,
             }),
-            handler: Some(handler),
             ..Default::default()
         })
     }
 
-    /// Installs a challenge handler. With automatic selection and a cached
-    /// system ID, this requests method discovery before signing a two-step login.
+    /// Installs a challenge handler for business orders after login.
     pub fn with_handler(mut self, handler: Box<dyn ChallengeHandler>) -> Self {
         self.handler = Some(handler);
         self
-    }
-
-    /// Installs a device chooser for use after the inventory dialog closes.
-    /// An exact configured name takes precedence over this chooser.
-    pub fn with_medium_selector(mut self, selector: Box<dyn MediumSelector>) -> Self {
-        self.selector = Some(selector);
-        self
-    }
-
-    /// Resolves an inventory index that identifies exactly one device by name.
-    async fn choose_medium(
-        &mut self,
-        names: &[Secret<String>],
-        uncertain: bool,
-    ) -> Result<usize, AuthError> {
-        let unresolved = || AuthError::MediumSelectionRequired {
-            candidates: names.to_vec(),
-        };
-        let i = if let Some(preferred) = &self.preferred_medium {
-            names
-                .iter()
-                .position(|name| name == preferred)
-                .ok_or_else(unresolved)?
-        } else if names.len() == 1 && !uncertain {
-            0
-        } else if !names.is_empty()
-            && let Some(selector) = &mut self.selector
-        {
-            selector.select_medium(names).await?
-        } else {
-            return Err(unresolved());
-        };
-        let chosen = names.get(i).ok_or_else(unresolved)?;
-        if names.iter().enumerate().any(|(j, n)| j != i && n == chosen) {
-            return Err(unresolved());
-        }
-        Ok(i)
     }
 
     /// Returns the requested two-step security function, if configured.
@@ -193,11 +141,7 @@ impl Authorization {
     /// Checks whether to probe for permissions instead of using a direct
     /// one-step login or learning the available methods from synchronization.
     pub(crate) fn needs_permission_probe(&self, cached_id: bool) -> bool {
-        self.two_step.is_some()
-            || (cached_id
-                && (self.handler.is_some()
-                    || self.selector.is_some()
-                    || self.preferred_medium.is_some()))
+        cached_id || self.two_step.is_some()
     }
 
     /// Pins the first supported user-permitted method after closing sync.

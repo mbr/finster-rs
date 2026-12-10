@@ -75,7 +75,10 @@ async fn electronic_statement_application_relays_the_customers_rejection() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("initialization");
+    assert!(matches!(
+        client.login().await.expect("initialization"),
+        crate::client::login::LoginStep::Ready
+    ));
     let id = *client
         .capabilities()
         .accounts()

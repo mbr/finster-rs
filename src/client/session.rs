@@ -5,10 +5,7 @@ use super::{
     capabilities::{AccountId, Capabilities},
 };
 use crate::{
-    dialog::{
-        Dialog, DialogConfig, MessageBuilder, Responses, init::InitRequest,
-        request::ResponseSegments,
-    },
+    dialog::{Dialog, DialogConfig, MessageBuilder, Responses, request::ResponseSegments},
     segments::{SegmentPayload, hi::Hiupd6, hk::Hkend1},
     transport::Transport,
 };
@@ -62,50 +59,6 @@ impl<T: Transport> Client<T> {
         self.dialog.system_id()
     }
 
-    /// Opens a dialog, synchronizing the customer system first if needed.
-    ///
-    /// With a cached ID, the default sends a direct one-step login. Configuring
-    /// a challenge handler or device choice requests method discovery before
-    /// that login is signed. A rejected login is never retried.
-    pub async fn login(&mut self) -> Result<(), Error> {
-        self.login_with(&InitRequest::new()).await
-    }
-
-    /// Opens a dialog identifying the supplied product in its initialization.
-    pub async fn login_with(&mut self, req: &InitRequest) -> Result<(), Error> {
-        if self.state != State::New {
-            return Err(Error::State);
-        }
-        tracing::debug!("Starting FinTS login");
-        let sync = self.dialog.system_id().is_none();
-        let login = if self.auth.needs_permission_probe(!sync) {
-            self.discover_init(req).await?
-        } else {
-            None
-        };
-        let mut caps = match login {
-            Some(one_step) => one_step,
-            None => self.authorized_login(req, 0).await?,
-        };
-        if sync {
-            let sync_dialog = self.dialog.id().to_owned();
-            self.finish_dialog().await?;
-            self.auth.after_sync(&caps)?;
-            self.dialog.restart();
-            let mut fresh = self.authorized_login(req, caps.bpd_version()).await?;
-            fresh.retain_unchanged_bpd(caps);
-            caps = fresh;
-            if self.dialog.id() == sync_dialog {
-                return Err(Error::Protocol("reused synchronization dialog ID"));
-            }
-        }
-        self.auth.ingest(&caps)?;
-        self.capabilities = caps;
-        self.activate();
-        tracing::info!("FinTS login complete");
-        Ok(())
-    }
-
     /// Terminates the current dialog; closed clients cannot send further jobs.
     pub async fn close(&mut self) -> Result<(), Error> {
         self.ensure_active()?;
@@ -116,7 +69,7 @@ impl<T: Transport> Client<T> {
     }
 
     /// Sends the end message for either a synchronization or business dialog.
-    async fn finish_dialog(&mut self) -> Result<(), Error> {
+    pub(super) async fn finish_dialog(&mut self) -> Result<(), Error> {
         self.finish_dialog_with(&self.auth.function()).await
     }
 

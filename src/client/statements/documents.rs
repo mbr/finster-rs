@@ -644,7 +644,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("initialize");
+        assert!(matches!(
+            client.login().await.expect("initialize"),
+            crate::client::login::LoginStep::Ready
+        ));
         let account = *client
             .capabilities()
             .accounts()

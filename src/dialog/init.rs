@@ -15,6 +15,7 @@ use crate::{
 };
 
 /// Dialog initialization request.
+#[derive(Clone)]
 pub struct InitRequest {
     /// Product identifier for HKVVB.
     product_id: String,

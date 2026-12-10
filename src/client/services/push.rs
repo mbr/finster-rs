@@ -277,7 +277,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("dialog");
+        assert!(matches!(
+            client.login().await.expect("dialog"),
+            crate::client::login::LoginStep::Ready
+        ));
         assert!(client.registered_push_products(Some(8)).await.is_err());
         let products = client
             .registered_push_products(None)

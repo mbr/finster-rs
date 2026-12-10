@@ -73,7 +73,10 @@ async fn lost_block_reply_is_not_replayed() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("init");
+    assert!(matches!(
+        client.login().await.expect("init"),
+        crate::client::login::LoginStep::Ready
+    ));
     let account = *client
         .capabilities()
         .accounts()

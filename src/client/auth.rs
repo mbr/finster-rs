@@ -1,8 +1,8 @@
 //! Single-authorization, same-dialog PIN/TAN process variant 2 (Security PIN/TAN B.4.2).
 //!
 //! [`integration::Authorization`] pins the security function for a dialog.
-//! A [`integration::MediumSelector`] can choose a device during the same login;
-//! only a [`integration::ChallengeHandler`] can authorize its challenge.
+//! Login yields device selection and approval to the caller. Business orders
+//! can use a configured [`integration::ChallengeHandler`] for approval.
 //! Interactive methods require a single numeric or ASCII alphanumeric TAN;
 //! decoupled methods require a manual confirmation for each status query
 //! unless the bank explicitly permits automated polling. The
@@ -373,8 +373,8 @@ impl AuthFlow {
 type Continuation = (AuthFlow, u16, Option<Secret<String>>);
 
 impl Pending {
-    /// Obtains permission for exactly this continuation. Legacy handlers that
-    /// allow automated polling cannot accidentally authorize a manual query.
+    /// Obtains permission for one business-order continuation. A handler that
+    /// allows automated polling cannot accidentally authorize a manual query.
     pub(super) async fn answer(
         &self,
         handler: &mut dyn integration::ChallengeHandler,

@@ -9,7 +9,7 @@ use std::{
 };
 
 use finster::{
-    client::{Client, Error, auth::AuthError},
+    client::{Client, Error, auth::AuthError, login::LoginStep},
     dialog::DialogConfig,
     parse_message,
     transport::Transport,
@@ -142,11 +142,21 @@ async fn sync_method_serves_exempt_orders_and_stops_on_challenge() {
                 system_id: None,
             },
         );
-        let login = client.login().await;
-        let err = if challenge_login {
-            login.expect_err("login needs approval")
+        if challenge_login {
+            let LoginStep::EnterTan(step) = client.login().await.expect("login needs approval")
+            else {
+                panic!("expected a TAN prompt")
+            };
+            assert_eq!(
+                step.details().challenge.as_ref().expect("prompt").reveal(),
+                "Approve login"
+            );
+            drop(step);
         } else {
-            login.expect("exempt login");
+            assert!(matches!(
+                client.login().await.expect("exempt login"),
+                LoginStep::Ready
+            ));
             let id = *client.accounts().next().expect("authenticated account").0;
             assert_eq!(
                 client
@@ -157,15 +167,16 @@ async fn sync_method_serves_exempt_orders_and_stops_on_challenge() {
                     .to_string(),
                 "17.52 EUR"
             );
-            client
+            let err = client
                 .balance(&id)
                 .await
-                .expect_err("next balance needs approval")
-        };
-        assert!(
-            matches!(err, Error::Authorization(AuthError::HandlerUnavailable)),
-            "{err:?}"
-        );
+                .expect_err("next balance needs approval");
+            assert!(
+                matches!(err, Error::Authorization(AuthError::HandlerUnavailable)),
+                "{err:?}"
+            );
+        }
+        assert!(matches!(client.login().await, Err(Error::State)));
         assert!(matches!(client.close().await, Err(Error::State)));
         assert_eq!(
             calls.load(Ordering::Relaxed),

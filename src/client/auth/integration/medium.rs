@@ -25,8 +25,7 @@ impl Authorization {
     /// Requests a particular TAN medium by its exact inventory name.
     ///
     /// Applies to methods requiring or permitting a designation, not to methods
-    /// forbidding one. After [`AuthError::MediumSelectionRequired`], configure a new client
-    /// with the user's choice. The name is checked against the new inventory;
+    /// forbidding one. The name must identify exactly one eligible entry;
     /// it does not authorize a TAN submission or a decoupled status query.
     pub fn with_medium(mut self, name: Secret<String>) -> Self {
         self.preferred_medium = Some(name);
@@ -133,15 +132,79 @@ impl Candidates {
         candidates
     }
 
-    /// Obtains a verified selection from a closed discovery dialog.
-    async fn select(mut self, auth: &mut Authorization) -> Result<Secret<String>, AuthError> {
-        let i = auth.choose_medium(&self.names, self.uncertain).await?;
-        if self.cardless[i] {
+    /// Reports an invalid designation without logging inventory data.
+    fn unresolved(&self) -> AuthError {
+        AuthError::MediumSelectionRequired {
+            candidates: self.names.clone(),
+        }
+    }
+}
+
+/// Outcome after checking whether identification requires device discovery.
+pub(crate) enum MediumDiscovery {
+    /// Initialization can proceed, excluding any closed inventory dialog ID.
+    Ready(Option<String>),
+    /// The caller must choose from this closed dialog's inventory.
+    Choose(Inventory),
+}
+
+/// Binds a choice to the snapshot from a single closed inventory dialog.
+pub(crate) struct Inventory {
+    /// Dialog ID that cannot be reused for initialization.
+    closed: String,
+    /// Eligible names and their method attribution.
+    candidates: Candidates,
+}
+
+impl Inventory {
+    /// Returns only eligible designations, preserving wire order and duplicates.
+    pub(crate) fn names(&self) -> &[Secret<String>] {
+        &self.candidates.names
+    }
+
+    /// Binds an unambiguous wire name without authorizing any challenge.
+    pub(crate) fn select(
+        mut self,
+        i: usize,
+        auth: &mut Authorization,
+    ) -> Result<String, AuthError> {
+        let chosen = self
+            .names()
+            .get(i)
+            .ok_or_else(|| self.candidates.unresolved())?;
+        if self
+            .names()
+            .iter()
+            .enumerate()
+            .any(|(j, n)| j != i && n == chosen)
+        {
+            return Err(self.candidates.unresolved());
+        }
+        if self.candidates.cardless[i] {
             tracing::warn!(
                 "Selected a cardless HITAB:4 class G entry for Decoupled authentication by compatibility rule; the inventory does not declare this method binding"
             );
         }
-        Ok(self.names.swap_remove(i))
+        auth.medium = Some(self.candidates.names.swap_remove(i));
+        Ok(self.closed)
+    }
+
+    /// Resolves an exact preference or unique certain device, otherwise pauses.
+    fn resolve(self, auth: &mut Authorization) -> Result<MediumDiscovery, AuthError> {
+        let i = if let Some(name) = &auth.preferred_medium {
+            self.names()
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| self.candidates.unresolved())?
+        } else if self.names().len() == 1 && !self.candidates.uncertain {
+            0
+        } else if self.names().is_empty() {
+            return Err(self.candidates.unresolved());
+        } else {
+            return Ok(MediumDiscovery::Choose(self));
+        };
+        self.select(i, auth)
+            .map(|id| MediumDiscovery::Ready(Some(id)))
     }
 }
 
@@ -151,18 +214,18 @@ impl<T: Transport> Client<T> {
     pub(crate) async fn discover_medium(
         &mut self,
         req: &InitRequest,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<MediumDiscovery, Error> {
         let Some((version, method)) = self
             .auth
             .two_step
             .as_ref()
             .and_then(|s| s.selected.as_ref())
         else {
-            return Ok(None);
+            return Ok(MediumDiscovery::Ready(None));
         };
         let preferred = method.medium_name != 0 && self.auth.preferred_medium.is_some();
         if self.auth.medium.is_some() || !(needs_medium(method) || preferred) {
-            return Ok(None);
+            return Ok(MediumDiscovery::Ready(None));
         }
         if method.initialization != 0 {
             return Err(AuthError::Unsupported(
@@ -220,8 +283,7 @@ impl<T: Transport> Client<T> {
         let closed = self.dialog.id().to_owned();
         self.finish_dialog_with(&function).await?;
         self.dialog.restart();
-        self.auth.medium = Some(candidates.select(&mut self.auth).await?);
-        Ok(Some(closed))
+        Ok(Inventory { candidates, closed }.resolve(&mut self.auth)?)
     }
 }
 

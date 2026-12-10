@@ -692,7 +692,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("test login");
+        assert!(matches!(
+            client.login().await.expect("test login"),
+            crate::client::login::LoginStep::Ready
+        ));
         assert!(client.epayment_status(99).await.is_err());
         let before = client
             .epayment_status(7)

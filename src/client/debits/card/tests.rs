@@ -113,7 +113,10 @@ async fn lost_merchant_acknowledgement_is_never_retried() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("initialized dialog");
+    assert!(matches!(
+        client.login().await.expect("initialized dialog"),
+        crate::client::login::LoginStep::Ready
+    ));
     let id = *client.capabilities().accounts().next().expect("merchant").0;
     let today = crate::client::banking_now().expect("bank timezone").date();
     let doc = Pain008::parse(fixture(&today.to_string()), SCC.into()).expect("SCC payment");

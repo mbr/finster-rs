@@ -11,10 +11,10 @@ use super::discovery_closed;
 use crate::{
     client::{
         Client, Error,
-        auth::integration::{Authorization, ChallengeAnswer, ChallengeHandler},
+        auth::{AuthError, integration::Authorization},
+        login::LoginStep,
     },
     dialog::DialogConfig,
-    field::security::tan::ChallengeDetails,
     parse_message,
     transport::Transport,
 };
@@ -47,24 +47,6 @@ fn permission_probe_rejects_mixed_failures_and_personal_data() {
     ] {
         let wire = format!("{permitted}{unexpected}");
         assert!(discovery_closed(&parse_message(wire.as_bytes()).expect("segments"), 4).is_err());
-    }
-}
-
-/// Verifies the display request before returning a synthetic TAN.
-struct Approve;
-
-impl ChallengeHandler for Approve {
-    fn challenge<'a>(
-        &'a mut self,
-        details: &'a ChallengeDetails,
-        decoupled: bool,
-    ) -> ChallengeAnswer<'a> {
-        assert!(!decoupled);
-        assert_eq!(
-            details.challenge.as_ref().expect("challenge").reveal(),
-            "Approve login"
-        );
-        Box::pin(async { Ok(Some(Secret::new("123456".to_owned()))) })
     }
 }
 
@@ -142,6 +124,9 @@ impl Transport for Peer {
         assert!(orders.iter().map(|s| s.seg_type()).eq(jobs.iter().copied()));
         if call == 2 {
             assert_eq!(orders[2].de(1, 0), Some(b"HKIDN".as_slice()));
+        } else if call == 3 {
+            assert_eq!(orders[0].de(0, 0), Some(b"2".as_slice()));
+            assert_eq!(orders[0].de(4, 0), Some(b"ref".as_slice()));
         }
         assert_eq!(
             trailer.de(2, 1),
@@ -187,7 +172,7 @@ impl Transport for Once {
     }
 }
 
-/// Opting into automatic discovery does not replay a successful or failed login.
+/// A cached ID allows one identification; success requires personalized data.
 #[tokio::test]
 async fn cached_pin_login_requires_positive_personalized_reply() {
     for (body, accepted) in [
@@ -209,10 +194,11 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
             system_id: Some("owned".into()),
         };
         let mut client = Client::new(Once(body, AtomicUsize::default()), config);
-        client
-            .set_authorization(Authorization::default().with_handler(Box::new(Approve)))
-            .expect("new client");
-        assert_eq!(client.login().await.is_ok(), accepted);
+        match client.login().await {
+            Ok(LoginStep::Ready) => assert!(accepted),
+            Err(_) => assert!(!accepted),
+            Ok(_) => panic!("unexpected login challenge"),
+        }
         if accepted {
             assert_eq!(client.capabilities().upd_version(), 4);
         }
@@ -224,18 +210,45 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
 /// No manual BPD preload or retransmission of identification is needed.
 #[tokio::test]
 async fn negotiates_method_before_issuing_login_tan() {
-    let config = DialogConfig {
-        bank_code: "10020030".into(),
-        user_id: "12345".into(),
-        pin: Secret::new("test".into()),
-        system_id: None,
-    };
-    let mut client = Client::new(Peer::default(), config);
-    client
-        .set_authorization(Authorization::two_step(900, Box::new(Approve)).expect("function"))
-        .expect("new client");
-    client.login().await.expect("completed login");
-    assert_eq!(client.capabilities().upd_version(), 4);
-    assert_eq!(client.system_id(), Some("system"));
-    assert_eq!(client.transport.0.load(Ordering::SeqCst), 6);
+    for answer in [Some("123456"), Some("abc123"), None] {
+        let config = DialogConfig {
+            bank_code: "10020030".into(),
+            user_id: "12345".into(),
+            pin: Secret::new("test".into()),
+            system_id: None,
+        };
+        let mut client = Client::new(Peer::default(), config);
+        client
+            .set_authorization(Authorization::two_step(900).expect("function"))
+            .expect("new client");
+        let LoginStep::EnterTan(step) = client.login().await.expect("login challenge") else {
+            panic!("expected a TAN prompt")
+        };
+        assert_eq!(
+            step.details()
+                .challenge
+                .as_ref()
+                .expect("challenge")
+                .reveal(),
+            "Approve login"
+        );
+        if let Some(tan) = answer {
+            match step.submit(Secret::new(tan.to_owned())).await {
+                Ok(LoginStep::Ready) => assert_eq!(tan, "123456"),
+                Err(Error::Authorization(AuthError::InvalidTan)) => assert_eq!(tan, "abc123"),
+                _ => panic!("unexpected TAN result"),
+            }
+        } else {
+            step.cancel();
+        }
+        if answer == Some("123456") {
+            assert_eq!(client.capabilities().upd_version(), 4);
+            assert_eq!(client.system_id(), Some("system"));
+            assert_eq!(client.transport.0.load(Ordering::SeqCst), 6);
+        } else {
+            assert!(matches!(client.close().await, Err(Error::State)));
+            assert!(matches!(client.login().await, Err(Error::State)));
+            assert_eq!(client.transport.0.load(Ordering::SeqCst), 3);
+        }
+    }
 }

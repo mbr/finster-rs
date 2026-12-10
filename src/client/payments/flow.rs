@@ -75,7 +75,10 @@ async fn lost_transfer_acknowledgement_is_not_replayed() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("test login");
+    assert!(matches!(
+        client.login().await.expect("test login"),
+        crate::client::login::LoginStep::Ready
+    ));
     let id = *client.accounts().next().expect("account").0;
     let doc = TransferDocument::new(
         "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03",

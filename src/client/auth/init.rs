@@ -4,7 +4,12 @@ mod anonymous;
 #[cfg(test)]
 mod tests;
 
-use super::{AuthError, AuthOutcome, check_unchallenged};
+use std::time::Duration;
+
+use sec::Secret;
+use tokio::time::Instant;
+
+use super::{AuthError, AuthFlow, AuthOutcome, Mode, Pending, check_unchallenged};
 use crate::{
     client::{
         Client, Error,
@@ -12,6 +17,7 @@ use crate::{
         session::{Submission, check_feedback},
     },
     dialog::{MessageBuilder, Responses, init::InitRequest},
+    field::security::tan::ChallengeDetails,
     segments::hi::{Hirmg2, Hirms2},
     transport::Transport,
     wire::ParsedSegment,
@@ -75,6 +81,61 @@ fn check_one_step_login(reply: &Responses, settings_reference: u16) -> Result<()
         return Err(AuthError::Unexpected("missing initialization acknowledgment").into());
     }
     Ok(())
+}
+
+/// Result of validating a single identification or continuation response.
+pub(crate) enum LoginReply {
+    /// Terminal acknowledgment with a validated login snapshot.
+    Complete(Box<Capabilities>),
+    /// The bank requires a bound continuation before login can finish.
+    Challenge(LoginChallenge),
+}
+
+/// References to original orders whose parameters may arrive after approval.
+#[derive(Clone, Copy)]
+struct LoginReferences {
+    /// Settings segment that requested parameters.
+    settings: u16,
+    /// Optional synchronization segment awaiting a system ID.
+    sync: Option<u16>,
+}
+
+/// Owns the one-shot continuation and its original identification references.
+pub(crate) struct LoginChallenge {
+    /// Validated challenge and pinned security procedure.
+    pending: Pending,
+    /// Original identification orders.
+    references: LoginReferences,
+    /// Earliest time the bank allows the next message.
+    not_before: Instant,
+}
+
+impl LoginChallenge {
+    /// Returns protected display data for this response.
+    pub(crate) fn details(&self) -> &ChallengeDetails {
+        self.pending.details()
+    }
+
+    /// Returns whether approval happens on a separate channel.
+    pub(crate) fn decoupled(&self) -> bool {
+        self.pending.decoupled()
+    }
+
+    /// Returns whether explicit user permission is required for this query.
+    pub(crate) fn manual(&self) -> bool {
+        matches!(
+            self.pending.flow.mode,
+            Mode::Decoupled {
+                automated: false,
+                ..
+            }
+        )
+    }
+
+    /// Returns the bank's minimum delay since receiving this response.
+    pub(crate) fn delay(&self) -> Duration {
+        self.pending.delay()
+    }
 }
 
 impl<T: Transport> Client<T> {
@@ -148,12 +209,12 @@ impl<T: Transport> Client<T> {
         &mut self,
         req: &InitRequest,
         bpd_version: u16,
-    ) -> Result<Capabilities, Error> {
-        let inventory_dialog = self.discover_medium(req).await?;
+        inventory_dialog: Option<String>,
+    ) -> Result<LoginReply, Error> {
         let (mut builder, settings_reference) =
             self.dialog.identification_builder(req, bpd_version)?;
         let mut refs = vec![3, settings_reference];
-        let mut flow = if self.auth.requested_function().is_some() {
+        let flow = if self.auth.requested_function().is_some() {
             let flow = self.auth.init_flow()?;
             let n = flow.start(&mut builder, "HKIDN")?;
             refs.push(n);
@@ -164,61 +225,87 @@ impl<T: Transport> Client<T> {
         let sync = self.dialog.append_sync(&mut builder)?;
         refs.extend(sync);
         let function = self.auth.function();
-        let mut reply = self
+        let reply = self
             .send(builder, &function, Submission::Control(None), &refs)
             .await?;
         if inventory_dialog.as_deref() == Some(self.dialog.id()) {
             return Err(Error::Protocol("reused TAN inventory dialog ID"));
         }
-        loop {
-            if reply.feedback().any(|(_, c)| c.message.code() == "3040") {
-                return Err(AuthError::Unexpected("incomplete initialization response").into());
-            }
-            let Some((current, n)) = flow.take() else {
-                check_one_step_login(&reply, settings_reference)?;
-                break;
-            };
+        self.receive_identification(
+            reply,
+            LoginReferences {
+                settings: settings_reference,
+                sync,
+            },
+            flow,
+        )
+    }
+
+    /// Sends only a standalone HKTAN bound to the bank's order reference.
+    pub(crate) async fn continue_login(
+        &mut self,
+        challenge: LoginChallenge,
+        tan: Option<Secret<String>>,
+    ) -> Result<LoginReply, Error> {
+        let mut next = MessageBuilder::new();
+        let (flow, n, credential) = challenge.pending.resume(&mut next, tan)?;
+        if Instant::now() < challenge.not_before {
+            tokio::time::sleep_until(challenge.not_before).await;
+        }
+        let mut refs = vec![n, challenge.references.settings];
+        refs.extend(challenge.references.sync);
+        let reply = self
+            .send(
+                next,
+                &self.auth.function(),
+                Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
+                &refs,
+            )
+            .await?;
+        self.receive_identification(reply, challenge.references, Some((flow, n)))
+    }
+
+    /// Checks the entire response before yielding a challenge or snapshot.
+    fn receive_identification(
+        &mut self,
+        reply: Responses,
+        references: LoginReferences,
+        flow: Option<(AuthFlow, u16)>,
+    ) -> Result<LoginReply, Error> {
+        if reply.feedback().any(|(_, c)| c.message.code() == "3040") {
+            return Err(AuthError::Unexpected("incomplete initialization response").into());
+        }
+        let sync = references.sync;
+        if let Some((current, n)) = flow {
             let outcome = if sync.is_none() {
                 current.receive_login(reply.raw(), n)?
             } else {
                 current.receive(reply.raw(), 3, n)?
             };
-            let pending = match outcome {
-                AuthOutcome::Complete => break,
-                AuthOutcome::Challenge(pending) => pending,
-            };
-            if reply.raw().iter().any(|s| {
-                !matches!(
-                    s.seg_type(),
-                    "HIRMG" | "HIRMS" | "HITAN" | "HNSHK" | "HNSHA"
-                )
-            }) {
-                return Err(AuthError::Unexpected("initialization data before approval").into());
+            if let AuthOutcome::Challenge(pending) = outcome {
+                if reply.raw().iter().any(|s| {
+                    !matches!(
+                        s.seg_type(),
+                        "HIRMG" | "HIRMS" | "HITAN" | "HNSHK" | "HNSHA"
+                    )
+                }) {
+                    return Err(AuthError::Unexpected("initialization data before approval").into());
+                }
+                self.auth.ingest(&Capabilities::from_init_for(
+                    reply.raw(),
+                    references.settings,
+                )?)?;
+                let not_before = Instant::now() + pending.delay();
+                return Ok(LoginReply::Challenge(LoginChallenge {
+                    pending,
+                    references,
+                    not_before,
+                }));
             }
-            self.auth.ingest(&Capabilities::from_init(reply.raw())?)?;
-            let tan = pending.answer(self.auth.handler()?).await?;
-            let delay = pending.delay();
-            let mut next = MessageBuilder::new();
-            let (resumed, next_n, credential) = pending.resume(&mut next, tan)?;
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
-            // The final reply can also carry HKVVB parameters and HISYN from
-            // the original initialization (B.4.3.3 step 2b).
-            refs.clear();
-            refs.extend([next_n, 4]);
-            refs.extend(sync);
-            reply = self
-                .send(
-                    next,
-                    &function,
-                    Submission::Control(credential.as_ref().map(|s| s.reveal().as_str())),
-                    &refs,
-                )
-                .await?;
-            flow = Some((resumed, next_n));
+        } else {
+            check_one_step_login(&reply, references.settings)?;
         }
-        let caps = Capabilities::from_init(reply.raw())?;
+        let caps = Capabilities::from_init_for(reply.raw(), references.settings)?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
         if sync.is_none()
             && self.auth.requested_function().is_none()
@@ -235,6 +322,6 @@ impl<T: Transport> Client<T> {
         } else if reply.raw().iter().any(|s| s.seg_type() == "HISYN") {
             return Err(AuthError::Unexpected("unsolicited system ID").into());
         }
-        Ok(caps)
+        Ok(LoginReply::Complete(Box::new(caps)))
     }
 }

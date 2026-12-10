@@ -626,7 +626,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("login");
+        assert!(matches!(
+            client.login().await.expect("login"),
+            crate::client::login::LoginStep::Ready
+        ));
         let id = *client.capabilities().accounts().next().expect("creditor").0;
         let descriptor = SUPPORTED_DESCRIPTORS[0];
         let tx = "<DrctDbtTxInf><InstdAmt Ccy='EUR'>11.05</InstdAmt><DrctDbtTx><MndtRltdInf><MndtId>A1</MndtId><DtOfSgntr>2024-01-01</DtOfSgntr></MndtRltdInf></DrctDbtTx><Dbtr><Nm>Example</Nm></Dbtr><DbtrAcct><Id><IBAN>DE12500105170648489890</IBAN></Id></DbtrAcct></DrctDbtTxInf>";

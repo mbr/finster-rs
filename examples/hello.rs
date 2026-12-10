@@ -7,11 +7,9 @@ use finster::{
         Client, Error as ClientError,
         auth::{
             AuthError,
-            integration::{
-                Authorization, ChallengeAnswer, ChallengeHandler, MediumAnswer, MediumSelector,
-                StatusConfirmation,
-            },
+            integration::{Authorization, ChallengeAnswer, ChallengeHandler, StatusConfirmation},
         },
+        login::LoginStep,
     },
     dialog::DialogConfig,
     field::security::tan::ChallengeDetails,
@@ -77,6 +75,34 @@ fn challenge_text(details: &ChallengeDetails) -> Result<String, AuthError> {
 }
 
 impl Terminal {
+    /// Reads a TAN only after displaying the request for verification.
+    fn enter_tan(&self, details: &ChallengeDetails) -> Result<Secret<String>, AuthError> {
+        let mut message = challenge_text(details)?;
+        message.push_str("Verify the request, then enter the TAN to approve (empty cancels): ");
+        let tan = (self.read)(&message)?;
+        if tan.reveal().is_empty() {
+            Err(AuthError::Cancelled)
+        } else {
+            Ok(tan)
+        }
+    }
+
+    /// Selects one registered device without approving any operation.
+    fn select_medium(&self, candidates: &[Secret<String>]) -> Result<usize, AuthError> {
+        let mut message = String::from("Registered TAN devices:\n");
+        for (index, name) in candidates.iter().enumerate() {
+            writeln!(message, "{}. {:?}", index + 1, name.reveal()).expect("writing to String");
+        }
+        message.push_str("Choose a device by number (empty cancels): ");
+        (self.read)(&message)?
+            .reveal()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < candidates.len())
+            .ok_or(AuthError::Cancelled)
+    }
+
     /// Permits one status query after the user confirms approval on the device.
     fn confirm_app_approval(&self, details: &ChallengeDetails) -> Result<(), AuthError> {
         let mut message = challenge_text(details)?;
@@ -101,14 +127,7 @@ impl ChallengeHandler for Terminal {
             if decoupled {
                 return self.confirm_app_approval(details).map(|()| None);
             }
-            let mut message = challenge_text(details)?;
-            message.push_str("Verify the request, then enter the TAN to approve (empty cancels): ");
-            let tan = (self.read)(&message)?;
-            if tan.reveal().is_empty() {
-                Err(AuthError::Cancelled)
-            } else {
-                Ok(Some(tan))
-            }
+            self.enter_tan(details).map(Some)
         })
     }
 
@@ -117,22 +136,28 @@ impl ChallengeHandler for Terminal {
     }
 }
 
-impl MediumSelector for Terminal {
-    fn select_medium<'a>(&'a mut self, candidates: &'a [Secret<String>]) -> MediumAnswer<'a> {
-        Box::pin(async move {
-            let mut message = String::from("Registered TAN devices:\n");
-            for (index, name) in candidates.iter().enumerate() {
-                writeln!(message, "{}. {:?}", index + 1, name.reveal()).expect("writing to String");
+/// Presents each login step and resumes only with the user's answer.
+async fn login(
+    client: &mut Client<HttpsTransport>,
+    terminal: &Terminal,
+) -> Result<(), ClientError> {
+    let mut step = client.login().await?;
+    loop {
+        step = match step {
+            LoginStep::Ready => return Ok(()),
+            LoginStep::ChooseDevice(choice) => {
+                let index = terminal.select_medium(choice.candidates())?;
+                choice.select(index).await?
             }
-            message.push_str("Choose a device by number (empty cancels): ");
-            (self.read)(&message)?
-                .reveal()
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .filter(|&i| i < candidates.len())
-                .ok_or(AuthError::Cancelled)
-        })
+            LoginStep::EnterTan(challenge) => {
+                let tan = terminal.enter_tan(challenge.details())?;
+                challenge.submit(tan).await?
+            }
+            LoginStep::ConfirmOnDevice(approval) => {
+                terminal.confirm_app_approval(approval.details())?;
+                approval.poll().await?
+            }
+        };
     }
 }
 
@@ -143,13 +168,12 @@ async fn print_balances(
     medium: Option<Secret<String>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut client = Client::new(HttpsTransport::new(endpoint)?, config);
-    let auth = Authorization::default().with_handler(Box::new(Terminal { read: prompt }));
-    let auth = match medium {
-        Some(name) => auth.with_medium(name),
-        None => auth.with_medium_selector(Box::new(Terminal { read: prompt })),
-    };
+    let mut auth = Authorization::default().with_handler(Box::new(Terminal { read: prompt }));
+    if let Some(name) = medium {
+        auth = auth.with_medium(name);
+    }
     client.set_authorization(auth)?;
-    client.login().await?;
+    login(&mut client, &Terminal { read: prompt }).await?;
 
     let accounts: Vec<_> = client
         .accounts()
@@ -206,7 +230,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthError, ChallengeDetails, ChallengeHandler, MediumSelector, Secret, Terminal};
+    use super::{AuthError, ChallengeDetails, ChallengeHandler, Secret, Terminal};
 
     /// Checks that a device choice or an empty answer never authorizes a poll.
     #[tokio::test]
@@ -215,10 +239,7 @@ mod tests {
         let mut terminal = Terminal {
             read: |_| Ok(Secret::new("2".into())),
         };
-        assert_eq!(
-            terminal.select_medium(&names).await.expect("valid device"),
-            1
-        );
+        assert_eq!(terminal.select_medium(&names).expect("valid device"), 1);
         let details = ChallengeDetails::default();
         assert!(matches!(
             terminal.confirm_status(&details).await,

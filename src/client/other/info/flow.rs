@@ -83,7 +83,10 @@ async fn selects_current_offer_and_requires_job_level_receipt() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("initialize");
+    assert!(matches!(
+        client.login().await.expect("initialize"),
+        crate::client::login::LoginStep::Ready
+    ));
     assert_eq!(
         client
             .bank_information("PLV", None)

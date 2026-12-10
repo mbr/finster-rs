@@ -1049,7 +1049,10 @@ mod tests {
                     system_id: Some("2".into()),
                 },
             );
-            client.login().await.expect("offline initialization");
+            assert!(matches!(
+                client.login().await.expect("offline initialization"),
+                crate::client::login::LoginStep::Ready
+            ));
             let depot = *client
                 .capabilities()
                 .accounts()

@@ -90,7 +90,10 @@ async fn roundtrips_user_scoped_allowlist_with_per_field_permissions() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("init");
+    assert!(matches!(
+        client.login().await.expect("init"),
+        crate::client::login::LoginStep::Ready
+    ));
     let invalid = AllowlistBeneficiary::Consumer {
         iban: "DE99".parse().expect("FinTS text field"),
         bic: None,

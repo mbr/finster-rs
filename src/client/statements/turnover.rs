@@ -527,7 +527,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("fixture initialization");
+        assert!(matches!(
+            client.login().await.expect("fixture initialization"),
+            crate::client::login::LoginStep::Ready
+        ));
         let id = *client.accounts().next().expect("fixture account").0;
         client
             .new_transactions(

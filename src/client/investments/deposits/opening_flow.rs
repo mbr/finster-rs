@@ -90,7 +90,10 @@ async fn selects_current_offer_and_never_resends_on_lost_reply() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("offline login");
+    assert!(matches!(
+        client.login().await.expect("offline login"),
+        crate::client::login::LoginStep::Ready
+    ));
     let debit = *client.accounts().next().expect("funding account").0;
     let currency = "EUR".parse().expect("currency");
     let instructions = Opening {

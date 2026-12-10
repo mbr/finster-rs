@@ -78,7 +78,10 @@ async fn resolves_clock_and_customer_order_then_fails_closed_on_lost_mutation_re
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("synthetic login");
+    assert!(matches!(
+        client.login().await.expect("synthetic login"),
+        crate::client::login::LoginStep::Ready
+    ));
     let clock = client.server_time().await.expect("unreferenced clock");
     assert_eq!(clock.date.to_string(), "2024-02-29");
     assert_eq!(clock.zone, "MEZ");

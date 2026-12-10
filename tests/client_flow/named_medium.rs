@@ -2,25 +2,21 @@
 
 use std::{
     convert::Infallible,
+    future::Future,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Waker},
 };
 
 use finster::{
     client::{
         Client, Error,
-        auth::{
-            AuthError,
-            integration::{
-                Authorization, ChallengeAnswer, ChallengeHandler, MediumAnswer, MediumSelector,
-                StatusConfirmation,
-            },
-        },
+        auth::{AuthError, integration::Authorization},
+        login::LoginStep,
     },
     dialog::DialogConfig,
-    field::security::tan::ChallengeDetails,
     parse_message,
     transport::Transport,
 };
@@ -65,6 +61,10 @@ enum Case {
     Unique,
     /// Two eligible names require a caller preference.
     Ambiguous,
+    /// Multiple entries share a name that cannot identify a device.
+    Duplicate,
+    /// The caller configured a designation absent from the returned inventory.
+    Missing,
     /// The caller selects the second eligible name for an optional designation.
     Preferred,
     /// A user chooses a device and then independently declines login approval.
@@ -116,7 +116,9 @@ impl Transport for Peer {
         let call = self.calls.fetch_add(1, Ordering::Relaxed);
         let inventory = format!(
             "{INVENTORY}{}'",
-            if matches!(
+            if self.case == Case::Duplicate {
+                "+B:1:921:::::::::::Phone"
+            } else if matches!(
                 self.case,
                 Case::Ambiguous | Case::Preferred | Case::Mediated | Case::CachedManual
             ) {
@@ -298,66 +300,19 @@ impl Transport for Peer {
     }
 }
 
-/// Verifies that device selection happens after discovery and is not approval.
-struct Chooser(Arc<AtomicUsize>);
-
-impl MediumSelector for Chooser {
-    fn select_medium<'a>(&'a mut self, candidates: &'a [Secret<String>]) -> MediumAnswer<'a> {
-        assert_eq!(self.0.load(Ordering::Relaxed), 4);
-        assert_eq!(candidates.len(), 2);
-        let i = candidates
-            .iter()
-            .position(|name| name.reveal() == "Tablet")
-            .expect("tablet offered");
-        Box::pin(async move { Ok(i) })
-    }
-}
-
-/// Refuses to poll after inspecting the separate login challenge.
-struct Decline;
-
-impl ChallengeHandler for Decline {
-    fn challenge<'a>(
-        &'a mut self,
-        details: &'a ChallengeDetails,
-        decoupled: bool,
-    ) -> ChallengeAnswer<'a> {
-        assert!(decoupled);
-        assert_eq!(
-            details.challenge.as_ref().expect("challenge").reveal(),
-            "Approve login"
-        );
-        Box::pin(async { Err(AuthError::Cancelled) })
-    }
-}
-
-/// Simulates an independent user decision after each bank response.
-struct Manual {
-    /// Verifies confirmation occurs before the associated submission.
-    exchanges: Arc<AtomicUsize>,
-    /// Whether the user elects to check again after a pending response.
-    retry: bool,
-}
-
-impl ChallengeHandler for Manual {
-    fn challenge<'a>(&'a mut self, _: &'a ChallengeDetails, _: bool) -> ChallengeAnswer<'a> {
-        panic!("manual status must not use a TAN or automated poll callback")
-    }
-
-    fn confirm_status<'a>(&'a mut self, details: &'a ChallengeDetails) -> StatusConfirmation<'a> {
-        let first = details.challenge.is_some();
-        assert_eq!(
-            self.exchanges.load(Ordering::Relaxed),
-            if first { 5 } else { 6 }
-        );
-        Box::pin(async move {
-            if first || self.retry {
-                Ok(())
-            } else {
-                Err(AuthError::Cancelled)
-            }
-        })
-    }
+/// Checks the displayed choices before selecting the tablet after probe close.
+async fn choose_tablet<'a>(step: LoginStep<'a, Peer>, peer: &Peer) -> LoginStep<'a, Peer> {
+    let LoginStep::ChooseDevice(choice) = step else {
+        panic!("expected a device choice")
+    };
+    assert_eq!(peer.calls.load(Ordering::Relaxed), 4);
+    let names: Vec<_> = choice
+        .candidates()
+        .iter()
+        .map(|name| name.reveal().as_str())
+        .collect();
+    assert_eq!(names, ["Phone", "Tablet"]);
+    choice.select(1).await.expect("choose tablet")
 }
 
 /// No query reuses confirmation from device selection or a previous query.
@@ -381,19 +336,37 @@ async fn manual_login_requests_confirmation_even_after_pending() {
                 system_id: (case == Case::CachedManual).then(|| "owned-system".into()),
             },
         );
-        let mut auth = Authorization::default().with_handler(Box::new(Manual {
-            exchanges: peer.calls.clone(),
-            retry,
-        }));
-        if case == Case::CachedManual {
-            auth = auth.with_medium_selector(Box::new(Chooser(peer.calls.clone())));
-        }
-        client
-            .set_authorization(auth)
-            .expect("configure manual login");
-        let result = client.login().await;
+        let step = client.login().await.expect("start login");
+        let step = if case == Case::CachedManual {
+            choose_tablet(step, &peer).await
+        } else {
+            step
+        };
+        let LoginStep::ConfirmOnDevice(first) = step else {
+            panic!("expected approval")
+        };
+        assert!(first.manual());
+        assert_eq!(
+            first
+                .details()
+                .challenge
+                .as_ref()
+                .expect("challenge")
+                .reveal(),
+            "Approve login"
+        );
+        assert_eq!(peer.calls.load(Ordering::Relaxed), 5);
+        let LoginStep::ConfirmOnDevice(next) = first.poll().await.expect("pending response") else {
+            panic!("expected another status step")
+        };
+        assert!(next.manual());
+        assert!(next.details().challenge.is_none());
+        assert_eq!(peer.calls.load(Ordering::Relaxed), 6);
         if retry {
-            result.expect("bank acknowledged approval");
+            assert!(matches!(
+                next.poll().await.expect("bank acknowledged approval"),
+                LoginStep::Ready
+            ));
             let id = if case == Case::CachedManual {
                 "owned-system"
             } else {
@@ -408,10 +381,9 @@ async fn manual_login_requests_confirmation_even_after_pending() {
                 [Some("Current")]
             );
         } else {
-            assert!(
-                matches!(result, Err(Error::Authorization(AuthError::Cancelled))),
-                "unexpected result: {result:?}"
-            );
+            next.cancel();
+            assert!(matches!(client.login().await, Err(Error::State)));
+            assert!(matches!(client.close().await, Err(Error::State)));
         }
         assert_eq!(
             peer.calls.load(Ordering::Relaxed),
@@ -426,6 +398,8 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
     for case in [
         Case::Unique,
         Case::Ambiguous,
+        Case::Duplicate,
+        Case::Missing,
         Case::Preferred,
         Case::Mediated,
         Case::ChallengedInventory,
@@ -447,51 +421,102 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
                 system_id: None,
             },
         );
-        if case == Case::Mediated {
+        if case.preferred() || case == Case::Missing {
+            let name = if case == Case::Missing {
+                "Missing"
+            } else {
+                "Tablet"
+            };
             client
-                .set_authorization(
-                    Authorization::default()
-                        .with_medium_selector(Box::new(Chooser(peer.calls.clone())))
-                        .with_handler(Box::new(Decline)),
-                )
-                .expect("configure chooser and approval");
-        } else if case.preferred() {
-            client
-                .set_authorization(
-                    Authorization::default().with_medium(Secret::new("Tablet".into())),
-                )
+                .set_authorization(Authorization::default().with_medium(Secret::new(name.into())))
                 .expect("configure medium before login");
         }
-        let err = client.login().await.expect_err("login must not complete");
-        match (case, err) {
+        match (case, client.login().await) {
             (
-                Case::Ambiguous | Case::Legacy,
-                Error::Authorization(AuthError::MediumSelectionRequired { candidates }),
+                Case::Ambiguous | Case::Duplicate | Case::Legacy,
+                Ok(LoginStep::ChooseDevice(step)),
             ) => {
-                let mut names: Vec<_> = candidates.iter().map(|s| s.reveal().as_str()).collect();
-                names.sort_unstable();
-                let expected: &[&str] = if case.legacy() {
-                    &["Tablet"]
-                } else {
-                    &["Phone", "Tablet"]
+                let names: Vec<_> = step
+                    .candidates()
+                    .iter()
+                    .map(|s| s.reveal().as_str())
+                    .collect();
+                let expected: &[&str] = match case {
+                    Case::Legacy => &["Tablet"],
+                    Case::Duplicate => &["Phone", "Phone"],
+                    _ => &["Phone", "Tablet"],
                 };
                 assert_eq!(names, expected);
+                if case == Case::Legacy {
+                    step.cancel();
+                } else {
+                    let index = if case == Case::Duplicate {
+                        0
+                    } else {
+                        names.len()
+                    };
+                    assert!(matches!(
+                        step.select(index).await,
+                        Err(Error::Authorization(
+                            AuthError::MediumSelectionRequired { .. }
+                        ))
+                    ));
+                }
             }
             (
-                Case::Unique | Case::Preferred | Case::LegacyPreferred | Case::CardlessApp,
-                Error::Authorization(AuthError::HandlerUnavailable),
+                Case::Missing,
+                Err(Error::Authorization(AuthError::MediumSelectionRequired { .. })),
             ) => (),
-            (Case::Mediated, Error::Authorization(AuthError::Cancelled)) => (),
-            (Case::ChallengedInventory, Error::Authorization(AuthError::Unexpected(_)))
-            | (Case::ProtectedOrder, Error::Authorization(AuthError::Unsupported(_))) => (),
-            (_, other) => panic!("unexpected login error: {other:?}"),
+            (Case::ChallengedInventory, Err(Error::Authorization(AuthError::Unexpected(_))))
+            | (Case::ProtectedOrder, Err(Error::Authorization(AuthError::Unsupported(_)))) => (),
+            (
+                Case::Unique
+                | Case::Preferred
+                | Case::LegacyPreferred
+                | Case::CardlessApp
+                | Case::Mediated,
+                Ok(step),
+            ) => {
+                let step = if case == Case::Mediated {
+                    choose_tablet(step, &peer).await
+                } else {
+                    step
+                };
+                let LoginStep::ConfirmOnDevice(status) = step else {
+                    panic!("expected confirmation")
+                };
+                assert_eq!(
+                    status
+                        .details()
+                        .challenge
+                        .as_ref()
+                        .expect("challenge")
+                        .reveal(),
+                    "Approve login"
+                );
+                assert!(!status.manual());
+                assert_eq!(status.delay().as_secs(), 15);
+                if case == Case::Unique {
+                    let mut delayed = std::pin::pin!(status.poll());
+                    assert!(
+                        delayed
+                            .as_mut()
+                            .poll(&mut Context::from_waker(Waker::noop()))
+                            .is_pending()
+                    );
+                } else {
+                    status.cancel();
+                }
+            }
+            _ => panic!("unexpected login result for {case:?}"),
         }
+        assert!(matches!(client.login().await, Err(Error::State)));
         assert!(matches!(client.close().await, Err(Error::State)));
         assert_eq!(
             peer.calls.load(Ordering::Relaxed),
             match case {
                 Case::ChallengedInventory | Case::ProtectedOrder => 3,
-                Case::Ambiguous => 4,
+                Case::Ambiguous | Case::Duplicate | Case::Missing => 4,
                 Case::LegacyPreferred | Case::CardlessApp => 6,
                 _ => 5,
             }

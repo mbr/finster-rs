@@ -9,7 +9,7 @@ use std::{
 
 use sec::Secret;
 
-use super::{Client, Error};
+use super::{Client, Error, login::LoginStep};
 use crate::{
     dialog::DialogConfig,
     parse_message,
@@ -118,7 +118,10 @@ async fn sync_then_reinitialize_and_refuse_stale_close() {
             stale,
             ..Peer::default()
         });
-        c.login().await.expect("synchronization and initialization");
+        assert!(matches!(
+            c.login().await.expect("synchronization and initialization"),
+            LoginStep::Ready
+        ));
         assert_eq!(c.system_id(), Some("customer-system"));
         assert_eq!(c.close().await.is_err(), stale);
         assert!(matches!(c.close().await, Err(Error::State)));

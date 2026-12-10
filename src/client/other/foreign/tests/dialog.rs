@@ -91,7 +91,10 @@ async fn only_permitted_payment_is_sent_and_reporting_warning_survives() {
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("test login");
+    assert!(matches!(
+        client.login().await.expect("test login"),
+        crate::client::login::LoginStep::Ready
+    ));
     let id = *client.accounts().next().expect("test account").0;
     let mut invalid = transfer();
     invalid.amount.value = "12500,01".parse().expect("amount");

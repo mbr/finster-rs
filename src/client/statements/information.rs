@@ -528,7 +528,10 @@ mod tests {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("synthetic login");
+        assert!(matches!(
+            client.login().await.expect("synthetic login"),
+            crate::client::login::LoginStep::Ready
+        ));
         let id = *client
             .capabilities()
             .accounts()

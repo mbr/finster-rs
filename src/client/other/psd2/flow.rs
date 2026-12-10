@@ -102,7 +102,10 @@ async fn executes_scoped_queries_and_mutations_without_replaying_lost_registrati
             system_id: Some("2".into()),
         },
     );
-    client.login().await.expect("login");
+    assert!(matches!(
+        client.login().await.expect("login"),
+        crate::client::login::LoginStep::Ready
+    ));
     let who = Psd2Account::consumer(*client.accounts().next().expect("own account").0);
     assert!(client.psd2_settings(None).await.is_err());
     assert!(

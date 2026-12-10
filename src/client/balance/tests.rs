@@ -95,7 +95,10 @@ async fn negotiated_layout_controls_the_exchange_and_result() {
                 system_id: Some("2".into()),
             },
         );
-        client.login().await.expect("initialized dialog");
+        assert!(matches!(
+            client.login().await.expect("initialized dialog"),
+            crate::client::login::LoginStep::Ready
+        ));
         assert_eq!(
             (
                 client.capabilities().bpd_version(),

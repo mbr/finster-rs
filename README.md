@@ -4,14 +4,18 @@ A [FinTS 3.0](https://www.fints.org/) client for Rust. FinTS is a protocol used 
 
 ## Getting account balances
 
+For a login that doesn't require user input:
+
 ```rust
 use std::error::Error;
 
-use finster::{client::Client, dialog::DialogConfig, transport::https::HttpsTransport};
+use finster::{client::{Client, login::LoginStep}, dialog::DialogConfig, transport::https::HttpsTransport};
 
 async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<dyn Error>> {
     let mut client = Client::new(HttpsTransport::new(endpoint)?, config);
-    client.login().await?;
+    if !matches!(client.login().await?, LoginStep::Ready) {
+        return Err("login requires user interaction".into());
+    }
 
     let accounts: Vec<_> = client.accounts().map(|(id, _)| *id).collect();
     for id in accounts {
@@ -24,7 +28,9 @@ async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<
 }
 ```
 
-To run the [balance example](examples/hello.rs), copy `examples/credentials.json.example` to the ignored `examples/credentials.json` and fill in `endpoint` (FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin` as strings:
+The [interactive example](examples/hello.rs) also handles `ChooseDevice`, `EnterTan`, and `ConfirmOnDevice`: it displays each step, takes the user's answer, and continues the same login until `Ready`.
+
+To run the example, copy `examples/credentials.json.example` to the ignored `examples/credentials.json` and fill in `endpoint` (FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin` as strings:
 
 ```sh
 cargo run --example hello < examples/credentials.json
@@ -32,7 +38,7 @@ cargo run --example hello < examples/credentials.json
 
 Credentials can also be piped on stdin. When a device choice is needed, the example lists the bank's eligible device names on the controlling terminal; set `tan_medium` to an exact registered name to skip the prompt. Selecting a device does not approve an order.
 
-For a bank challenge, verify the displayed request before entering a TAN (input is hidden) or approving in your banking app. Type `yes` to check app approval status; each check requires confirmation. Without a terminal, the example stops if a choice or approval is required. The library never prompts: applications supply their own handlers and use `login_with` for their registered product ID and version.
+For a bank challenge, verify the displayed request before entering a TAN (input is hidden) or approving in your banking app. Type `yes` to check app approval status; each check requires confirmation. Without a terminal, the example stops if a choice or approval is required. The library never prompts. Login needs no callback; the example registers a challenge handler for subsequent balance enquiries. Use `login_with` to supply a registered product ID and version.
 
 The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 
