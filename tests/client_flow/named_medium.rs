@@ -11,9 +11,16 @@ use std::{
 use finster::{
     client::{
         Client, Error,
-        auth::{AuthError, integration::Authorization},
+        auth::{
+            AuthError,
+            integration::{
+                Authorization, ChallengeAnswer, ChallengeHandler, MediumAnswer, MediumSelector,
+                StatusConfirmation,
+            },
+        },
     },
     dialog::DialogConfig,
+    field::security::tan::ChallengeDetails,
     parse_message,
     transport::Transport,
 };
@@ -58,10 +65,18 @@ enum Case {
     Unique,
     /// Two eligible names require a caller preference.
     Ambiguous,
-    /// The caller explicitly selects the second eligible name.
+    /// The caller selects the second eligible name for an optional designation.
     Preferred,
+    /// A user chooses a device and then independently declines login approval.
+    Mediated,
+    /// A named login permits only user-triggered status queries.
+    Manual,
+    /// A cached ID permits method and device discovery without synchronization.
+    CachedManual,
     /// The bank requests approval during inventory discovery.
     ChallengedInventory,
+    /// The exemption does not authorize a TAN-protected inventory order.
+    ProtectedOrder,
     /// A legacy standalone inventory does not identify the security function.
     Legacy,
     /// The caller identifies a medium from the legacy standalone inventory.
@@ -71,11 +86,11 @@ enum Case {
 }
 
 impl Case {
-    /// Whether an exempt probe needs a follow-up inventory query.
+    /// Whether the probe returns the older standalone order parameters.
     fn legacy(self) -> bool {
         matches!(
             self,
-            Self::Legacy | Self::LegacyPreferred | Self::CardlessApp
+            Self::Legacy | Self::LegacyPreferred | Self::CardlessApp | Self::ProtectedOrder
         )
     }
 
@@ -101,24 +116,47 @@ impl Transport for Peer {
         let call = self.calls.fetch_add(1, Ordering::Relaxed);
         let inventory = format!(
             "{INVENTORY}{}'",
-            if matches!(self.case, Case::Ambiguous | Case::Preferred) {
+            if matches!(
+                self.case,
+                Case::Ambiguous | Case::Preferred | Case::Mediated | Case::CachedManual
+            ) {
                 "+B:1:921:::::::::::Tablet"
             } else {
                 ""
             }
         );
+        let bpd = match self.case {
+            Case::Manual | Case::CachedManual => BPD.replace(":15:3::J'", ":0:0::N'"),
+            Case::Preferred => BPD.replace(":00:2:N:9", ":00:1:N:9"),
+            _ => BPD.to_owned(),
+        };
         let sync = if self.case.legacy() {
             format!("{SYNC_PREFIX}{BPD}{LEGACY_PARAMS}HISYN:11:4:5+new-system'")
         } else {
-            format!("{SYNC_PREFIX}{BPD}HITABS:8:5:4+1+1+1'HISYN:9:4:5+new-system'")
+            format!("{SYNC_PREFIX}{bpd}HITABS:8:5:4+1+1+1'HISYN:9:4:5+new-system'")
         };
-        let exempt_probe = format!(
+        let mut exempt_probe = format!(
             "{EXEMPT_PROBE}{BPD}{LEGACY_PARAMS}DIPINS:11:1:4+1'DIPAES:12:1:4+1'XITSTS:13:2:4+opaque'"
+        );
+        if self.case == Case::ProtectedOrder {
+            exempt_probe = exempt_probe.replace("HKTAB:N", "HKTAB:J");
+        }
+        let discovery = format!(
+            "HIRMG:2:2+0020::OK'HIRMS:3:2:3+0020::Identified'HIRMS:4:2:4+1040::New BPD+3920::Allowed:921'XITSTS:5:1:4+opaque'{bpd}"
         );
         let closed = "HIRMG:2:2+0100::Closed'";
         let (id, reply_id, n, function, jobs, body): (_, _, _, _, &[&str], _) = match (
             call, self.case,
         ) {
+            (0, Case::CachedManual) => (
+                "0",
+                "permissions",
+                1,
+                "999",
+                &["HKIDN", "HKVVB"],
+                discovery.as_str(),
+            ),
+            (1, Case::CachedManual) => ("permissions", "permissions", 2, "999", &["HKEND"], closed),
             (0, _) => (
                 "0",
                 "sync",
@@ -159,7 +197,10 @@ impl Transport for Peer {
             (3, case) if case.legacy() => ("media", "media", 2, "921", &["HKTAB"], LEGACY_LIST),
             (4, case) if case.legacy() => ("media", "media", 3, "921", &["HKEND"], closed),
             (3, _) => ("media", "media", 2, "921", &["HKEND"], closed),
-            (4, Case::Unique | Case::Preferred)
+            (
+                4,
+                Case::Unique | Case::Preferred | Case::Mediated | Case::Manual | Case::CachedManual,
+            )
             | (5, Case::LegacyPreferred | Case::CardlessApp) => (
                 "0",
                 "login",
@@ -167,6 +208,25 @@ impl Transport for Peer {
                 "921",
                 &["HKIDN", "HKVVB", "HKTAN"],
                 "HIRMG:2:2+0010::OK'HIRMS:3:2:5+3955::Approve in app'HITAN:4:7:5+4++ref+Approve login'",
+            ),
+            (5, Case::Manual | Case::CachedManual) => (
+                "login",
+                "login",
+                2,
+                "921",
+                &["HKTAN"],
+                "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3956::Pending'HITAN:4:7:3+S++ref+nochallenge'",
+            ),
+            (6, Case::Manual | Case::CachedManual) => (
+                "login",
+                "login",
+                3,
+                "921",
+                &["HKTAN"],
+                concat!(
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Done'HITAN:4:7:3+S++ref'HIUPA:5:4:4+12345+4+0'",
+                    "HIUPD:6:6:4+1234567::280:10020030++12345+1+EUR+Holder++Current++HKSAL:1'",
+                ),
             ),
             _ => panic!("unexpected exchange {call} for {:?}", self.case),
         };
@@ -187,6 +247,17 @@ impl Transport for Peer {
         assert_eq!(signature.de(1, 0), Some(function.as_bytes()));
         assert_eq!(trailer.de(2, 1), None);
         assert!(orders.iter().map(|s| s.seg_type()).eq(jobs.iter().copied()));
+        if self.case == Case::CachedManual && jobs.first() == Some(&"HKIDN") {
+            assert_eq!(orders[0].de(2, 0), Some(b"owned-system".as_slice()));
+        }
+        if jobs == ["HKTAN"] {
+            let query = &orders[0];
+            assert_eq!(query.version(), 7);
+            assert_eq!(query.de(0, 0), Some(b"S".as_slice()));
+            assert_eq!(query.de(4, 0), Some(b"ref".as_slice()));
+            assert_eq!(query.de(5, 0), Some(b"N".as_slice()));
+            assert!(query.deg(10).is_none());
+        }
         if jobs == ["HKTAB"] {
             let query = &orders[0];
             assert_eq!((query.seg_num(), query.version()), (3, 4));
@@ -203,12 +274,16 @@ impl Transport for Peer {
             let (order, name) = if call == 2 {
                 assert_eq!(prepare.de(0, 0), Some(b"0".as_slice()));
                 ("HKTAB", "noreference")
-            } else if self.case.preferred() {
+            } else if self.case.preferred()
+                || matches!(self.case, Case::Mediated | Case::CachedManual)
+            {
                 ("HKIDN", "Tablet")
             } else {
                 ("HKIDN", "Phone")
             };
-            assert_eq!(ident.de(2, 0), Some(b"new-system".as_slice()));
+            if self.case != Case::CachedManual {
+                assert_eq!(ident.de(2, 0), Some(b"new-system".as_slice()));
+            }
             assert_eq!((tan.seg_num(), tan.version()), (5, 7));
             assert_eq!(tan.de(0, 0), Some(b"4".as_slice()));
             assert_eq!(tan.de(1, 0), Some(order.as_bytes()));
@@ -223,6 +298,128 @@ impl Transport for Peer {
     }
 }
 
+/// Verifies that device selection happens after discovery and is not approval.
+struct Chooser(Arc<AtomicUsize>);
+
+impl MediumSelector for Chooser {
+    fn select_medium<'a>(&'a mut self, candidates: &'a [Secret<String>]) -> MediumAnswer<'a> {
+        assert_eq!(self.0.load(Ordering::Relaxed), 4);
+        assert_eq!(candidates.len(), 2);
+        let i = candidates
+            .iter()
+            .position(|name| name.reveal() == "Tablet")
+            .expect("tablet offered");
+        Box::pin(async move { Ok(i) })
+    }
+}
+
+/// Refuses to poll after inspecting the separate login challenge.
+struct Decline;
+
+impl ChallengeHandler for Decline {
+    fn challenge<'a>(
+        &'a mut self,
+        details: &'a ChallengeDetails,
+        decoupled: bool,
+    ) -> ChallengeAnswer<'a> {
+        assert!(decoupled);
+        assert_eq!(
+            details.challenge.as_ref().expect("challenge").reveal(),
+            "Approve login"
+        );
+        Box::pin(async { Err(AuthError::Cancelled) })
+    }
+}
+
+/// Simulates an independent user decision after each bank response.
+struct Manual {
+    /// Verifies confirmation occurs before the associated submission.
+    exchanges: Arc<AtomicUsize>,
+    /// Whether the user elects to check again after a pending response.
+    retry: bool,
+}
+
+impl ChallengeHandler for Manual {
+    fn challenge<'a>(&'a mut self, _: &'a ChallengeDetails, _: bool) -> ChallengeAnswer<'a> {
+        panic!("manual status must not use a TAN or automated poll callback")
+    }
+
+    fn confirm_status<'a>(&'a mut self, details: &'a ChallengeDetails) -> StatusConfirmation<'a> {
+        let first = details.challenge.is_some();
+        assert_eq!(
+            self.exchanges.load(Ordering::Relaxed),
+            if first { 5 } else { 6 }
+        );
+        Box::pin(async move {
+            if first || self.retry {
+                Ok(())
+            } else {
+                Err(AuthError::Cancelled)
+            }
+        })
+    }
+}
+
+/// No query reuses confirmation from device selection or a previous query.
+#[tokio::test]
+async fn manual_login_requests_confirmation_even_after_pending() {
+    for (case, retry) in [
+        (Case::Manual, false),
+        (Case::Manual, true),
+        (Case::CachedManual, true),
+    ] {
+        let peer = Peer {
+            case,
+            calls: Arc::default(),
+        };
+        let mut client = Client::new(
+            peer.clone(),
+            DialogConfig {
+                bank_code: "10020030".into(),
+                user_id: "12345".into(),
+                pin: Secret::new("test".into()),
+                system_id: (case == Case::CachedManual).then(|| "owned-system".into()),
+            },
+        );
+        let mut auth = Authorization::default().with_handler(Box::new(Manual {
+            exchanges: peer.calls.clone(),
+            retry,
+        }));
+        if case == Case::CachedManual {
+            auth = auth.with_medium_selector(Box::new(Chooser(peer.calls.clone())));
+        }
+        client
+            .set_authorization(auth)
+            .expect("configure manual login");
+        let result = client.login().await;
+        if retry {
+            result.expect("bank acknowledged approval");
+            let id = if case == Case::CachedManual {
+                "owned-system"
+            } else {
+                "new-system"
+            };
+            assert_eq!(client.system_id(), Some(id));
+            assert_eq!(
+                client
+                    .accounts()
+                    .map(|(_, row)| row.product.as_deref())
+                    .collect::<Vec<_>>(),
+                [Some("Current")]
+            );
+        } else {
+            assert!(
+                matches!(result, Err(Error::Authorization(AuthError::Cancelled))),
+                "unexpected result: {result:?}"
+            );
+        }
+        assert_eq!(
+            peer.calls.load(Ordering::Relaxed),
+            if retry { 7 } else { 6 }
+        );
+    }
+}
+
 /// Closes discovery before starting named SCA or requesting a user selection.
 #[tokio::test]
 async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium() {
@@ -230,7 +427,9 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
         Case::Unique,
         Case::Ambiguous,
         Case::Preferred,
+        Case::Mediated,
         Case::ChallengedInventory,
+        Case::ProtectedOrder,
         Case::Legacy,
         Case::LegacyPreferred,
         Case::CardlessApp,
@@ -248,7 +447,15 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
                 system_id: None,
             },
         );
-        if case.preferred() {
+        if case == Case::Mediated {
+            client
+                .set_authorization(
+                    Authorization::default()
+                        .with_medium_selector(Box::new(Chooser(peer.calls.clone())))
+                        .with_handler(Box::new(Decline)),
+                )
+                .expect("configure chooser and approval");
+        } else if case.preferred() {
             client
                 .set_authorization(
                     Authorization::default().with_medium(Secret::new("Tablet".into())),
@@ -274,14 +481,16 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
                 Case::Unique | Case::Preferred | Case::LegacyPreferred | Case::CardlessApp,
                 Error::Authorization(AuthError::HandlerUnavailable),
             ) => (),
-            (Case::ChallengedInventory, Error::Authorization(AuthError::Unexpected(_))) => (),
+            (Case::Mediated, Error::Authorization(AuthError::Cancelled)) => (),
+            (Case::ChallengedInventory, Error::Authorization(AuthError::Unexpected(_)))
+            | (Case::ProtectedOrder, Error::Authorization(AuthError::Unsupported(_))) => (),
             (_, other) => panic!("unexpected login error: {other:?}"),
         }
         assert!(matches!(client.close().await, Err(Error::State)));
         assert_eq!(
             peer.calls.load(Ordering::Relaxed),
             match case {
-                Case::ChallengedInventory => 3,
+                Case::ChallengedInventory | Case::ProtectedOrder => 3,
                 Case::Ambiguous => 4,
                 Case::LegacyPreferred | Case::CardlessApp => 6,
                 _ => 5,

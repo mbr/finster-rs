@@ -15,6 +15,18 @@ use crate::{
     wire::ParsedSegment,
 };
 
+/// Recognizes bank parameters bound to the processing-preparation request.
+/// Association and bilateral job parameters remain opaque.
+pub(crate) fn is_bpd_parameter(seg: &ParsedSegment, settings_reference: u16) -> bool {
+    let name = seg.seg_type();
+    // The parser already checked the reserved initial and wire alphabet.
+    seg.reference() == Some(settings_reference)
+        && (matches!(name, "HIBPA" | "HIKOM" | "HISHV" | "HIKPV")
+            || (name.as_bytes().get(1) == Some(&b'I')
+                && name.ends_with('S')
+                && name.chars().count() == 6))
+}
+
 /// Opaque handle valid only within the snapshot that enumerated the account.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub struct AccountId {
@@ -119,7 +131,7 @@ impl Capabilities {
         };
         for seg in segments {
             let name = seg.seg_type();
-            let is_job = name.starts_with("HI") && name.ends_with('S') && name.len() == 6;
+            let is_job = name.starts_with("HI") && name.ends_with('S') && name.chars().count() == 6;
             if (is_job || matches!(name, "HIBPA" | "HIUPA" | "HIUPD"))
                 && seg.reference() != Some(vvb)
             {

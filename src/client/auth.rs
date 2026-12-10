@@ -1,12 +1,15 @@
 //! Single-authorization, same-dialog PIN/TAN process variant 2 (Security PIN/TAN B.4.2).
 //!
 //! [`integration::Authorization`] pins the security function for a dialog.
+//! A [`integration::MediumSelector`] can choose a device during the same login;
+//! only a [`integration::ChallengeHandler`] can authorize its challenge.
 //! Interactive methods require a single numeric or ASCII alphanumeric TAN;
-//! decoupled methods require explicitly advertised automatic polling. The
+//! decoupled methods require a manual confirmation for each status query
+//! unless the bank explicitly permits automated polling. The
 //! client honors the bank's delays and caps status queries at the lesser of
 //! the bank's limit (if finite) and 20. The order itself is never retried.
 //!
-//! Hash-first, multi-signature, cross-dialog, manual-only and push flows are
+//! Hash-first, multi-signature, cross-dialog and push flows are
 //! not implemented. SMS billing account selection and bidirectional reader
 //! answers are also unsupported. A bank correction
 //! or other unhandled warning cannot be accepted by supplying a TAN.
@@ -87,8 +90,17 @@ pub enum AuthError {
 enum Mode {
     /// TAN format and maximum length advertised by the bank.
     Interactive { numeric: bool, length: usize },
-    /// Automatic polling with a finite bank and client budget.
-    Decoupled { limit: u16, first: u16, retry: u16 },
+    /// Status queries with bank delays and a finite bank and client budget.
+    Decoupled {
+        /// Whether the bank explicitly permits timed queries.
+        automated: bool,
+        /// Maximum queries per authorization.
+        limit: u16,
+        /// Minimum delay before the first query in seconds.
+        first: u16,
+        /// Minimum delay before subsequent queries in seconds.
+        retry: u16,
+    },
 }
 
 /// Tracks one original order and at most one bank order reference.
@@ -143,8 +155,11 @@ impl AuthFlow {
             ));
         }
         let mode = match (method.scheme.as_deref(), &method.input, &method.polling) {
-            (Some("Decoupled"), None, Some(p)) if version == 7 && p.automated == Some(true) => {
+            (Some("Decoupled"), None, Some(p)) if version == 7 => {
                 Mode::Decoupled {
+                    // HITANS field 25 governs manual *early* confirmation during
+                    // automated polling, not a customer's ordinary status query.
+                    automated: p.automated == Some(true),
                     limit: if p.limit == 0 { 20 } else { p.limit.min(20) },
                     first: p.initial_delay,
                     retry: p.retry_delay,
@@ -152,7 +167,7 @@ impl AuthFlow {
             }
             (Some("Decoupled" | "DecoupledPush"), _, _) => {
                 return Err(AuthError::Unsupported(
-                    "requires explicitly permitted automatic status queries",
+                    "requires HKTAN 7 Decoupled status queries",
                 ));
             }
             (_, Some(t), None) if matches!(t.format, 1 | 2) && t.length > 0 => Mode::Interactive {
@@ -164,18 +179,19 @@ impl AuthFlow {
         Ok(mode)
     }
 
-    /// Binds the negotiated mode and required medium before starting an order.
+    /// Binds the negotiated mode and permitted designation before starting an order.
     fn new(
         version: u16,
         method: &Method,
         medium: Option<Secret<String>>,
     ) -> Result<Self, AuthError> {
         let mode = Self::validate_method(version, method)?;
-        let medium = if needs_medium(method) {
-            Some(medium.ok_or(AuthError::Unexpected("missing required TAN medium"))?)
-        } else {
-            None
-        };
+        if needs_medium(method) && medium.is_none() {
+            return Err(AuthError::Unexpected("missing required TAN medium"));
+        }
+        if method.medium_name == 0 && medium.is_some() {
+            return Err(AuthError::Unexpected("TAN medium designation forbidden"));
+        }
         Ok(Self {
             version,
             mode,
@@ -274,6 +290,18 @@ impl AuthFlow {
             .as_ref()
             .ok_or(AuthError::Unexpected("missing order reference"))?;
         let text = details.challenge.as_ref().map(|s| s.reveal().as_str());
+        // An exempt inventory probe uses a filler designation, not a device.
+        if !codes.exempt
+            && let Some(reported) = &details.medium
+        {
+            match &self.medium {
+                Some(selected) if selected != reported => {
+                    return Err(AuthError::Unexpected("changed TAN medium"));
+                }
+                None => self.medium = Some(reported.clone()),
+                _ => {}
+            }
+        }
         if let Some(expected) = &self.reference {
             if expected != reference {
                 return Err(AuthError::Unexpected("changed order reference"));
@@ -345,6 +373,26 @@ impl AuthFlow {
 type Continuation = (AuthFlow, u16, Option<Secret<String>>);
 
 impl Pending {
+    /// Obtains permission for exactly this continuation. Legacy handlers that
+    /// allow automated polling cannot accidentally authorize a manual query.
+    pub(super) async fn answer(
+        &self,
+        handler: &mut dyn integration::ChallengeHandler,
+    ) -> Result<Option<Secret<String>>, AuthError> {
+        if matches!(
+            self.flow.mode,
+            Mode::Decoupled {
+                automated: false,
+                ..
+            }
+        ) {
+            handler.confirm_status(self.details()).await?;
+            Ok(None)
+        } else {
+            handler.challenge(self.details(), self.decoupled()).await
+        }
+    }
+
     /// Returns protected display data without rendering bank-provided markup.
     pub(super) fn details(&self) -> &ChallengeDetails {
         &self.details

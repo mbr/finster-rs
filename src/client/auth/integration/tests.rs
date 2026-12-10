@@ -7,7 +7,7 @@ use std::{
 
 use sec::Secret;
 
-use super::{Authorization, ChallengeAnswer, ChallengeHandler};
+use super::{Authorization, ChallengeAnswer, ChallengeHandler, MediumAnswer, MediumSelector};
 use crate::{
     client::{Client, Error, auth::AuthError, capabilities::Capabilities},
     dialog::DialogConfig,
@@ -16,6 +16,36 @@ use crate::{
     segments::hk::Hkccs1,
     transport::Transport,
 };
+
+/// Returns the index supplied by a synthetic user interface.
+struct Pick(usize);
+
+impl MediumSelector for Pick {
+    fn select_medium<'a>(&'a mut self, _: &'a [Secret<String>]) -> MediumAnswer<'a> {
+        Box::pin(async { Ok(self.0) })
+    }
+}
+
+/// A chooser cannot authorize an unknown index, an ambiguous wire name or a
+/// substitution for an unavailable configured device.
+#[tokio::test]
+async fn selector_cannot_override_inventory_constraints() {
+    let names = ["Tablet", "Phone", "Tablet"].map(|s| Secret::new(s.to_owned()));
+    for i in [3, 0, 2] {
+        let mut auth = Authorization::default().with_medium_selector(Box::new(Pick(i)));
+        assert!(matches!(
+            auth.choose_medium(&names, false).await,
+            Err(AuthError::MediumSelectionRequired { .. })
+        ));
+    }
+    let mut auth = Authorization::default()
+        .with_medium_selector(Box::new(Pick(1)))
+        .with_medium(Secret::new("Missing".into()));
+    assert!(matches!(
+        auth.choose_medium(&names, false).await,
+        Err(AuthError::MediumSelectionRequired { .. })
+    ));
+}
 
 /// Snapshot from a synthetic login advertising a numeric TAN method.
 const PARAMETERS: &str = concat!(

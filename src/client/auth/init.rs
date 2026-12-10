@@ -6,8 +6,12 @@ mod tests;
 
 use super::{AuthError, AuthOutcome, check_unchallenged};
 use crate::{
-    client::{Client, Error, capabilities::Capabilities, session::Submission},
-    dialog::{MessageBuilder, init::InitRequest},
+    client::{
+        Client, Error,
+        capabilities::{Capabilities, is_bpd_parameter},
+        session::{Submission, check_feedback},
+    },
+    dialog::{MessageBuilder, Responses, init::InitRequest},
     segments::hi::{Hirmg2, Hirms2},
     transport::Transport,
     wire::ParsedSegment,
@@ -15,15 +19,18 @@ use crate::{
 
 /// Returns whether the bank terminated the permission-only dialog. Never treats
 /// a rejected PIN or a partial authentication as permission to try again.
-fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
+fn discovery_closed(
+    segments: &[ParsedSegment],
+    settings_reference: u16,
+) -> Result<bool, AuthError> {
     let mut closed = false;
     let mut acknowledged = false;
     for seg in segments {
         let entries = match seg.seg_type() {
             "HIRMG" => seg.decode_as::<Hirmg2>().map(|r| r.entries),
             "HIRMS" => seg.decode_as::<Hirms2>().map(|r| r.entries),
-            "HNSHK" | "HNSHA" | "HIBPA" | "HIKOM" => continue,
-            name if name.starts_with("HI") && name.ends_with('S') && name.len() == 6 => continue,
+            "HNSHK" | "HNSHA" => continue,
+            _ if is_bpd_parameter(seg, settings_reference) => continue,
             _ => {
                 return Err(AuthError::Unexpected(
                     "unexpected data in permission discovery",
@@ -34,10 +41,11 @@ fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
         for entry in entries {
             match entry.message.code() {
                 "0010" | "0020" => acknowledged = true,
-                "3050" | "3060" | "3075" => (),
-                "0940" | "1040" | "1041" if matches!(seg.reference(), None | Some(4)) => (),
-                "3920" if seg.seg_type() == "HIRMS" && seg.reference() == Some(4) => (),
-                "9800" | "9955" => closed = true,
+                "3050" | "0940" | "1040" | "1041"
+                    if seg.reference().is_none_or(|r| r == settings_reference) => {}
+                "3060" | "3075" if seg.reference().is_none() => (),
+                "3920" if seg.reference() == Some(settings_reference) => (),
+                "9800" | "9955" if seg.reference().is_none() => closed = true,
                 code if code.starts_with('9') => {
                     return Err(AuthError::Feedback(code.parse().map_err(|_| {
                         AuthError::Unexpected("malformed discovery rejection")
@@ -57,35 +65,81 @@ fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
     Ok(closed)
 }
 
+/// Requires a positive, unchallenged acknowledgment of one-step identification.
+fn check_one_step_login(reply: &Responses, settings_reference: u16) -> Result<(), Error> {
+    check_unchallenged(reply.raw())?;
+    if !reply.feedback().any(|(r, c)| {
+        r.is_none_or(|r| r == 3 || r == settings_reference)
+            && matches!(c.message.code(), "0010" | "0020")
+    }) {
+        return Err(AuthError::Unexpected("missing initialization acknowledgment").into());
+    }
+    Ok(())
+}
+
 impl<T: Transport> Client<T> {
     /// Queries user-specific functions without syncing a system ID, requesting
     /// a business order, or promoting a permission-only dialog to active.
-    pub(crate) async fn discover_init(&mut self, req: &InitRequest) -> Result<(), Error> {
-        let Some(function) = self.auth.requested_function() else {
-            return Ok(());
-        };
+    /// Returns a completed one-step login if the bank used this identification
+    /// for login instead of advertising two-step procedures.
+    pub(crate) async fn discover_init(
+        &mut self,
+        req: &InitRequest,
+    ) -> Result<Option<Capabilities>, Error> {
         let (builder, settings_reference) = self.dialog.identification_builder(req, 0)?;
         let reply = self.probe(builder, "999", &[3, settings_reference]).await?;
-        let closed = discovery_closed(reply.raw())?;
-        let caps = Capabilities::from_init(reply.raw())?;
+        let caps = Capabilities::from_init_for(reply.raw(), settings_reference)?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
+        if self.auth.requested_function().is_none()
+            && caps.allowed_functions().is_none_or(|fs| fs == [999])
+            && reply.raw().iter().any(|s| s.seg_type() == "HIUPA")
+        {
+            check_feedback(&reply)?;
+            check_one_step_login(&reply, settings_reference)?;
+            if reply
+                .feedback()
+                .any(|(_, c)| matches!(c.message.code(), "0100" | "3040"))
+                || reply.raw().iter().any(|s| {
+                    !matches!(
+                        s.seg_type(),
+                        "HIRMG" | "HIRMS" | "HIUPA" | "HIUPD" | "HIKIM" | "HNSHK" | "HNSHA"
+                    ) && !is_bpd_parameter(s, settings_reference)
+                })
+            {
+                return Err(AuthError::Unexpected(
+                    "incomplete or unexpected one-step login response",
+                )
+                .into());
+            }
+            return Ok(Some(caps));
+        }
+        let closed = discovery_closed(reply.raw(), settings_reference)?;
+        let allowed = caps.allowed_functions().ok_or(AuthError::NoMethod)?;
         if !closed {
             self.finish_dialog_with("999").await?;
         }
-        if !caps
-            .allowed_functions()
-            .is_some_and(|fs| fs.contains(&function))
+        if allowed == [999]
+            || self
+                .auth
+                .requested_function()
+                .is_some_and(|f| !allowed.contains(&f))
         {
             return Err(AuthError::NoMethod.into());
         }
         self.dialog.restart();
-        if caps.has_bpd() {
-            self.auth.prepare(&caps, &caps)?;
+        let bank;
+        let parameters = if caps.has_bpd() {
+            &caps
         } else {
-            let bank = self.anonymous_bpd(req).await?;
-            self.auth.prepare(&bank, &caps)?;
+            bank = self.anonymous_bpd(req).await?;
+            &bank
+        };
+        self.auth.select_discovered(parameters, &caps)?;
+        if self.auth.requested_function().is_none() {
+            // Never repeat the same 999 identification after a permission probe.
+            return Err(AuthError::NoMethod.into());
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Emits one identification message. Any further message contains only
@@ -121,14 +175,7 @@ impl<T: Transport> Client<T> {
                 return Err(AuthError::Unexpected("incomplete initialization response").into());
             }
             let Some((current, n)) = flow.take() else {
-                check_unchallenged(reply.raw())?;
-                if !reply.feedback().any(|(r, c)| {
-                    matches!(r, None | Some(3 | 4)) && matches!(c.message.code(), "0010" | "0020")
-                }) {
-                    return Err(
-                        AuthError::Unexpected("missing initialization acknowledgment").into(),
-                    );
-                }
+                check_one_step_login(&reply, settings_reference)?;
                 break;
             };
             let outcome = if sync.is_none() {
@@ -149,11 +196,7 @@ impl<T: Transport> Client<T> {
                 return Err(AuthError::Unexpected("initialization data before approval").into());
             }
             self.auth.ingest(&Capabilities::from_init(reply.raw())?)?;
-            let tan = self
-                .auth
-                .handler()?
-                .challenge(pending.details(), pending.decoupled())
-                .await?;
+            let tan = pending.answer(self.auth.handler()?).await?;
             let delay = pending.delay();
             let mut next = MessageBuilder::new();
             let (resumed, next_n, credential) = pending.resume(&mut next, tan)?;

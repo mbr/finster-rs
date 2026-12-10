@@ -63,6 +63,10 @@ impl<T: Transport> Client<T> {
     }
 
     /// Opens a dialog, synchronizing the customer system first if needed.
+    ///
+    /// With a cached ID, the default sends a direct one-step login. Configuring
+    /// a challenge handler or device choice requests method discovery before
+    /// that login is signed. A rejected login is never retried.
     pub async fn login(&mut self) -> Result<(), Error> {
         self.login_with(&InitRequest::new()).await
     }
@@ -73,9 +77,16 @@ impl<T: Transport> Client<T> {
             return Err(Error::State);
         }
         tracing::debug!("Starting FinTS login");
-        self.discover_init(req).await?;
         let sync = self.dialog.system_id().is_none();
-        let mut caps = self.authorized_login(req, 0).await?;
+        let login = if self.auth.needs_permission_probe(!sync) {
+            self.discover_init(req).await?
+        } else {
+            None
+        };
+        let mut caps = match login {
+            Some(one_step) => one_step,
+            None => self.authorized_login(req, 0).await?,
+        };
         if sync {
             let sync_dialog = self.dialog.id().to_owned();
             self.finish_dialog().await?;
@@ -253,7 +264,7 @@ impl<T: Transport> Client<T> {
 }
 
 /// Classifies unambiguous bank denials by code and scope, never by prose.
-fn check_feedback(response: &Responses) -> Result<(), Error> {
+pub(super) fn check_feedback(response: &Responses) -> Result<(), Error> {
     let mut denied = false;
     let mut unsupported = false;
     let mut failed = false;

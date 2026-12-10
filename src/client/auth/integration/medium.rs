@@ -11,7 +11,7 @@ use crate::{
     client::{
         Client, Error,
         auth::{AuthError, AuthFlow, AuthOutcome, check_unchallenged, needs_medium},
-        capabilities::Capabilities,
+        capabilities::{Capabilities, is_bpd_parameter},
         session::Submission,
     },
     dialog::init::InitRequest,
@@ -24,7 +24,8 @@ use crate::{
 impl Authorization {
     /// Requests a particular TAN medium by its exact inventory name.
     ///
-    /// After [`AuthError::MediumSelectionRequired`], configure a new client
+    /// Applies to methods requiring or permitting a designation, not to methods
+    /// forbidding one. After [`AuthError::MediumSelectionRequired`], configure a new client
     /// with the user's choice. The name is checked against the new inventory;
     /// it does not authorize a TAN submission or a decoupled status query.
     pub fn with_medium(mut self, name: Secret<String>) -> Self {
@@ -72,23 +73,17 @@ fn inventory_init_segments(segments: &[ParsedSegment], settings_reference: u16) 
         let name = s.seg_type();
         match name {
             "HIRMG" | "HIRMS" | "HITAN" | "HITAB" | "HNSHK" | "HNSHA" => true,
-            _ if s.reference() != Some(settings_reference) => false,
-            "HIBPA" | "HIKOM" => true,
-            _ => match name.as_bytes() {
-                [b'H', b'I', _, _, _, b'S'] => true,
-                // Formals D.6: leave association and bilateral job parameters opaque.
-                [b'B' | b'D' | b'G' | b'V' | b'X', b'I', _, _, _, b'S'] => {
-                    if skipped.insert(name) {
-                        tracing::debug!(
-                            segment = name,
-                            version = s.version(),
-                            "Ignoring extension parameters during TAN device discovery"
-                        );
-                    }
-                    true
+            _ if is_bpd_parameter(s, settings_reference) => {
+                if !name.starts_with('H') && skipped.insert(name) {
+                    tracing::debug!(
+                        segment = name,
+                        version = s.version(),
+                        "Ignoring extension parameters during TAN device discovery"
+                    );
                 }
-                _ => false,
-            },
+                true
+            }
+            _ => false,
         }
     })
 }
@@ -106,48 +101,48 @@ fn eligible(entry: &Medium, method: &Method) -> bool {
         }
 }
 
-/// Selects by exact name, never by inventory ordering.
-fn choose(
-    version: u16,
-    entries: Vec<Medium>,
-    method: &Method,
-    preferred: Option<&Secret<String>>,
-) -> Result<Secret<String>, AuthError> {
-    let mut uncertain = false;
-    let mut candidates: Vec<_> = entries
-        .into_iter()
-        .filter_map(|entry| {
-            let named = eligible(&entry, method);
+/// Names eligible for selection, without exposing other inventory fields.
+#[derive(Default)]
+struct Candidates {
+    /// Bank designations, preserving duplicates for ambiguity checks.
+    names: Vec<Secret<String>>,
+    /// Entries attributable only by the cardless app compatibility rule.
+    cardless: Vec<bool>,
+    /// The inventory does not identify a method for every candidate.
+    uncertain: bool,
+}
+
+impl Candidates {
+    /// Keeps only active, named devices usable without activation or rollover.
+    fn from_inventory(version: u16, entries: Vec<Medium>, method: &Method) -> Self {
+        let mut candidates = Self::default();
+        for entry in entries {
             // HITAB4 admits class A but lacks the bilateral function slot.
             let unspecified = version == 4 && entry.status == 1 && entry.class == 'A';
-            let name = entry.name.filter(|s| !s.reveal().trim().is_empty())?;
-            if !named && !unspecified {
-                return None;
+            if !unspecified && !eligible(&entry, method) {
+                continue;
             }
-            uncertain |= unspecified;
-            let cardless_generator = entry.class == 'G' && entry.card_number.is_none();
-            Some((name, cardless_generator))
-        })
-        .collect();
-    let mut matching = candidates
-        .iter()
-        .enumerate()
-        .filter(|(_, (name, _))| preferred.is_none_or(|p| p == name));
-    if let Some((i, _)) = matching.next()
-        && matching.next().is_none()
-        && (!uncertain || preferred.is_some())
-    {
-        let (name, cardless_generator) = candidates.swap_remove(i);
-        if cardless_generator {
+            if let Some(name) = entry.name.filter(|s| !s.reveal().trim().is_empty()) {
+                candidates.names.push(name);
+                candidates
+                    .cardless
+                    .push(entry.class == 'G' && entry.card_number.is_none());
+                candidates.uncertain |= unspecified;
+            }
+        }
+        candidates
+    }
+
+    /// Obtains a verified selection from a closed discovery dialog.
+    async fn select(mut self, auth: &mut Authorization) -> Result<Secret<String>, AuthError> {
+        let i = auth.choose_medium(&self.names, self.uncertain).await?;
+        if self.cardless[i] {
             tracing::warn!(
                 "Selected a cardless HITAB:4 class G entry for Decoupled authentication by compatibility rule; the inventory does not declare this method binding"
             );
         }
-        return Ok(name);
+        Ok(self.names.swap_remove(i))
     }
-    Err(AuthError::MediumSelectionRequired {
-        candidates: candidates.into_iter().map(|(name, _)| name).collect(),
-    })
 }
 
 impl<T: Transport> Client<T> {
@@ -165,7 +160,8 @@ impl<T: Transport> Client<T> {
         else {
             return Ok(None);
         };
-        if !needs_medium(method) || self.auth.medium.is_some() {
+        let preferred = method.medium_name != 0 && self.auth.preferred_medium.is_some();
+        if self.auth.medium.is_some() || !(needs_medium(method) || preferred) {
             return Ok(None);
         }
         if method.initialization != 0 {
@@ -220,24 +216,52 @@ impl<T: Transport> Client<T> {
             .as_ref()
             .and_then(|s| s.selected.as_ref())
             .ok_or(AuthError::NoMethod)?;
-        let selected = choose(
-            version,
-            entries,
-            method,
-            self.auth.preferred_medium.as_ref(),
-        );
+        let candidates = Candidates::from_inventory(version, entries, method);
         let closed = self.dialog.id().to_owned();
         self.finish_dialog_with(&function).await?;
         self.dialog.restart();
-        self.auth.medium = Some(selected?);
+        self.auth.medium = Some(candidates.select(&mut self.auth).await?);
         Ok(Some(closed))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::inventory_init_segments;
-    use crate::parse_message;
+    use super::{Candidates, inventory, inventory_init_segments};
+    use crate::{parse_message, segments::hi::Hitans6};
+
+    /// Maps standard generator and mobile classes independently of wire order.
+    #[test]
+    fn standard_media_match_the_advertised_scheme() {
+        let wire = b"HITAB:5:2:3+0+M:1:::::::::::Phone+G:1:CARD:01:::::::::Reader'";
+        let list = parse_message(wire).expect("version two inventory");
+        for (scheme, expected) in [("mobileTAN:", "Phone"), ("HHD:1.4", "Reader")] {
+            let params = format!(
+                "HITANS:3:6:2+1+1+1+N:N:0:921:2:ID:{scheme}:Name:6:1:Label:80:N:4:N:0:0:N:N:00:2:N:9'"
+            );
+            let method = parse_message(params.as_bytes()).expect("parameters")[0]
+                .decode_as::<Hitans6>()
+                .expect("method")
+                .methods
+                .remove(0);
+            let (version, entries) = inventory(&list, 3, Some(2)).expect("inventory");
+            let choices = Candidates::from_inventory(version, entries, &method);
+            assert_eq!(choices.names.len(), 1);
+            assert_eq!(choices.names[0].reveal(), expected);
+            assert!(!choices.uncertain);
+        }
+    }
+
+    /// Neither the probe nor an explicit order accepts an unrelated inventory.
+    #[test]
+    fn inventory_binds_version_and_reference() {
+        let wire = b"HITAB:5:4:3+0'";
+        let one = parse_message(wire).expect("inventory");
+        assert!(inventory(&one, 5, None).is_err());
+        assert!(inventory(&one, 3, Some(5)).is_err());
+        let duplicate = parse_message(&[wire.as_slice(), wire].concat()).expect("inventories");
+        assert!(inventory(&duplicate, 3, None).is_err());
+    }
 
     /// An extension is inert only as a parameter of the settings request.
     #[test]
@@ -247,5 +271,9 @@ mod tests {
         assert!(!inventory_init_segments(&settings, 4));
         let unrelated = parse_message(b"XITST:9:1:6+opaque'").expect("non-parameter");
         assert!(!inventory_init_segments(&unrelated, 6));
+        for wire in [b"HISYN:9:4:6+system'".as_slice(), b"HIUPD:9:6:6+account'"] {
+            let personal = parse_message(wire).expect("unsolicited personal data");
+            assert!(!inventory_init_segments(&personal, 6));
+        }
     }
 }

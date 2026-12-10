@@ -10,7 +10,7 @@ use sec::Secret;
 use super::discovery_closed;
 use crate::{
     client::{
-        Client,
+        Client, Error,
         auth::integration::{Authorization, ChallengeAnswer, ChallengeHandler},
     },
     dialog::DialogConfig,
@@ -25,24 +25,28 @@ use crate::{
 fn permission_probe_rejects_mixed_failures_and_personal_data() {
     let permitted = "HIRMG:2:2+9800::Ended'HIRMS:3:2:4+3920::Allowed:900'";
     assert!(
-        discovery_closed(&parse_message(permitted.as_bytes()).expect("feedback"))
+        discovery_closed(&parse_message(permitted.as_bytes()).expect("feedback"), 4)
             .expect("discovery abort")
     );
     for (status, accepted) in [("0020::OK+1040::New BPD", true), ("1040::New BPD", false)] {
         let wire = format!("HIRMG:2:2+{status}'HIRMS:3:2:4+3920::Allowed:900'");
         assert_eq!(
-            discovery_closed(&parse_message(wire.as_bytes()).expect("feedback")).is_ok(),
+            discovery_closed(&parse_message(wire.as_bytes()).expect("feedback"), 4).is_ok(),
             accepted
         );
     }
     for unexpected in [
         "HIRMS:4:2:3+9942::Bad PIN'",
+        "HIRMS:4:2:3+9800::Ended'",
+        "HIRMS:4:2:3+1040::New BPD'",
+        "XITSTS:4:1:3+opaque'",
+        "HIKOM:4:4:3+wrong'",
         "HIUPD:4:6:4+data'",
         "HITAN:4:7:3+4++reference+Challenge'",
         "HIRMS:4:2:3+0030::Approve'",
     ] {
         let wire = format!("{permitted}{unexpected}");
-        assert!(discovery_closed(&parse_message(wire.as_bytes()).expect("segments")).is_err());
+        assert!(discovery_closed(&parse_message(wire.as_bytes()).expect("segments"), 4).is_err());
     }
 }
 
@@ -143,13 +147,77 @@ impl Transport for Peer {
             trailer.de(2, 1),
             (call == 3).then_some(b"123456".as_slice())
         );
-        let last = body.matches('\'').count() + 2;
-        let profile = if function == "999" { 1 } else { 2 };
-        let tail = format!(
-            "+300+{reply_id}+{number}+{reply_id}:{number}'HNVSK:998:3+PIN:{profile}+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{last}:1+{number}'",
-            body.len()
+        Ok(response(
+            reply_id,
+            number,
+            if function == "999" { 1 } else { 2 },
+            body,
+        ))
+    }
+}
+
+/// Frames a synthetic reply independently of the dialog encoder.
+fn response(reply_id: &str, number: usize, profile: u8, body: &str) -> Vec<u8> {
+    let last = body.matches('\'').count() + 2;
+    let tail = format!(
+        "+300+{reply_id}+{number}+{reply_id}:{number}'HNVSK:998:3+PIN:{profile}+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{last}:1+{number}'",
+        body.len()
+    );
+    format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes()
+}
+
+/// Allows exactly one identification with the caller's cached ID.
+struct Once(&'static str, AtomicUsize);
+
+impl Transport for Once {
+    type Error = Infallible;
+    async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Infallible> {
+        assert_eq!(self.1.fetch_add(1, Ordering::SeqCst), 0);
+        let outer = parse_message(bytes).expect("frame");
+        let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("payload");
+        assert!(
+            inner
+                .iter()
+                .map(|s| s.seg_type())
+                .eq(["HNSHK", "HKIDN", "HKVVB", "HNSHA"])
         );
-        Ok(format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes())
+        assert_eq!(inner[0].de(1, 0), Some(b"999".as_slice()));
+        assert_eq!(inner[1].de(2, 0), Some(b"owned".as_slice()));
+        Ok(response("login", 1, 1, self.0))
+    }
+}
+
+/// Opting into automatic discovery does not replay a successful or failed login.
+#[tokio::test]
+async fn cached_pin_login_requires_positive_personalized_reply() {
+    for (body, accepted) in [
+        ("HIRMG:2:2+0020::OK'HIUPA:3:4:4+12345+4+0'", true),
+        (
+            "HIRMG:2:2+0020::OK'HIRMS:3:2:4+3920::Allowed:999'HIUPA:4:4:4+12345+4+0'",
+            true,
+        ),
+        ("HIRMG:2:2+0020::OK'", false),
+        (
+            "HIRMG:2:2+9800::Ended'HIRMS:3:2:3+9942::Bad PIN'HIRMS:4:2:4+3920::Allowed:921'",
+            false,
+        ),
+    ] {
+        let config = DialogConfig {
+            bank_code: "10020030".into(),
+            user_id: "12345".into(),
+            pin: Secret::new("test".into()),
+            system_id: Some("owned".into()),
+        };
+        let mut client = Client::new(Once(body, AtomicUsize::default()), config);
+        client
+            .set_authorization(Authorization::default().with_handler(Box::new(Approve)))
+            .expect("new client");
+        assert_eq!(client.login().await.is_ok(), accepted);
+        if accepted {
+            assert_eq!(client.capabilities().upd_version(), 4);
+        }
+        assert!(matches!(client.login().await, Err(Error::State)));
+        assert_eq!(client.transport.1.load(Ordering::SeqCst), 1);
     }
 }
 

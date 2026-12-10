@@ -29,6 +29,20 @@ use crate::{
 pub type ChallengeAnswer<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Secret<String>>, AuthError>> + Send + 'a>>;
 
+/// Returns the index of the chosen device in the offered inventory.
+pub type MediumAnswer<'a> = Pin<Box<dyn Future<Output = Result<usize, AuthError>> + Send + 'a>>;
+
+/// Chooses a TAN device when discovery cannot establish a unique match.
+pub trait MediumSelector: Send + Sync {
+    /// Presents bank-supplied names as inert text, without logging them.
+    /// Return a zero-based index or [`AuthError::Cancelled`] to stop login.
+    /// Choosing a device does not approve any challenge.
+    fn select_medium<'a>(&'a mut self, candidates: &'a [Secret<String>]) -> MediumAnswer<'a>;
+}
+
+/// Confirms a single manual status query without accepting a TAN.
+pub type StatusConfirmation<'a> = Pin<Box<dyn Future<Output = Result<(), AuthError>> + Send + 'a>>;
+
 /// Requests approval for an order without owning the client or its credentials.
 pub trait ChallengeHandler: Send + Sync {
     /// Presents the bank's challenge text and any binary challenge media so the
@@ -44,6 +58,14 @@ pub trait ChallengeHandler: Send + Sync {
         details: &'a ChallengeDetails,
         decoupled: bool,
     ) -> ChallengeAnswer<'a>;
+
+    /// Presents the bank's challenge under the same display rules as `challenge`.
+    /// Obtain fresh user confirmation of approval on the separate device before
+    /// returning `Ok(())`, even on retries without new challenge text. This
+    /// permits one status query only; only the bank can report completion.
+    fn confirm_status<'a>(&'a mut self, _details: &'a ChallengeDetails) -> StatusConfirmation<'a> {
+        Box::pin(async { Err(AuthError::HandlerUnavailable) })
+    }
 }
 
 /// Selects one security function for the entire dialog, including login.
@@ -55,6 +77,10 @@ pub struct Authorization {
     preferred_medium: Option<Secret<String>>,
     /// Verified name for the pinned function.
     medium: Option<Secret<String>>,
+    /// Application-owned device choice interface.
+    selector: Option<Box<dyn MediumSelector>>,
+    /// Application-owned display and approval interface.
+    handler: Option<Box<dyn ChallengeHandler>>,
 }
 
 /// Pins the chosen function so that continuations cannot switch methods.
@@ -63,8 +89,6 @@ struct TwoStep {
     function: u16,
     /// Method parameters verified against the initialization reply.
     selected: Option<(u16, Method)>,
-    /// Application-owned display and approval interface.
-    handler: Option<Box<dyn ChallengeHandler>>,
 }
 
 impl Authorization {
@@ -78,10 +102,54 @@ impl Authorization {
             two_step: Some(TwoStep {
                 function,
                 selected: None,
-                handler: Some(handler),
             }),
+            handler: Some(handler),
             ..Default::default()
         })
+    }
+
+    /// Installs a challenge handler. With automatic selection and a cached
+    /// system ID, this requests method discovery before signing a two-step login.
+    pub fn with_handler(mut self, handler: Box<dyn ChallengeHandler>) -> Self {
+        self.handler = Some(handler);
+        self
+    }
+
+    /// Installs a device chooser for use after the inventory dialog closes.
+    /// An exact configured name takes precedence over this chooser.
+    pub fn with_medium_selector(mut self, selector: Box<dyn MediumSelector>) -> Self {
+        self.selector = Some(selector);
+        self
+    }
+
+    /// Resolves an inventory index that identifies exactly one device by name.
+    async fn choose_medium(
+        &mut self,
+        names: &[Secret<String>],
+        uncertain: bool,
+    ) -> Result<usize, AuthError> {
+        let unresolved = || AuthError::MediumSelectionRequired {
+            candidates: names.to_vec(),
+        };
+        let i = if let Some(preferred) = &self.preferred_medium {
+            names
+                .iter()
+                .position(|name| name == preferred)
+                .ok_or_else(unresolved)?
+        } else if names.len() == 1 && !uncertain {
+            0
+        } else if !names.is_empty()
+            && let Some(selector) = &mut self.selector
+        {
+            selector.select_medium(names).await?
+        } else {
+            return Err(unresolved());
+        };
+        let chosen = names.get(i).ok_or_else(unresolved)?;
+        if names.iter().enumerate().any(|(j, n)| j != i && n == chosen) {
+            return Err(unresolved());
+        }
+        Ok(i)
     }
 
     /// Returns the requested two-step security function, if configured.
@@ -91,11 +159,7 @@ impl Authorization {
 
     /// Obtains the application's authorization interface for a challenge.
     pub(super) fn handler(&mut self) -> Result<&mut (dyn ChallengeHandler + '_), AuthError> {
-        let step = self
-            .two_step
-            .as_mut()
-            .ok_or(AuthError::HandlerUnavailable)?;
-        match step.handler.as_mut() {
+        match self.handler.as_mut() {
             Some(handler) => Ok(handler.as_mut()),
             None => Err(AuthError::HandlerUnavailable),
         }
@@ -126,24 +190,44 @@ impl Authorization {
         self.prepare(caps, caps)
     }
 
-    /// Pins the first supported user-permitted method after closing sync. A
-    /// method discovered this way has no authority to answer challenges.
+    /// Checks whether to probe for permissions instead of using a direct
+    /// one-step login or learning the available methods from synchronization.
+    pub(crate) fn needs_permission_probe(&self, cached_id: bool) -> bool {
+        self.two_step.is_some()
+            || (cached_id
+                && (self.handler.is_some()
+                    || self.selector.is_some()
+                    || self.preferred_medium.is_some()))
+    }
+
+    /// Pins the first supported user-permitted method after closing sync.
     pub(crate) fn after_sync(&mut self, caps: &Capabilities) -> Result<(), AuthError> {
         if self.two_step.is_some() {
             // Explicit bindings were verified on the signed sync reply.
             return Ok(());
         }
+        self.select_discovered(caps, caps)
+    }
+
+    /// Binds an explicit or automatic method to current BPD and user permissions.
+    pub(super) fn select_discovered(
+        &mut self,
+        bank: &Capabilities,
+        user: &Capabilities,
+    ) -> Result<(), AuthError> {
+        if self.two_step.is_some() {
+            return self.prepare(bank, user);
+        }
         let mut decode_error = None;
-        for &function in caps.allowed_functions().unwrap_or_default() {
+        for &function in user.allowed_functions().unwrap_or_default() {
             if function == 999 {
                 continue;
             }
-            match select(caps, function) {
+            match select(bank, function) {
                 Ok((version, method)) if method.initialization == 0 => {
                     self.two_step = Some(TwoStep {
                         function,
                         selected: Some((version, method)),
-                        handler: None,
                     });
                     return Ok(());
                 }
@@ -156,7 +240,7 @@ impl Authorization {
         if let Some(error) = decode_error {
             return Err(error);
         }
-        self.ingest(caps)
+        self.prepare(bank, user)
     }
 
     /// Combines the bank's method parameters with permissions discovered for
@@ -311,9 +395,7 @@ impl<T: Transport> Client<T> {
                         .into());
                     }
                     let handler = self.auth.handler()?;
-                    let tan = handler
-                        .challenge(pending.details(), pending.decoupled())
-                        .await?;
+                    let tan = pending.answer(handler).await?;
                     let delay = pending.delay();
                     let mut next = MessageBuilder::new();
                     let (resumed, n, credential) = pending.resume(&mut next, tan)?;

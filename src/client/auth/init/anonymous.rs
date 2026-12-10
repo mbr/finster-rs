@@ -1,7 +1,10 @@
 //! Fetches bank parameters in a distinct unsigned dialog (Formals C.5).
 
 use crate::{
-    client::{Client, Error, capabilities::Capabilities},
+    client::{
+        Client, Error,
+        capabilities::{Capabilities, is_bpd_parameter},
+    },
     dialog::{DialogError, init::InitRequest},
     field::{
         CountryCode,
@@ -103,14 +106,11 @@ fn reply(
             }
             _ if id.is_some() => return Err(Error::Protocol("unexpected anonymous close payload")),
             // Neither guest UPD nor its accounts may enter the caller's snapshot.
-            "HIUPA" | "HIUPD" | "HIKOM" | "HISHV" | "HIKPV" if seg.reference() == Some(3) => (),
+            "HIUPA" | "HIUPD" if seg.reference() == Some(3) => (),
             "HIKIM" => {
                 seg.decode_as::<Hikim2>()?;
             }
-            "HIBPA" => data.push(seg.clone()),
-            name if name.starts_with("HI") && name.ends_with('S') && name.len() == 6 => {
-                data.push(seg.clone())
-            }
+            _ if is_bpd_parameter(seg, 3) => data.push(seg.clone()),
             _ => {
                 return Err(Error::Protocol(
                     "unexpected anonymous initialization payload",
@@ -213,8 +213,8 @@ mod tests {
                     Ok(response(
                         "guest",
                         1,
-                        "HIRMG:2:2+0010::OK+1040::New parameters'HIBPA:3:3:3+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:3+9999999999+4+0'",
-                        5,
+                        "HIRMG:2:2+0010::OK+1040::New parameters'HIBPA:3:3:3+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:3+9999999999+4+0'XITSTS:5:1:3+opaque'",
+                        6,
                     ))
                 }
                 1 => {
@@ -263,6 +263,7 @@ mod tests {
             "HIRMS:3:2:3+3920::Allowed:900'",
             "HIRMS:3:2:4+0030::Challenge'",
             "HISYN:3:4:4+assigned'",
+            "XITSTS:3:1:4+opaque'",
         ] {
             let body = format!("HIRMG:2:2+0010::OK'{extra}");
             assert!(
