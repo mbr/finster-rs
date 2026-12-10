@@ -570,7 +570,7 @@ impl Dialog {
         self.handle_profile(data, 1)
     }
 
-    /// Checks the received PIN/TAN profile against the initiating signature.
+    /// Validates a bank response for the given request signature profile.
     pub(crate) fn handle_profile(
         &mut self,
         data: &[u8],
@@ -611,8 +611,11 @@ impl Dialog {
             let key = key
                 .decode_as::<Hnvsk3>()
                 .map_err(DialogError::InvalidContainer)?;
+            // PIN/TAN B.9.1 specifies PIN:2 for a two-step dialog, but some
+            // banks use PIN:1 on its plaintext reply container (B.9.8). This
+            // header does not select the request's signature or TAN mechanism.
             if key.profile.method != "PIN"
-                || key.profile.version != u32::from(profile)
+                || !matches!((profile, key.profile.version), (1, 1) | (2, 1 | 2))
                 || key.function != "998"
                 || key.compression != "0"
                 || outer_segments[2].seg_type() != Hnvsd1::TYPE

@@ -30,7 +30,14 @@ fn frame(body: &str, trailer: usize) -> Vec<u8> {
 
 /// Wraps response segments in a binary payload.
 fn wrapped(inner: &str) -> Vec<u8> {
-    let key = "HNVSK:998:3+PIN:1+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:12345678:tester:V:0:0+0'";
+    wrapped_with_security(inner, "PIN:1", "998", "0")
+}
+
+/// Builds a reply with independently selected bank envelope fields.
+fn wrapped_with_security(inner: &str, profile: &str, function: &str, compression: &str) -> Vec<u8> {
+    let key = format!(
+        "HNVSK:998:3+{profile}+{function}+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:12345678:tester:V:0:0+{compression}'"
+    );
     frame(
         &format!("{key}HNVSD:999:1+@{}@{inner}'", inner.len()),
         2 + inner.matches('\'').count(),
@@ -114,6 +121,37 @@ fn push_token_is_not_diagnostic_prose() {
     ] {
         assert!(!rendered.contains("private-password"));
         assert!(rendered.contains("3090"));
+    }
+}
+
+/// The plaintext bank wrapper need not mirror a two-step request's profile.
+#[test]
+fn two_step_accepts_both_pin_reply_profiles() {
+    for profile in ["PIN:1", "PIN:2"] {
+        let mut d = dialog(None);
+        let data = wrapped_with_security("HIRMG:2:2+0010::OK'", profile, "998", "0");
+        d.handle_profile(&data, 2).expect("plaintext PIN/TAN reply");
+        assert_eq!(d.sequencer.message_number, 2);
+    }
+}
+
+/// The two-step exception is directional and limited to plaintext PIN/TAN.
+#[test]
+fn rejects_incompatible_bank_envelopes_without_advancing() {
+    for (request, profile, function, compression) in [
+        (1, "PIN:2", "998", "0"),
+        (2, "PIN:3", "998", "0"),
+        (2, "RDH:1", "998", "0"),
+        (2, "PIN:1", "999", "0"),
+        (2, "PIN:1", "998", "1"),
+    ] {
+        let mut d = dialog(None);
+        let data = wrapped_with_security("HIRMG:2:2+0010::OK'", profile, function, compression);
+        assert!(matches!(
+            d.handle_profile(&data, request),
+            Err(DialogError::InconsistentFrame | DialogError::InvalidContainer(_))
+        ));
+        assert_initial(&d);
     }
 }
 
