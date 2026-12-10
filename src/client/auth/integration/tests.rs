@@ -24,6 +24,30 @@ const PARAMETERS: &str = concat!(
     "HIPINS:5:1:4+1+1+0+:::::HKCCS:J'"
 );
 
+/// An unusable advertisement cannot authorize its function or obscure a
+/// separately decodable, permitted method. Later replies cannot switch it.
+#[test]
+fn automatic_binding_needs_permission_and_supported_parameters() {
+    let caps = |wire: &str| {
+        Capabilities::from_init(&parse_message(wire.as_bytes()).expect("parameters"))
+            .expect("capabilities")
+    };
+    let wire = PARAMETERS.replace("Allowed:900", "Allowed:920:900");
+    let mut auth = Authorization::default();
+    auth.after_sync(&caps(&format!("{wire}HITANS:6:6:4+1'")))
+        .expect("permitted v7 binding");
+    assert_eq!(auth.requested_function(), Some(900));
+    assert!(matches!(
+        auth.ingest(&caps("HIRMS:4:2:4+3920::Allowed:920'")),
+        Err(AuthError::NoMethod)
+    ));
+    assert!(matches!(
+        Authorization::default()
+            .after_sync(&caps(&PARAMETERS.replace("Allowed:900", "Allowed:920"))),
+        Err(AuthError::NoMethod)
+    ));
+}
+
 /// Counts messages and verifies that the TAN is only in the second trailer.
 #[derive(Default)]
 struct Peer(AtomicUsize);

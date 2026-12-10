@@ -37,6 +37,8 @@ struct Peer {
     stale: bool,
     /// Replaces the first reply's inner message with bank feedback.
     rejection: Option<&'static str>,
+    /// Replaces the synchronization dialog's termination acknowledgment.
+    sync_end: Option<&'static str>,
     /// Suspends the first request after observing its bytes.
     hang: bool,
 }
@@ -77,6 +79,9 @@ impl Transport for Peer {
                 0 => self
                     .rejection
                     .unwrap_or("HIRMG:2:2+0010::OK'HISYN:3:4:5+customer-system'"),
+                1 => self
+                    .sync_end
+                    .unwrap_or("HIRMG:2:2+0010::OK'HIRMS:3:2:3+0100::Closed'"),
                 2 => "HIRMG:2:2+0010::OK'",
                 _ => "HIRMG:2:2+0100::Closed'",
             },
@@ -119,6 +124,39 @@ async fn sync_then_reinitialize_and_refuse_stale_close() {
         assert!(matches!(c.close().await, Err(Error::State)));
         assert!(matches!(c.login().await, Err(Error::State)));
         assert_eq!(c.transport.count.load(Ordering::Relaxed), 4);
+    }
+}
+
+/// Permission feedback cannot replace a bound system ID, and a close must
+/// acknowledge termination without returning any new data.
+#[tokio::test]
+async fn incomplete_sync_or_ambiguous_end_never_opens_a_business_dialog() {
+    for (rejection, sync_end, calls) in [
+        (
+            Some("HIRMG:2:2+0020::OK'HIRMS:3:2:4+3920::Allowed:920'"),
+            None,
+            1,
+        ),
+        (
+            None,
+            Some("HIRMG:2:2+0100::Ended'HISYN:3:4:3+unexpected'"),
+            2,
+        ),
+        (None, Some("HIRMG:2:2+0010::OK'"), 2),
+        (
+            None,
+            Some("HIRMG:2:2+0010::OK'HIRMS:3:2:4+0100::Closed'"),
+            2,
+        ),
+    ] {
+        let mut c = client(Peer {
+            rejection,
+            sync_end,
+            ..Peer::default()
+        });
+        assert!(c.login().await.is_err());
+        assert!(matches!(c.close().await, Err(Error::State)));
+        assert_eq!(c.transport.count.load(Ordering::Relaxed), calls);
     }
 }
 

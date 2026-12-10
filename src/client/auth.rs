@@ -7,8 +7,8 @@
 //! the bank's limit (if finite) and 20. The order itself is never retried.
 //!
 //! Hash-first, multi-signature, cross-dialog, manual-only and push flows are
-//! not implemented. Required medium selection, SMS billing account selection,
-//! and bidirectional reader answers are also unsupported. A bank correction
+//! not implemented. SMS billing account selection and bidirectional reader
+//! answers are also unsupported. A bank correction
 //! or other unhandled warning cannot be accepted by supplying a TAN.
 
 pub(super) mod init;
@@ -47,6 +47,12 @@ pub enum AuthError {
     /// No permitted method meets the job requirements.
     #[error("no permitted PIN/TAN method available")]
     NoMethod,
+    /// No unique matching active TAN medium could be selected.
+    #[error("a unique active TAN medium must be selected by the caller")]
+    MediumSelectionRequired {
+        /// Eligible names, kept out of diagnostic output.
+        candidates: Vec<Secret<String>>,
+    },
     /// A callback is needed to continue authorization.
     #[error("no authorization handler available")]
     HandlerUnavailable,
@@ -92,6 +98,8 @@ pub(super) struct AuthFlow {
     version: u16,
     /// Advertised credential requirements.
     mode: Mode,
+    /// Verified designation used only in the first HKTAN.
+    medium: Option<Secret<String>>,
     /// Bound reference after the initial response.
     reference: Option<Secret<String>>,
     /// Number of already submitted status queries.
@@ -113,23 +121,25 @@ pub(super) struct Pending {
     /// Validated process state.
     flow: AuthFlow,
     /// Bank-supplied challenge.
-    details: ChallengeDetails,
+    details: Box<ChallengeDetails>,
+}
+
+/// Tests the medium designation requirement for HKTAN process 4.
+fn needs_medium(method: &Method) -> bool {
+    method.medium_name == 2 && method.active_media.is_some_and(|n| n > 1)
 }
 
 impl AuthFlow {
     /// Selects the supported subset of one advertised method.
-    pub(super) fn new(version: u16, method: &Method) -> Result<Self, AuthError> {
+    fn validate_method(version: u16, method: &Method) -> Result<Mode, AuthError> {
         if !matches!(version, 6 | 7) || method.process != 2 {
             return Err(AuthError::Unsupported(
                 "requires variant 2 and HKTAN 6 or 7",
             ));
         }
-        if method.sms_account == 2
-            || (method.medium_name == 2 && !method.active_media.is_some_and(|n| n <= 1))
-            || method.hhd_answer
-        {
+        if method.sms_account == 2 || method.hhd_answer {
             return Err(AuthError::Unsupported(
-                "requires SMS billing account, named medium or reader answer",
+                "requires SMS billing account or reader answer",
             ));
         }
         let mode = match (method.scheme.as_deref(), &method.input, &method.polling) {
@@ -151,9 +161,25 @@ impl AuthFlow {
             },
             _ => return Err(AuthError::Unsupported("unknown TAN input requirements")),
         };
+        Ok(mode)
+    }
+
+    /// Binds the negotiated mode and required medium before starting an order.
+    fn new(
+        version: u16,
+        method: &Method,
+        medium: Option<Secret<String>>,
+    ) -> Result<Self, AuthError> {
+        let mode = Self::validate_method(version, method)?;
+        let medium = if needs_medium(method) {
+            Some(medium.ok_or(AuthError::Unexpected("missing required TAN medium"))?)
+        } else {
+            None
+        };
         Ok(Self {
             version,
             mode,
+            medium,
             reference: None,
             polls: 0,
         })
@@ -170,6 +196,7 @@ impl AuthFlow {
             Process::Start,
             OrderDetails {
                 order_type: Some(order_type.into()),
+                medium: self.medium.clone(),
                 ..Default::default()
             },
         )
@@ -191,16 +218,47 @@ impl AuthFlow {
 
     /// Checks the entire message before deciding whether to display anything or finish.
     pub(super) fn receive(
-        mut self,
+        self,
         segments: &[ParsedSegment],
         order_num: u16,
         hktan_num: u16,
     ) -> Result<AuthOutcome, AuthError> {
+        let reply = Reply::inspect(segments, self.version, order_num, hktan_num)?;
+        if reply.codes.parameter_correction {
+            return Err(AuthError::Feedback(3020));
+        }
+        self.advance(reply)
+    }
+
+    /// Checks a personalized login with no sync order. Only an independently
+    /// acknowledged, exempt login may carry an HKVVB correction with fresh UPD.
+    fn receive_login(
+        self,
+        segments: &[ParsedSegment],
+        hktan_num: u16,
+    ) -> Result<AuthOutcome, AuthError> {
+        let reply = Reply::inspect(segments, self.version, 3, hktan_num)?;
+        if reply.codes.parameter_correction
+            && !(self.reference.is_none()
+                && reply.codes.exempt
+                && reply.codes.positive
+                && reply.codes.upd_replaced
+                && segments
+                    .iter()
+                    .any(|s| s.seg_type() == "HIUPA" && s.reference() == Some(4)))
+        {
+            return Err(AuthError::Feedback(3020));
+        }
+        self.advance(reply)
+    }
+
+    /// Applies the process and credential checks shared by all orders.
+    fn advance(mut self, reply: Reply) -> Result<AuthOutcome, AuthError> {
         let Reply {
             process,
             mut details,
             codes,
-        } = Reply::inspect(segments, self.version, order_num, hktan_num)?;
+        } = reply;
         // Continuing can signify acceptance of a bank correction (B.4.2).
         // Never ask for a TAN on warnings the handler cannot review.
         if codes.paginated && ((self.reference.is_none() && !codes.exempt) || codes.pending) {
@@ -242,7 +300,7 @@ impl AuthFlow {
                 }
                 return Ok(AuthOutcome::Challenge(Pending {
                     flow: self,
-                    details,
+                    details: Box::new(details),
                 }));
             }
             if codes.pending
@@ -278,7 +336,7 @@ impl AuthFlow {
         self.reference = Some(reference.clone());
         Ok(AuthOutcome::Challenge(Pending {
             flow: self,
-            details,
+            details: Box::new(details),
         }))
     }
 }

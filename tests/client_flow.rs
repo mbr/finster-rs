@@ -1,5 +1,9 @@
 //! Exercises the public client across a complete synthetic PIN/TAN dialog.
 
+#[path = "client_flow/auto_method.rs"]
+mod auto_method;
+#[path = "client_flow/named_medium.rs"]
+mod named_medium;
 #[path = "client_flow/peer.rs"]
 mod peer;
 

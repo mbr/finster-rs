@@ -27,6 +27,7 @@ fn flow(method: &str) -> AuthFlow {
             .decode_as::<Hitans7>()
             .expect("method parameters")
             .methods[0],
+        None,
     )
     .expect("supported method")
 }
@@ -91,7 +92,7 @@ fn interactive_requires_matching_code_reference_and_terminal_ack() {
 /// An SCA exception is an explicit bank decision, not an empty or missing challenge.
 #[test]
 fn exemption_needs_code_and_fillers() {
-    let wire = "HIRMG:5:2+3076::Exempt'HITAN:6:7:4+4++noref+nochallenge'";
+    let wire = "HIRMG:5:2+3060::Warnings+3076::Exempt'HITAN:6:7:4+4++noref+nochallenge'";
     assert!(matches!(
         flow(TAN).receive(&body(wire), 3, 4),
         Ok(AuthOutcome::Complete)
@@ -109,6 +110,33 @@ fn exemption_needs_code_and_fillers() {
     assert!(check_unchallenged(&body("HIRMS:7:2:3+0010::OK+0030::Authorize'")).is_err());
     assert!(check_unchallenged(&body("HIRMG:5:2+3956::Pending'")).is_err());
     assert!(check_unchallenged(&body("HIRMG:5:2+3957::Push'")).is_err());
+}
+
+/// A correction is not authorization and cannot initiate a TAN continuation.
+#[test]
+fn correction_is_limited_to_exempt_login_with_replaced_upd() {
+    let wire = concat!(
+        "HIRMG:2:2+3076::Exempt'HIRMS:3:2:3+0020::OK'",
+        "HIRMS:4:2:4+1050::New UPD+3020::Corrected'",
+        "HITAN:5:7:5+4++noref+nochallenge'HIUPA:6:4:4+user+4+0'"
+    );
+    assert!(matches!(
+        flow(TAN).receive(&body(wire), 3, 5),
+        Err(AuthError::Feedback(3020))
+    ));
+    assert!(check_unchallenged(&body("HIRMS:4:2:3+3020::Corrected'")).is_err());
+    for wrong in [
+        wire.replace("4:2:4", "4:2:3"),
+        wire.replace("0020", "0940"),
+        wire.replace("1050", "0940"),
+        wire.replace("HIUPA", "HIUPD"),
+        wire.replace("3076::Exempt", "0010::OK")
+            .replace("0020::OK", "0020::OK+0030::Approve")
+            .replace("noref+nochallenge", "ref+Approve"),
+        wire.replace("noref+nochallenge", "ref+Approve"),
+    ] {
+        assert!(flow(TAN).receive_login(&body(&wrong), 5).is_err());
+    }
 }
 
 /// Pending status cannot override query limits, change the reference or trigger a TAN prompt.

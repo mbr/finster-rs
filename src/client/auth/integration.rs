@@ -1,5 +1,6 @@
 //! Binds a dialog's selected security function to its bank-advertised method.
 
+mod medium;
 #[cfg(test)]
 mod tests;
 
@@ -48,18 +49,22 @@ pub trait ChallengeHandler: Send + Sync {
 /// Selects one security function for the entire dialog, including login.
 #[derive(Default)]
 pub struct Authorization {
-    /// Absent for the default PIN-only subset of the one-step procedure.
+    /// Absent while using the PIN-only subset of the one-step procedure.
     two_step: Option<TwoStep>,
+    /// Caller's preferred name, never used without checking the inventory.
+    preferred_medium: Option<Secret<String>>,
+    /// Verified name for the pinned function.
+    medium: Option<Secret<String>>,
 }
 
-/// Stores an explicitly chosen function, never an automatic fallback.
+/// Pins the chosen function so that continuations cannot switch methods.
 struct TwoStep {
     /// Security function selected before opening the dialog.
     function: u16,
     /// Method parameters verified against the initialization reply.
     selected: Option<(u16, Method)>,
     /// Application-owned display and approval interface.
-    handler: Box<dyn ChallengeHandler>,
+    handler: Option<Box<dyn ChallengeHandler>>,
 }
 
 impl Authorization {
@@ -73,8 +78,9 @@ impl Authorization {
             two_step: Some(TwoStep {
                 function,
                 selected: None,
-                handler,
+                handler: Some(handler),
             }),
+            ..Default::default()
         })
     }
 
@@ -89,7 +95,10 @@ impl Authorization {
             .two_step
             .as_mut()
             .ok_or(AuthError::HandlerUnavailable)?;
-        Ok(step.handler.as_mut())
+        match step.handler.as_mut() {
+            Some(handler) => Ok(handler.as_mut()),
+            None => Err(AuthError::HandlerUnavailable),
+        }
     }
 
     /// Returns the security function for the signature header.
@@ -109,12 +118,45 @@ impl Authorization {
                 "requires a different PIN initialization procedure",
             ));
         }
-        AuthFlow::new(*version, method)
+        AuthFlow::new(*version, method, self.medium.clone())
     }
 
     /// Verifies the pinned function against the authenticated initialization.
     pub(crate) fn ingest(&mut self, caps: &Capabilities) -> Result<(), AuthError> {
         self.prepare(caps, caps)
+    }
+
+    /// Pins the first supported user-permitted method after closing sync. A
+    /// method discovered this way has no authority to answer challenges.
+    pub(crate) fn after_sync(&mut self, caps: &Capabilities) -> Result<(), AuthError> {
+        if self.two_step.is_some() {
+            // Explicit bindings were verified on the signed sync reply.
+            return Ok(());
+        }
+        let mut decode_error = None;
+        for &function in caps.allowed_functions().unwrap_or_default() {
+            if function == 999 {
+                continue;
+            }
+            match select(caps, function) {
+                Ok((version, method)) if method.initialization == 0 => {
+                    self.two_step = Some(TwoStep {
+                        function,
+                        selected: Some((version, method)),
+                        handler: None,
+                    });
+                    return Ok(());
+                }
+                Ok(_) | Err(AuthError::NoMethod | AuthError::Unsupported(_)) => continue,
+                // Another function may have a fully decodable newer layout.
+                Err(error @ AuthError::Decode(_)) => decode_error = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(error) = decode_error {
+            return Err(error);
+        }
+        self.ingest(caps)
     }
 
     /// Combines the bank's method parameters with permissions discovered for
@@ -185,7 +227,7 @@ pub(super) fn select(caps: &Capabilities, function: u16) -> Result<(u16, Method)
                 if header.min_signatures() > 1 || selected.is_some() {
                     return Err(AuthError::NoMethod);
                 }
-                AuthFlow::new(version, &m)?;
+                AuthFlow::validate_method(version, &m)?;
                 selected = Some(m);
             }
         }

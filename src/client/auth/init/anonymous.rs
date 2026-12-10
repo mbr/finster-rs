@@ -117,18 +117,22 @@ fn reply(
             }
         }
     }
-    if id.is_some() && !entries.iter().any(|entry| entry.message.code() == "0100") {
-        return Err(Error::Protocol("anonymous close not confirmed"));
-    }
+    let acknowledged = entries.iter().any(|entry| match id {
+        Some(_) => entry.message.code() == "0100",
+        None => matches!(entry.message.code(), "0010" | "0020"),
+    });
     for entry in entries {
         match (id.is_some(), entry.message.code()) {
-            (_, "0010" | "0020") | (true, "0100") | (false, "3060" | "3076") => (),
+            (_, "0010" | "0020") | (true, "0100") | (false, "1040" | "1041" | "3060" | "3076") => {}
             (_, code) => {
                 return Err(Error::BankRejected {
                     codes: vec![code.into()],
                 });
             }
         }
+    }
+    if !acknowledged {
+        return Err(Error::Protocol("missing anonymous dialog acknowledgment"));
     }
     Ok((header.dialog_id, data))
 }
@@ -204,7 +208,7 @@ mod tests {
                     Ok(response(
                         "guest",
                         1,
-                        "HIRMG:2:2+0010::OK'HIBPA:3:3:3+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:3+9999999999+4+0'",
+                        "HIRMG:2:2+0010::OK+1040::New parameters'HIBPA:3:3:3+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:3+9999999999+4+0'",
                         5,
                     ))
                 }
@@ -215,7 +219,12 @@ mod tests {
                             .expect("ASCII fixture")
                             .ends_with("+guest+2'HKEND:2:1+guest'HNHBS:3:1+2'")
                     );
-                    Ok(response("guest", 2, "HIRMG:2:2+0100::Closed'", 3))
+                    Ok(response(
+                        "guest",
+                        2,
+                        "HIRMG:2:2+0010::OK'HIRMS:3:2:2+0100::Closed'",
+                        4,
+                    ))
                 }
                 _ => panic!("unexpected third guest exchange"),
             }

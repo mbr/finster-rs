@@ -75,18 +75,19 @@ impl<T: Transport> Client<T> {
         tracing::debug!("Starting FinTS login");
         self.discover_init(req).await?;
         let sync = self.dialog.system_id().is_none();
-        let mut response = self.authorized_login(req).await?;
+        let mut caps = self.authorized_login(req, 0).await?;
         if sync {
             let sync_dialog = self.dialog.id().to_owned();
             self.finish_dialog().await?;
+            self.auth.after_sync(&caps)?;
             self.dialog.restart();
-            response = self.authorized_login(req).await?;
+            let mut fresh = self.authorized_login(req, caps.bpd_version()).await?;
+            fresh.retain_unchanged_bpd(caps);
+            caps = fresh;
             if self.dialog.id() == sync_dialog {
                 return Err(Error::Protocol("reused synchronization dialog ID"));
             }
         }
-        let caps = Capabilities::from_init(response.raw())?;
-        caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
         self.auth.ingest(&caps)?;
         self.capabilities = caps;
         self.activate();
@@ -119,10 +120,18 @@ impl<T: Transport> Client<T> {
             .await?;
         check_feedback(&response)?;
         auth::check_unchallenged(response.raw())?;
-        if !response
-            .global_codes
+        if response
+            .raw()
             .iter()
-            .any(|c| c.message.code() == "0100")
+            .any(|s| !matches!(s.seg_type(), "HIRMG" | "HIRMS" | "HNSHK" | "HNSHA"))
+        {
+            return Err(Error::Protocol(
+                "unexpected data in dialog-end acknowledgment",
+            ));
+        }
+        if !response
+            .feedback()
+            .any(|(r, c)| r.is_none_or(|r| r == reference) && c.message.code() == "0100")
         {
             return Err(Error::Protocol("missing dialog-end acknowledgment"));
         }

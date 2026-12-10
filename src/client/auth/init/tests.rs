@@ -28,6 +28,13 @@ fn permission_probe_rejects_mixed_failures_and_personal_data() {
         discovery_closed(&parse_message(permitted.as_bytes()).expect("feedback"))
             .expect("discovery abort")
     );
+    for (status, accepted) in [("0020::OK+1040::New BPD", true), ("1040::New BPD", false)] {
+        let wire = format!("HIRMG:2:2+{status}'HIRMS:3:2:4+3920::Allowed:900'");
+        assert_eq!(
+            discovery_closed(&parse_message(wire.as_bytes()).expect("feedback")).is_ok(),
+            accepted
+        );
+    }
     for unexpected in [
         "HIRMS:4:2:3+9942::Bad PIN'",
         "HIUPD:4:6:4+data'",

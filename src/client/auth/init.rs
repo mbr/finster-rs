@@ -7,7 +7,7 @@ mod tests;
 use super::{AuthError, AuthOutcome, check_unchallenged};
 use crate::{
     client::{Client, Error, capabilities::Capabilities, session::Submission},
-    dialog::{MessageBuilder, Responses, init::InitRequest},
+    dialog::{MessageBuilder, init::InitRequest},
     segments::hi::{Hirmg2, Hirms2},
     transport::Transport,
     wire::ParsedSegment,
@@ -17,6 +17,7 @@ use crate::{
 /// a rejected PIN or a partial authentication as permission to try again.
 fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
     let mut closed = false;
+    let mut acknowledged = false;
     for seg in segments {
         let entries = match seg.seg_type() {
             "HIRMG" => seg.decode_as::<Hirmg2>().map(|r| r.entries),
@@ -32,7 +33,9 @@ fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
         .map_err(AuthError::Decode)?;
         for entry in entries {
             match entry.message.code() {
-                "0010" | "0020" | "3050" | "3060" => (),
+                "0010" | "0020" => acknowledged = true,
+                "3050" | "3060" | "3075" => (),
+                "0940" | "1040" | "1041" if matches!(seg.reference(), None | Some(4)) => (),
                 "3920" if seg.seg_type() == "HIRMS" && seg.reference() == Some(4) => (),
                 "9800" | "9955" => closed = true,
                 code if code.starts_with('9') => {
@@ -48,6 +51,9 @@ fn discovery_closed(segments: &[ParsedSegment]) -> Result<bool, AuthError> {
             }
         }
     }
+    if !closed && !acknowledged {
+        return Err(AuthError::Unexpected("missing discovery acknowledgment"));
+    }
     Ok(closed)
 }
 
@@ -58,7 +64,7 @@ impl<T: Transport> Client<T> {
         let Some(function) = self.auth.requested_function() else {
             return Ok(());
         };
-        let builder = self.dialog.identification_builder(req)?;
+        let builder = self.dialog.identification_builder(req, 0)?;
         let reply = self.probe(builder, "999", &[3, 4]).await?;
         let closed = discovery_closed(reply.raw())?;
         let caps = Capabilities::from_init(reply.raw())?;
@@ -84,8 +90,13 @@ impl<T: Transport> Client<T> {
 
     /// Emits one identification message. Any further message contains only
     /// the bound HKTAN continuation, never a replay of identification or sync.
-    pub(crate) async fn authorized_login(&mut self, req: &InitRequest) -> Result<Responses, Error> {
-        let mut builder = self.dialog.identification_builder(req)?;
+    pub(crate) async fn authorized_login(
+        &mut self,
+        req: &InitRequest,
+        bpd_version: u16,
+    ) -> Result<Capabilities, Error> {
+        let inventory_dialog = self.discover_medium(req).await?;
+        let mut builder = self.dialog.identification_builder(req, bpd_version)?;
         let mut refs = vec![3, 4];
         let mut flow = if self.auth.requested_function().is_some() {
             let flow = self.auth.init_flow()?;
@@ -101,6 +112,9 @@ impl<T: Transport> Client<T> {
         let mut reply = self
             .send(builder, &function, Submission::Control(None), &refs)
             .await?;
+        if inventory_dialog.as_deref() == Some(self.dialog.id()) {
+            return Err(Error::Protocol("reused TAN inventory dialog ID"));
+        }
         loop {
             if reply.feedback().any(|(_, c)| c.message.code() == "3040") {
                 return Err(AuthError::Unexpected("incomplete initialization response").into());
@@ -114,15 +128,14 @@ impl<T: Transport> Client<T> {
                         AuthError::Unexpected("missing initialization acknowledgment").into(),
                     );
                 }
-                let caps = Capabilities::from_init(reply.raw())?;
-                if caps.allowed_functions().is_some()
-                    && !reply.raw().iter().any(|s| s.seg_type() == "HIUPA")
-                {
-                    return Err(AuthError::Unexpected("permission discovery is not a login").into());
-                }
                 break;
             };
-            let pending = match current.receive(reply.raw(), 3, n)? {
+            let outcome = if sync.is_none() {
+                current.receive_login(reply.raw(), n)?
+            } else {
+                current.receive(reply.raw(), 3, n)?
+            };
+            let pending = match outcome {
                 AuthOutcome::Complete => break,
                 AuthOutcome::Challenge(pending) => pending,
             };
@@ -163,12 +176,21 @@ impl<T: Transport> Client<T> {
         }
         let caps = Capabilities::from_init(reply.raw())?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
-        self.auth.ingest(&caps)?;
+        if sync.is_none()
+            && self.auth.requested_function().is_none()
+            && caps.allowed_functions().is_some()
+            && !reply.raw().iter().any(|s| s.seg_type() == "HIUPA")
+        {
+            return Err(AuthError::Unexpected("permission discovery is not a login").into());
+        }
         if let Some(reference) = sync {
+            if self.auth.requested_function().is_some() {
+                self.auth.ingest(&caps)?;
+            }
             self.dialog.accept_sync(&reply, reference)?;
         } else if reply.raw().iter().any(|s| s.seg_type() == "HISYN") {
             return Err(AuthError::Unexpected("unsolicited system ID").into());
         }
-        Ok(reply)
+        Ok(caps)
     }
 }

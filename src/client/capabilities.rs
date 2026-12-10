@@ -1,8 +1,8 @@
 //! Bank and user parameters of an initialized dialog (Formals B.2, D and E).
 //!
-//! Revisions identify complete parameter sets, not segment layouts. A fresh
-//! initialization asks for both sets with revision zero. In particular a UPD
-//! returned at revision zero is valid, but only in this dialog.
+//! Revisions identify complete parameter sets, not segment layouts. Login
+//! may reuse BPD from synchronization, but always requests fresh UPD. A UPD
+//! returned at revision zero is valid only in its dialog.
 
 #[cfg(test)]
 mod tests;
@@ -220,6 +220,14 @@ impl Capabilities {
             return Err(CapabilityError::InvalidParameters);
         }
         Ok(())
+    }
+
+    /// Reuses only the bank parameters whose revision was sent in HKVVB.
+    pub(crate) fn retain_unchanged_bpd(&mut self, cached: Self) {
+        if !self.has_bpd() && cached.bpd_version() != 0 {
+            self.bank = cached.bank;
+            self.jobs = cached.jobs;
+        }
     }
 
     /// Identifies this dialog's parameter and permission scope.

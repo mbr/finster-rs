@@ -415,7 +415,7 @@ impl Dialog {
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> Result<(Handle<InitRequest>, Secret<Message>), WriteError> {
-        let mut msg = self.identification_builder(req)?;
+        let mut msg = self.identification_builder(req, 0)?;
         let sync = self.append_sync(&mut msg)?;
         let message = self.wrap(msg, rng, now)?;
         self.sync_reference = sync;
@@ -428,6 +428,7 @@ impl Dialog {
     pub(crate) fn identification_builder(
         &self,
         req: &InitRequest,
+        bpd_version: u16,
     ) -> Result<MessageBuilder, WriteError> {
         let mut msg = MessageBuilder::new();
         msg.push(Hkidn2::new(
@@ -435,7 +436,10 @@ impl Dialog {
             &self.user_id,
             self.system_id_str(),
         ))?;
-        msg.push(Hkvvb3::new(req.product_id(), req.product_version()))?;
+        msg.push(Hkvvb3 {
+            bpd: bpd_version,
+            ..Hkvvb3::new(req.product_id(), req.product_version())
+        })?;
         Ok(msg)
     }
 

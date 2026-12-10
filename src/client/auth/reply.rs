@@ -25,6 +25,10 @@ pub(super) struct Codes {
     pub consumed: bool,
     /// Continuation of business data is legal only after approval.
     pub paginated: bool,
+    /// A correction was reported at the potential HKVVB reference, not an ack.
+    pub parameter_correction: bool,
+    /// A user parameter replacement was announced on that same reference.
+    pub upd_replaced: bool,
     /// The bank acknowledged the order or the HKTAN at segment scope.
     pub positive: bool,
 }
@@ -63,7 +67,7 @@ pub(super) fn check_unchallenged(segments: &[ParsedSegment]) -> Result<(), AuthE
         }
         for entry in feedback(s)? {
             let n = code(&entry)?;
-            if matches!(n, 30 | 90 | 900 | 3076 | 3913 | 3955 | 3956) {
+            if matches!(n, 30 | 90 | 900 | 3020 | 3076 | 3913 | 3955 | 3956) {
                 return Err(AuthError::Feedback(n));
             }
         }
@@ -91,6 +95,7 @@ impl Reply {
     ) -> Result<Self, AuthError> {
         let mut codes = Codes::default();
         let mut hitan = None;
+        let mut warning_summary = false;
         for s in segments {
             if s.seg_type() == "HITAN" {
                 if hitan.is_some() || s.reference() != Some(hktan) || s.version() != version {
@@ -118,6 +123,9 @@ impl Reply {
                 match n {
                     10 | 20 if bound => codes.positive = true,
                     30 => codes.required = true,
+                    1050 if s.reference() == Some(4) => codes.upd_replaced = true,
+                    3020 if s.reference() == Some(4) => codes.parameter_correction = true,
+                    3060 if s.reference().is_none() => warning_summary = true,
                     3076 => codes.exempt = true,
                     3955 => codes.decoupled = true,
                     3956 => codes.pending = true,
@@ -128,6 +136,11 @@ impl Reply {
                     _ => (),
                 }
             }
+        }
+        // A message-level summary can accompany 3076. It cannot authorize a
+        // continuation, and never suppresses checks on individual warnings.
+        if warning_summary && !codes.exempt {
+            return Err(AuthError::Feedback(3060));
         }
         let (process, details) = hitan.ok_or(AuthError::Unexpected("missing HITAN"))?;
         Ok(Self {
