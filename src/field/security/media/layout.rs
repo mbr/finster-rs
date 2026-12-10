@@ -61,10 +61,17 @@ pub(crate) fn inventory_entries(
         "2" => 2,
         _ => return Err(SecurityError::Field("media usage")),
     };
-    Ok((
-        usage,
-        groups
-            .map(|g| Medium::from_group(g, version))
-            .collect::<Result<_, _>>()?,
-    ))
+    let entries = groups
+        .map(|g| Medium::from_group(g, version))
+        .collect::<Result<Vec<_>, _>>()?;
+    if version == 4
+        && entries
+            .iter()
+            .any(|m| m.class == 'G' && m.card_number.is_none())
+    {
+        tracing::warn!(
+            "Nonconforming HITAB:4 inventory: class G requires a card number and card sequence number; accepted a named entry without either (FinTS PIN/TAN, TAN-Medium-Liste v4)"
+        );
+    }
+    Ok((usage, entries))
 }
