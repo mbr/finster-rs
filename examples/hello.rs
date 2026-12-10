@@ -1,8 +1,12 @@
-//! Prints the booked balance of the first account returned by the bank.
+//! Lists the accounts returned by the bank and their booked balances.
 
 use std::{error::Error, io};
 
-use finster::{client::Client, dialog::DialogConfig, transport::https::HttpsTransport};
+use finster::{
+    client::{Client, Error as ClientError},
+    dialog::DialogConfig,
+    transport::https::HttpsTransport,
+};
 use sec::Secret;
 use serde::Deserialize;
 
@@ -19,17 +23,31 @@ struct Credentials {
     pin: Secret<String>,
 }
 
-/// Prints the first account's booked balance, if the bank returned an account.
-async fn print_balance(endpoint: &str, config: DialogConfig) -> Result<(), Box<dyn Error>> {
+/// Prints each account's booked balance when the bank allows the enquiry.
+async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<dyn Error>> {
     let mut client = Client::new(HttpsTransport::new(endpoint)?, config);
     client.login().await?;
-    let id = client.accounts().next().map(|(id, _)| *id);
-    if let Some(id) = id {
-        let balance = client.balance(&id).await?;
-        println!("Booked: {}", balance.booked);
-    } else {
-        println!("No accounts returned.");
+
+    let accounts: Vec<_> = client
+        .accounts()
+        .map(|(id, account)| (*id, account.product.clone()))
+        .collect();
+    if accounts.is_empty() {
+        println!("The bank returned no accounts.");
     }
+
+    for (index, (id, product)) in accounts.into_iter().enumerate() {
+        println!("{}. {}", index + 1, product.as_deref().unwrap_or("Account"));
+        match client.balance(&id).await {
+            Ok(balance) => println!("   Booked balance: {}", balance.booked),
+            Err(ClientError::NotAllowed { .. } | ClientError::NotSupported { .. }) => {
+                println!("   Balance unavailable for this account.");
+            }
+            Err(error) => return Err(error.into()),
+        }
+        println!();
+    }
+
     client.close().await?;
     Ok(())
 }
@@ -45,5 +63,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         pin: creds.pin,
         system_id: None,
     };
-    print_balance(&creds.endpoint, config).await
+
+    print_balances(&creds.endpoint, config).await
 }
