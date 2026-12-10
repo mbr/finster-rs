@@ -24,13 +24,15 @@ async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<
 }
 ```
 
-To run the [complete example](examples/hello.rs) against your bank:
+To run the [balance example](examples/hello.rs), copy `examples/credentials.json.example` to the ignored `examples/credentials.json` and fill in `endpoint` (FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin` as strings:
 
 ```sh
 cargo run --example hello < examples/credentials.json
 ```
 
-Use `examples/credentials.json.example` as the template for `examples/credentials.json`, which Git ignores. The required fields are `endpoint` (the bank's FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin`, all strings. If you have several registered TAN devices, you can also set `tan_medium` to the bank's name for the device. Selecting a device is not approval: this example stops if the bank requires a TAN or app confirmation. In your own application, use `login_with` to supply your registered FinTS product ID and version.
+Credentials can also be piped on stdin. When a device choice is needed, the example lists the bank's eligible device names on the controlling terminal; set `tan_medium` to an exact registered name to skip the prompt. Selecting a device does not approve an order.
+
+For a bank challenge, verify the displayed request before entering a TAN (input is hidden) or approving in your banking app. Type `yes` to check app approval status; each check requires confirmation. Without a terminal, the example stops if a choice or approval is required. The library never prompts: applications supply their own handlers and use `login_with` for their registered product ID and version.
 
 The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 
