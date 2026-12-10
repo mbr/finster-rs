@@ -13,7 +13,7 @@ use finster::{parse_message, transport::Transport};
 
 /// The peer advertises two versions in descending order, but not version 8.
 const PARAMETERS: &str = concat!(
-    "HIRMG:2:2+0010::Nachricht entgegengenommen'",
+    "HIRMG:2:2+0010::Nachricht entgegengenommen+1040::Neue BPD'",
     "HIBPA:3:3:4+3+280:10020030+Musterbank+1+1:2:3+300+100'",
     "HISALS:4:7:4+1+1+1'HISALS:5:6:4+1+1+1'",
     "HIPINS:6:1:4+1+1+0+:::::HKSAL:N'",
@@ -77,7 +77,7 @@ impl Transport for Peer {
             3 => (
                 "4711",
                 &["HKEND"][..],
-                "HIRMG:2:2+0100::Dialog beendet'HIRMS:3:2:3+0020::Auftrag ausgefuehrt'",
+                "HIRMG:2:2+0100::Dialog beendet+1040::Neue BPD'HIRMS:3:2:3+0020::Auftrag ausgefuehrt'",
             ),
             _ => panic!("unexpected exchange {number}"),
         };

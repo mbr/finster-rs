@@ -343,6 +343,8 @@ pub struct Dialog {
     system_id: Option<String>,
     /// Dialog ID assigned by the bank, or `"0"` for the initial message.
     dialog_id: String,
+    /// Compatibility diagnostics for the current dialog.
+    feedback_warnings: crate::diagnostics::FeedbackWarnings,
     /// Request segment awaiting a mode-0 synchronization response.
     sync_reference: Option<u16>,
     /// Message and security reference sequencing.
@@ -359,6 +361,7 @@ impl Dialog {
             system_id: config.system_id,
             dialog_id: "0".to_owned(),
             sync_reference: None,
+            feedback_warnings: Default::default(),
             sequencer: Sequencer::new(),
         }
     }
@@ -366,6 +369,7 @@ impl Dialog {
     /// Clears dialog-local state after discovery or synchronization.
     pub(crate) fn restart(&mut self) {
         self.dialog_id = "0".into();
+        self.feedback_warnings = Default::default();
         self.sequencer = Sequencer::new();
         self.sync_reference = None;
     }
@@ -709,6 +713,9 @@ impl Dialog {
             by_reference,
             unref_segments,
         };
+        for (_, code) in response.feedback() {
+            self.feedback_warnings.observe(code.message.code());
+        }
         if accepted {
             if header.dialog_id == "0" {
                 return Err(DialogError::InconsistentFrame);

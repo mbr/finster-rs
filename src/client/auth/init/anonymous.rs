@@ -57,6 +57,7 @@ fn reply(
     bytes: &[u8],
     id: Option<&str>,
     number: u16,
+    warnings: &mut crate::diagnostics::FeedbackWarnings,
 ) -> Result<(String, Vec<ParsedSegment>), Error> {
     let segments = parse_message(bytes).map_err(DialogError::Parse)?;
     let [header, global, rest @ .., trailer] = segments.as_slice() else {
@@ -117,6 +118,9 @@ fn reply(
             }
         }
     }
+    for entry in &entries {
+        warnings.observe(entry.message.code());
+    }
     let acknowledged = entries.iter().any(|entry| match id {
         Some(_) => entry.message.code() == "0100",
         None => matches!(entry.message.code(), "0010" | "0020"),
@@ -145,7 +149,8 @@ impl<T: Transport> Client<T> {
         let bytes = crate::diagnostics::exchange(&self.transport, &request)
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
-        let (id, data) = reply(&bytes, None, 1)?;
+        let mut warnings = Default::default();
+        let (id, data) = reply(&bytes, None, 1, &mut warnings)?;
         let bpa = data
             .iter()
             .find(|s| s.seg_type() == "HIBPA")
@@ -164,7 +169,7 @@ impl<T: Transport> Client<T> {
         let bytes = crate::diagnostics::exchange(&self.transport, &request)
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
-        reply(&bytes, Some(&id), 2)?;
+        reply(&bytes, Some(&id), 2, &mut warnings)?;
         Ok(caps)
     }
 }
@@ -260,13 +265,22 @@ mod tests {
             "HISYN:3:4:4+assigned'",
         ] {
             let body = format!("HIRMG:2:2+0010::OK'{extra}");
-            assert!(reply(&response("guest", 1, &body, 4), None, 1).is_err());
+            assert!(
+                reply(
+                    &response("guest", 1, &body, 4),
+                    None,
+                    1,
+                    &mut Default::default()
+                )
+                .is_err()
+            );
         }
         assert!(
             reply(
                 &response("other", 2, "HIRMG:2:2+0100::Closed'", 3),
                 Some("guest"),
-                2
+                2,
+                &mut Default::default()
             )
             .is_err()
         );

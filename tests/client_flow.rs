@@ -112,6 +112,13 @@ async fn trace_disclosure_boundary() {
             2,
             "{log}"
         );
+        let warnings: Vec<_> = log
+            .lines()
+            .filter(|l| l.contains(" WARN ") && l.contains("FinTS 4"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{log}");
+        assert!(warnings[0].contains("1040"));
+        assert!(!log.contains("Neue BPD"));
         assert_eq!(log.contains(" DEBUG "), level != "info", "{log}");
         let packets: Vec<_> = log
             .split_whitespace()

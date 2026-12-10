@@ -44,14 +44,20 @@ fn bound_feedback_positions() {
 
 /// Preserves a BPD update note alongside the message acknowledgement.
 #[test]
-fn bpd_update_note_round_trips() {
-    let wire = b"HIRMG:2:2+0010::OK+1040::Neue BPD'";
+fn nonstandard_feedback_is_read_only() {
+    let wire = b"HIRMG:2:2+0010::OK+1040::Neue BPD+2010::Unknown class'";
     let feedback = segment(wire).decode_as::<Hirmg2>().expect("BPD update");
     let mut bytes = Vec::new();
-    feedback
-        .encode(&mut MessageWriter::new(&mut bytes), 2)
-        .expect("encode note");
-    assert_eq!(bytes, wire);
+    assert!(
+        feedback
+            .encode(&mut MessageWriter::new(&mut bytes), 2)
+            .is_err()
+    );
+    assert!(bytes.is_empty());
+    assert_eq!(feedback.entries[0].message.code(), "0010");
+    let unknown = ResponseCode::from(feedback.entries[2].clone());
+    assert_eq!(unknown.message.code(), "2010");
+    assert!(unknown.is_error());
     let note = ResponseCode::from(feedback.entries[1].clone());
     assert_eq!(note.severity, Severity::Note);
     assert!(!note.is_error());
@@ -75,7 +81,6 @@ fn rejects_invalid_feedback() {
         b"HIRMG:2:2+0010:OK'",
         b"HIRMG:2:2+010::OK'",
         b"HIRMG:2:2+0x10::OK'",
-        b"HIRMG:2:2+2010::Unknown class'",
         b"HIRMG:2:2+0010:: OK'",
         b"HIRMG:2:2+0010::OK:a:b:c:d:e:f:g:h:i:j:k'",
         b"HIRMG:2:2+0010::OK:@0@'",

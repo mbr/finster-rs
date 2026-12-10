@@ -36,6 +36,11 @@ impl FeedbackEntry {
         scope: Scope,
     ) -> Result<Group, FeedbackError> {
         self.validate(scope)?;
+        if !self.message.code().starts_with(['0', '3', '9']) {
+            return Err(FeedbackError::Field(
+                "return code class not defined for FinTS 3",
+            ));
+        }
         let mut elements = vec![
             Element::Text(self.message.code().to_owned()),
             self.element.as_deref().map_or(Element::Omitted, optional),
