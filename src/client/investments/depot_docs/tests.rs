@@ -27,12 +27,12 @@ fn framed(input: &str, indicator: &str) -> Vec<u8> {
 fn consecutive_statements_preserve_page_bytes() {
     let mut first = framed(TRANSACTIONS, "1/MORE");
     let offset = first
-        .windows(10)
-        .position(|s| s == b"Mustermann")
+        .windows(b"Dune".len())
+        .position(|s| s == b"Dune")
         .expect("fixture description");
     first[offset + 1] = 0xfc;
     let second = framed(TRANSACTIONS, "2/LAST");
-    let third = framed(&TRANSACTIONS.replace("/1234567", "/7654321"), "1/ONLY");
+    let third = framed(&TRANSACTIONS.replace("/810042", "/810043"), "1/ONLY");
     let wire = [first.as_slice(), &second, &third].concat();
     let pages = parse_transactions_document(&wire).expect("two statements in one stream");
     let [a, b, c] = pages.as_slice() else {
@@ -41,12 +41,7 @@ fn consecutive_statements_preserve_page_bytes() {
     assert_eq!(a.original, first);
     assert_eq!(b.original, second);
     assert_eq!(c.original, third);
-    assert!(
-        a.records[0]
-            .instrument
-            .description
-            .starts_with("M\u{fc}stermann")
-    );
+    assert!(a.records[0].instrument.description.starts_with("D\u{fc}ne"));
     assert_eq!(b.continuation, Continuation::Last);
     assert_ne!(b.account, c.account);
     assert!(parse_mt536(&wire).is_err());
@@ -65,7 +60,7 @@ fn last_page_does_not_imply_completeness() {
         [first.clone(), framed(HOLDINGS, "3/LAST")].concat(),
         [
             first.clone(),
-            framed(&HOLDINGS.replace("/1234567", "/7654321"), "2/LAST"),
+            framed(&HOLDINGS.replace("/810042", "/810043"), "2/LAST"),
         ]
         .concat(),
         [last.clone(), first.clone()].concat(),
@@ -87,7 +82,7 @@ fn requires_complete_page_and_matching_profile() {
         format!("{header}-"),
         HOLDINGS.replace(":16S:SUBBAL", ":16S:FIN"),
         HOLDINGS.trim_end_matches("-\n").to_owned(),
-        empty.replace("19990529", "19990229"),
+        empty.replace("20240229", "20230229"),
         empty.replace(":17B::ACTI//N", ":17B::ACTI//N\n:17B::ACTI//N"),
     ] {
         assert!(parse_mt535(malformed.as_bytes()).is_err());

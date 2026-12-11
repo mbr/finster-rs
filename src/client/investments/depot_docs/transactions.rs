@@ -347,7 +347,7 @@ pub(super) fn parse(fin: &Sequence) -> Result<Transaction, ParseError> {
 mod tests {
     use super::{super::parse_mt536, Activity, BalanceStage, Direction, PriceValue, Quantity};
 
-    /// Example movements based on the C.5 equity and bond bookings.
+    /// Synthetic bookings for the shares and reserve notes in custody.
     const FIXTURE: &str = include_str!("fixtures/transactions.mt536");
 
     /// Reads each instrument and both legs of its booking independently.
@@ -357,20 +357,20 @@ mod tests {
         let [equity, bond] = page.records.as_slice() else {
             panic!("expected two bookings")
         };
-        assert_eq!(equity.instrument.isin.as_deref(), Some("DE0123456789"));
-        assert_eq!(equity.price_source.as_deref(), Some("LMAR/XFRA"));
+        assert_eq!(equity.instrument.isin.as_deref(), Some("DE000TST8101"));
+        assert_eq!(equity.price_source.as_deref(), Some("VEND/Lantern desk"));
         assert!(
-            matches!(equity.price.as_ref().map(|p| &p.value), Some(PriceValue::Actual(a)) if a.value.to_string() == "52,7")
+            matches!(equity.price.as_ref().map(|p| &p.value), Some(PriceValue::Actual(a)) if a.value.to_string() == "12,5")
         );
         assert_eq!(equity.balances[1].stage, BalanceStage::Closing);
         assert_eq!(
             equity.balances[1].quantity,
-            Quantity::Units("300,".parse().expect("decimal"))
+            Quantity::Units("48,".parse().expect("decimal"))
         );
         let receipt = equity.details.as_ref().expect("receipt");
         assert_eq!(receipt.direction, Direction::Receipt);
         assert_eq!(receipt.activity, Activity::Settlement);
-        assert_eq!(receipt.effective.date.to_string(), "1999-05-15");
+        assert_eq!(receipt.effective.date.to_string(), "2024-02-12");
         assert_eq!(
             receipt
                 .value_date
@@ -378,39 +378,39 @@ mod tests {
                 .expect("value date")
                 .date
                 .to_string(),
-            "1999-05-17"
+            "2024-02-14"
         );
         let debit = receipt.posted.as_ref().expect("cash debit");
         assert!(debit.negative);
         assert_eq!(debit.currency.as_str(), "EUR");
-        assert_eq!(debit.value.to_string(), "5270,");
-        assert_eq!(bond.instrument.wkn.as_deref(), Some("987654"));
+        assert_eq!(debit.value.to_string(), "100,");
+        assert_eq!(bond.instrument.wkn.as_deref(), Some("TST924"));
         let delivery = bond.details.as_ref().expect("delivery");
         assert_eq!(
             delivery.quantity,
-            Quantity::FaceAmount("5000,".parse().expect("decimal"))
+            Quantity::FaceAmount("1000,".parse().expect("decimal"))
         );
         assert_eq!(delivery.direction, Direction::Delivery);
-        assert_eq!(delivery.accrued_days, Some(3));
+        assert_eq!(delivery.accrued_days, Some(6));
         let interest = delivery
             .accrued_interest
             .as_ref()
             .expect("accrued interest");
         assert!(!interest.negative);
-        assert_eq!(interest.currency.as_str(), "NOK");
-        assert_eq!(interest.value.to_string(), "2,71");
+        assert_eq!(interest.currency.as_str(), "CAD");
+        assert_eq!(interest.value.to_string(), "1,25");
         assert_eq!(
             delivery
                 .effective
                 .time
                 .expect("settlement time")
                 .to_string(),
-            "15:30:00"
+            "14:05:09"
         );
         assert!(delivery.reversal);
         assert_eq!(
             delivery.narrative.as_deref(),
-            Some("Coupon adjustment\nAdditional information")
+            Some("Return excess notes\nKiln reserve allocation")
         );
     }
 
@@ -434,11 +434,11 @@ mod tests {
         for (old, new) in [
             (":22H::REDE//RECE\n", ""),
             (
-                ":19A::PSTA//NEUR5270,",
-                ":19A::PSTA//NEUR5270,\n:19A::PSTA//EUR0,",
+                ":19A::PSTA//NEUR100,",
+                ":19A::PSTA//NEUR100,\n:19A::PSTA//EUR0,",
             ),
-            ("UNIT/100,", "UNIT/N100,"),
-            ("19990521153000", "19990521253000"),
+            ("UNIT/8,", "UNIT/N8,"),
+            ("20240221140509", "20240221240509"),
             (":16R:LINK\n:20C::RELA//NONREF\n:16S:LINK\n", ""),
         ] {
             assert!(

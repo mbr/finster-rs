@@ -52,7 +52,7 @@ async fn print_balances(endpoint: &str, config: DialogConfig) -> Result<(), Box<
 }
 ```
 
-To run the [balance example](examples/hello.rs), copy `examples/credentials.json.example` to the ignored `examples/credentials.json` and fill in `endpoint` (FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin` as strings:
+To run the [balance example](examples/hello.rs), copy the repository's [example configuration](https://github.com/mbr/finster-rs/blob/master/examples/credentials.json.example) to the ignored `examples/credentials.json` and fill in `endpoint` (FinTS HTTPS URL), `bank_code` (BLZ), `user_id`, and `pin` as strings:
 
 ```sh
 cargo run --example hello < examples/credentials.json
@@ -68,9 +68,9 @@ cargo run --example activity < examples/credentials.json
 
 Pass `-- mailbox` or `-- history` after `activity` to run just one enquiry. The mailbox enquiry lists metadata without opening documents or acknowledging receipt. A bank may offer PDFs in its online banking portal but not over FinTS. The history enquiry requests all available bookings without advancing the bank's new-transactions marker. It prints private transaction details to stdout, along with the advertised retention period and the dates actually returned.
 
-The client uses HTTPS by default. See [client coverage](docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
+The client uses HTTPS by default. See [client coverage](https://github.com/mbr/finster-rs/blob/master/docs/client-coverage.md) for supported operations and their limits. The wire parser, serializer, and segment types can also be used without the client.
 
-Some banks also send settings from the older [HBCI 2.2 PIN/TAN extension](spec/extensions/hbci22-pintan/README.md). The wire codec supports all 16 segment types from that extension under `segments::extensions::hbci22_pintan`: `dk` for customer requests and `di` for bank replies and settings. For example, use `segment.decode_as::<di::Dipins1>()` to read the legacy TAN rules. These are segment types only; the client does not open HBCI 2.2 dialogs or offer PIN/TAN management methods for them.
+Some banks also send settings from the older [HBCI 2.2 PIN/TAN extension](https://github.com/mbr/finster-rs/blob/master/spec/extensions/hbci22-pintan/README.md). The wire codec supports all 16 segment types from that extension under `segments::extensions::hbci22_pintan`: `dk` for customer requests and `di` for bank replies and settings. For example, use `segment.decode_as::<di::Dipins1>()` to read the legacy TAN rules. These are segment types only; the client does not open HBCI 2.2 dialogs or offer PIN/TAN management methods for them.
 
 ## Will it work with my bank?
 
@@ -89,4 +89,10 @@ The library emits `tracing` events but does not install a subscriber. The `hello
 
 **Raw tracing discloses secrets.** `FINSTER_TRACE_RAW=1 RUST_LOG=finster::raw=trace` enables complete client requests and replies, including those that fail protocol parsing. `wire_base64` is reversible encoding, not encryption or redaction: it can contain PINs, TANs, account identifiers and financial records. Neither switch alone is enough. Prefer synthetic traffic; do not send raw output to shared terminals, log collectors or bug reports. Unset `FINSTER_TRACE_RAW` after debugging.
 
-The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol. The FinTS 3.0 specification documents are included in [`spec/`](spec/); see [`spec/README.md`](spec/README.md) for details and license terms.
+The crate owes a lot to [python-fints](https://python-fints.readthedocs.io/), which served as the primary reference for understanding the protocol.
+
+## License
+
+Finster's own code is available under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.
+
+The repository retains third-party specifications under `spec/`. They are not covered by Finster's dual license and are not included in the crate. See the [specification notices](https://github.com/mbr/finster-rs/blob/master/spec/README.md) for their sources and terms.

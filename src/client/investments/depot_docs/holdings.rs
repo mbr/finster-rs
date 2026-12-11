@@ -377,7 +377,7 @@ pub(super) fn parse(fin: &Sequence) -> Result<Position, ParseError> {
 mod tests {
     use super::{super::parse_mt535, Price, QuantityKind};
 
-    /// Fictional mixed share and bond statement based on the profile C.4 example.
+    /// Synthetic month-end inventory of shares and reserve notes.
     const FIXTURE: &str = include_str!("fixtures/holdings.mt535");
 
     /// Reads both price bases, signed quantities and multiple valuation currencies.
@@ -387,30 +387,33 @@ mod tests {
         let [shares, bonds] = page.records.as_slice() else {
             panic!("expected two positions")
         };
-        assert_eq!(shares.instrument.wkn.as_deref(), Some("123457"));
+        assert_eq!(shares.instrument.wkn.as_deref(), Some("TST810"));
         assert_eq!(shares.aggregate.kind, QuantityKind::Units);
-        assert_eq!(shares.aggregate.value.coefficient(), 100);
+        assert_eq!(shares.aggregate.value.coefficient(), 48);
         let share_quote = shares.quote.as_ref().expect("share quote");
         assert!(!share_quote.indicative);
         let Price::Actual(amount) = share_quote.price else {
             panic!("expected currency price")
         };
         assert_eq!(amount.currency.as_str(), "EUR");
-        assert_eq!(amount.value.to_string(), "54,6");
+        assert_eq!(amount.value.to_string(), "12,5");
         let [available, pending] = shares.sub_balances.as_slice() else {
             panic!("expected component balances")
         };
         assert!(available.available);
-        assert_eq!(available.details.as_deref(), Some("1LOCALKEY\n21"));
+        assert_eq!(
+            available.details.as_deref(),
+            Some("Released from escrow\nWinter allotment")
+        );
         assert!(!pending.available);
         assert!(pending.quantity.negative);
-        assert_eq!(pending.quantity.value.to_string(), "30,25");
+        assert_eq!(pending.quantity.value.to_string(), "2,75");
         assert_eq!(bonds.aggregate.kind, QuantityKind::Nominal);
         let bond_quote = bonds.quote.as_ref().expect("bond quote");
         assert!(bond_quote.indicative);
         assert_eq!(
             bond_quote.price,
-            Price::Percent("105,".parse().expect("percentage"))
+            Price::Percent("98,75".parse().expect("percentage"))
         );
         assert!(
             bonds
@@ -420,29 +423,29 @@ mod tests {
                 .time
                 .is_some()
         );
-        assert_eq!(bonds.accrued_days, Some(4));
+        assert_eq!(bonds.accrued_days, Some(8));
         assert_eq!(bonds.values.len(), 2);
-        assert_eq!(bonds.values[0].value.to_string(), "6294,65");
-        assert_eq!(bonds.values[1].currency.as_str(), "AUD");
+        assert_eq!(bonds.values[0].value.to_string(), "5372,");
+        assert_eq!(bonds.values[1].currency.as_str(), "CAD");
         assert_eq!(bonds.accrued_interest.len(), 2);
-        assert_eq!(bonds.accrued_interest[1].value.to_string(), "2,87");
+        assert_eq!(bonds.accrued_interest[1].value.to_string(), "10,");
         let fx = bonds.exchange_rate.as_ref().expect("exchange rate");
-        assert_eq!((fx.first.as_str(), fx.second.as_str()), ("AUD", "EUR"));
-        assert_eq!(fx.rate.to_string(), "0,59949");
+        assert_eq!((fx.first.as_str(), fx.second.as_str()), ("CAD", "EUR"));
+        assert_eq!(fx.rate.to_string(), "0,68");
     }
 
     /// Rejects inconsistent component balances and invalid or ambiguous price fields.
     #[test]
     fn rejects_invalid_holdings() {
         for (original, invalid) in [
-            ("UNIT/NAVL/N30,25", "UNIT/NAVL/30,25"),
-            ("UNIT/NAVL/N30,25", "FAMT/NAVL/N30,25"),
-            (":90A::INDC//PRCT/105,", ":90A::INDC//ACTU/EUR105,"),
+            ("UNIT/NAVL/N2,75", "UNIT/NAVL/2,75"),
+            ("UNIT/NAVL/N2,75", "FAMT/NAVL/N2,75"),
+            (":90A::INDC//PRCT/98,75", ":90A::INDC//ACTU/EUR98,75"),
             (
-                ":90A::INDC//PRCT/105,",
-                ":90A::INDC//PRCT/105,\n:90B::MRKT//ACTU/EUR1,",
+                ":90A::INDC//PRCT/98,75",
+                ":90A::INDC//PRCT/98,75\n:90B::MRKT//ACTU/EUR1,",
             ),
-            (":93C::BLOK//FAMT/NAVL/2500,", ":93C::BLOK//FAMT/NAVL/x"),
+            (":93C::BLOK//FAMT/NAVL/1200,", ":93C::BLOK//FAMT/NAVL/x"),
         ] {
             let modified = FIXTURE.replace(original, invalid);
             assert!(
