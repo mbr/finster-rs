@@ -53,28 +53,8 @@ fn number(s: &[u8]) -> Result<u64, Error> {
         .ok_or_else(invalid)
 }
 
-/// Checks ISO 13616 syntax and checksum without allocating a numeric string.
-pub(super) fn iban(s: &[u8]) -> bool {
-    if !(15..=34).contains(&s.len())
-        || !s[..2].iter().all(u8::is_ascii_uppercase)
-        || !s[2..4].iter().all(u8::is_ascii_digit)
-        || matches!(&s[2..4], b"00" | b"01" | b"99")
-    {
-        return false;
-    }
-    let mut r = 0u32;
-    for &b in s[4..].iter().chain(&s[..4]) {
-        r = match b {
-            b'0'..=b'9' => r * 10 + u32::from(b - b'0'),
-            b'A'..=b'Z' => r * 100 + 10 + u32::from(b - b'A'),
-            _ => return false,
-        } % 97;
-    }
-    r == 1
-}
-
 /// Checks the bank, country, location and optional branch parts of a BIC.
-pub(super) fn bic(s: &[u8]) -> bool {
+pub(in crate::client) fn bic(s: &[u8]) -> bool {
     matches!(s.len(), 8 | 11)
         && s[..6].iter().all(u8::is_ascii_uppercase)
         && s[6..]
@@ -168,7 +148,7 @@ fn inspect(
             || t[210..245].trim_ascii_end().is_empty()
             || !t[350..420].trim_ascii_end().is_empty()
             || t[420] != b'/'
-            || !iban(recipient)
+            || !crate::field::iban_checksum(recipient)
             || &recipient[..2] != country
             || &bank[4..6] != country
             || &t[455..458] != b"EUR"
@@ -364,7 +344,7 @@ impl<T: Transport> Client<T> {
                     let b = bank_bic.ok_or_else(invalid)?;
                     if s.len() != 22
                         || !s.starts_with(b"DE")
-                        || !iban(s)
+                        || !crate::field::iban_checksum(s)
                         || s[4..12] != file[261..269]
                         || s[12..] != file[272..282]
                         || !bic(b.as_str().as_bytes())

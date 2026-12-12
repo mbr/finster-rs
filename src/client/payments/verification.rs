@@ -1,10 +1,44 @@
-//! Prevents sending a payment on its own when the bank requires VOP.
+//! Pairs payments with required payee checks. Never requests opt-out.
+
+mod matching;
+pub(super) mod paired;
 
 use crate::{
     client::{Client, Error, capabilities::Capabilities},
-    segments::hi::{Hivoos1, Hivpps1},
+    segments::{
+        hi::{Hivoos1, Hivpps1},
+        hk::Hkvpp1,
+    },
     transport::Transport,
 };
+
+/// Status report version supported for an individual transfer.
+const REPORT: &str = "urn:iso:std:iso:20022:tech:xsd:pain.002.001.10";
+
+/// Negotiates an opt-in check without treating opt-out as permission.
+pub(super) fn request(caps: &Capabilities) -> Result<Option<Hkvpp1>, Error> {
+    if !required(caps, "HKCCS")? {
+        return Ok(None);
+    }
+    let version = caps.negotiate_bank("HIVPPS", &[1])?;
+    let policy = caps
+        .parameter("HIVPPS", version)
+        .ok_or(Error::Unsupported("missing payee verification parameters"))?
+        .decode_as::<Hivpps1>()?;
+    if !policy.payment_orders.iter().any(|id| id == "HKCCS")
+        || !policy.report_formats.split(';').any(|s| s == REPORT)
+        || caps.tan_required("HKVPP")? != Some(false)
+        || caps.tan_required("HKCCS")? != Some(true)
+    {
+        return Err(Error::Unsupported("unsupported payee verification policy"));
+    }
+    Ok(Some(Hkvpp1 {
+        report_descriptors: vec![REPORT.into()],
+        polling_id: None,
+        max_entries: None,
+        continuation: None,
+    }))
+}
 
 /// Refuses a standalone order if the BPD calls for a paired VOP request.
 /// No payment or verification request is transmitted by this check.
@@ -15,12 +49,21 @@ pub(crate) fn guard<T: Transport>(client: &Client<T>, payment_id: &str) -> Resul
 /// Checks all bank-advertised VOP lists, without using account-level UPD or
 /// interpreting availability of opt-out as permission to skip verification.
 fn guard_parameters(caps: &Capabilities, payment_id: &str) -> Result<(), Error> {
+    if required(caps, payment_id)? {
+        return Err(Error::Unsupported("payment requires verification of payee"));
+    }
+    Ok(())
+}
+
+/// Requires a readable, consistent set of bank policies before submission.
+fn required(caps: &Capabilities, payment_id: &str) -> Result<bool, Error> {
     if !caps.has_bpd() {
         return Err(Error::Protocol("missing current bank parameter data"));
     }
     let parameters = ["HIVPPS", "HIVOOS", "HIVPAS"]
         .into_iter()
         .flat_map(|name| caps.parameters(name));
+    let mut required = false;
     let mut has_check = false;
     let mut has_extension = false;
     for segment in parameters {
@@ -45,14 +88,12 @@ fn guard_parameters(caps: &Capabilities, payment_id: &str) -> Result<(), Error> 
             }
             _ => continue,
         };
-        if orders.iter().any(|id| id == payment_id) {
-            return Err(Error::Unsupported("payment requires verification of payee"));
-        }
+        required |= orders.iter().any(|id| id == payment_id);
     }
     if has_extension && !has_check {
         return Err(Error::Protocol("missing verification of payee order list"));
     }
-    Ok(())
+    Ok(required)
 }
 
 #[cfg(test)]

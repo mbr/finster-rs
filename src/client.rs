@@ -107,6 +107,15 @@ pub enum Error {
     /// Bank parameters are ambiguous or require capabilities not implemented.
     #[error("{0}")]
     Capability(#[source] CapabilityError),
+    /// The bank returned a payee check requiring review. Display the bank's
+    /// disclosure as untrusted text. No override or approval was sent.
+    #[error("payee verification requires review; no approval sent")]
+    PayeeReview {
+        /// Bank-reported status for display only, not a validated match.
+        status: Option<crate::field::extensions::vop::result::ResultCode>,
+        /// Untrusted text for the customer, excluded from error messages.
+        disclosure: Option<sec::Secret<String>>,
+    },
     /// Authorization failed or could not be completed safely.
     #[error("{0}")]
     Authorization(#[from] AuthError),

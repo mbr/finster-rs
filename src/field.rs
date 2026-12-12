@@ -315,6 +315,34 @@ identifier!(
     /// A FinTS IBAN field (`an ..34`), without ISO or checksum validation.
     Iban, 34
 );
+impl Iban {
+    /// Checks the international shape and MOD 97 checksum, not account existence
+    /// or country-specific domestic account rules.
+    pub fn has_valid_checksum(&self) -> bool {
+        iban_checksum(self.as_str().as_bytes())
+    }
+}
+
+/// Checks ISO 13616 syntax and checksum without allocating a numeric string.
+pub(crate) fn iban_checksum(s: &[u8]) -> bool {
+    if !(15..=34).contains(&s.len())
+        || !s[..2].iter().all(u8::is_ascii_uppercase)
+        || !s[2..4].iter().all(u8::is_ascii_digit)
+        || matches!(&s[2..4], b"00" | b"01" | b"99")
+    {
+        return false;
+    }
+    let mut r = 0u32;
+    for &b in s[4..].iter().chain(&s[..4]) {
+        r = match b {
+            b'0'..=b'9' => r * 10 + u32::from(b - b'0'),
+            b'A'..=b'Z' => r * 100 + 10 + u32::from(b - b'A'),
+            _ => return false,
+        } % 97;
+    }
+    r == 1
+}
+
 identifier!(
     /// A FinTS BIC field (`an ..11`), without ISO structure validation.
     Bic, 11

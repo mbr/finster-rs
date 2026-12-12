@@ -39,7 +39,7 @@ impl AllowlistBeneficiary {
             Self::Consumer { iban, bic } => (iban, bic.clone()),
             Self::NonConsumer { iban, bic } => (iban, Some(bic.clone())),
         };
-        if !dtazv::iban(iban.as_str().as_bytes())
+        if !iban.has_valid_checksum()
             || bic
                 .as_ref()
                 .is_some_and(|b| !dtazv::bic(b.as_str().as_bytes()))

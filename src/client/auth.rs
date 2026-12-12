@@ -110,7 +110,7 @@ enum Mode {
 #[derive(Debug)]
 pub(super) struct AuthFlow {
     /// Negotiated HKTAN/HITAN version.
-    version: u16,
+    pub(super) version: u16,
     /// Advertised credential requirements.
     mode: Mode,
     /// Whether the pinned method permits order cancellation with a TAN.

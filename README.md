@@ -2,7 +2,7 @@
 
 Finster is a [FinTS 3.0](https://www.fints.org/) codec for Rust. It uses Serde to encode and decode FinTS segments without doing any I/O. You can use it to write a client or a server.
 
-Finster ships with a small HTTPS client and a CLI for checking balances and exporting booked transactions as `camt.052` XML.
+Finster ships with a small HTTPS client and a CLI for checking balances, exporting booked transactions as `camt.052` XML and sending SEPA transfers.
 
 ## Quick start
 
@@ -24,6 +24,20 @@ finster personal.toml transactions export ./exports
 ```
 
 The CLI never prompts. If your bank requests app approval, verify the request in your banking app. Banks that require a typed TAN or manual status check need an interactive client.
+
+## SEPA transfers
+
+Preview a single EUR transfer locally, without contacting the bank:
+
+```sh
+finster personal.toml transfer --to "$IBAN" --name "Alex Example" --amount 12.34 --purpose "Invoice 42"
+```
+
+Add `--send` to submit it. The bank may execute it without an app prompt. If the login has multiple accounts, specify `--from <IBAN>`. Payment details in command-line arguments can appear in shell history and process listings.
+
+Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, read the notice. To authorize a new transfer with the same notice, add `--confirm-match <NOTICE>` to the `--send` command. Use the exact text as one argument, or an empty string if no notice was supplied. Finster never confirms a mismatch.
+
+Each `--send` starts a new payment. If the outcome is uncertain, check with your bank before sending another one.
 
 ## Client API
 

@@ -1,8 +1,9 @@
-//! Queries account balances and exports bank-supplied transaction reports.
+//! Queries accounts, exports transaction reports and submits SEPA transfers.
 
 mod accounts;
 mod export;
 mod session;
+mod transfer;
 
 use std::{error::Error, path::PathBuf, process::ExitCode};
 
@@ -13,7 +14,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "finster",
     version,
-    about = "Query FinTS accounts and export booked transactions"
+    about = "Query FinTS accounts, export booked transactions and send SEPA transfers"
 )]
 struct Cli {
     /// Bank login configuration (TOML).
@@ -32,6 +33,11 @@ enum Command {
     /// List accounts and booked balances.
     #[command(override_usage = "finster <CONFIG> accounts")]
     Accounts,
+    /// Preview or send a single immediate EUR SEPA transfer.
+    #[command(
+        override_usage = "finster <CONFIG> transfer --to <IBAN> --name <NAME> --amount <EUR> [OPTIONS]"
+    )]
+    Transfer(transfer::Transfer),
     /// Work with booked transaction history.
     #[command(subcommand, override_usage = "finster <CONFIG> transactions <COMMAND>")]
     Transactions(Transactions),
@@ -48,10 +54,11 @@ enum Transactions {
     },
 }
 
-/// Runs one enquiry per invocation and closes the completed dialog.
+/// Runs one command per invocation and closes completed enquiry dialogs.
 async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let mut client = match cli.command {
         Command::Sync => return session::synchronize(&cli.config).await,
+        Command::Transfer(args) => return transfer::run(&cli.config, args).await,
         Command::Accounts => {
             let mut client = session::connect(&cli.config).await?;
             accounts::run(&mut client).await?;

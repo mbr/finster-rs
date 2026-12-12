@@ -103,7 +103,20 @@ fn sync_rejects_existing_system_id() {
 /// Requires a usable system ID for every business command.
 #[test]
 fn business_commands_reject_missing_and_malformed_system_id() {
-    for args in [&["accounts"][..], &["transactions", "export", "out"]] {
+    for args in [
+        &["accounts"][..],
+        &["transactions", "export", "out"],
+        &[
+            "transfer",
+            "--to",
+            "DE79000000000000000002",
+            "--name",
+            "Example",
+            "--amount",
+            "0.01",
+            "--send",
+        ],
+    ] {
         for (case, line) in [
             ("absent", ""),
             ("empty", "system_id = ''"),

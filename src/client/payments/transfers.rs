@@ -1,4 +1,4 @@
-//! Submits supplied SEPA transfer documents once, with bank-specific limits.
+//! SEPA credit transfers with bank-specific limits and authorization.
 
 use self::{document::TransferDocument, policy::Policy};
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         operation::Operation,
-        payments::{inventory::ScheduledDetails, verification::guard},
+        payments::{inventory::ScheduledDetails, verification},
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub mod document;
+pub mod euro;
 mod policy;
 #[cfg(test)]
 mod tests;
@@ -285,6 +286,33 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    /// Checks the selected document against the debtor, job and both UPD limits.
+    fn validate_credit(
+        &self,
+        id: &AccountId,
+        job: &str,
+        policy: &Policy,
+        k: &Kti,
+        doc: TransferDocument<'_>,
+    ) -> Result<document::Summary, Error> {
+        let iban = k
+            .iban
+            .as_ref()
+            .ok_or(Error::Protocol("missing debtor IBAN"))?;
+        let summary = doc.inspect(iban.as_str(), k.bic.as_ref().map(|b| b.as_str()))?;
+        policy.check(job, &summary)?;
+        let row = self.capabilities().account(id)?;
+        for limit in row.limit.iter().chain(
+            row.permissions
+                .iter()
+                .filter(|p| p.transaction == job)
+                .filter_map(|p| p.limit.as_ref()),
+        ) {
+            check_limit(limit, summary.cents)?;
+        }
+        Ok(summary)
+    }
+
     /// Applies user and bank constraints before sending the one mutation.
     async fn submit_credit(
         &mut self,
@@ -305,7 +333,7 @@ impl<T: Transport> Client<T> {
             .parameter(param, v)
             .ok_or(Error::Unsupported("missing transfer parameters"))?;
         let policy = Policy::decode(job, v, segment)?;
-        guard(self, job)?;
+        verification::guard(self, job)?;
         let formats = if policy.formats.is_empty() {
             self.pain_formats()?
         } else {
@@ -319,21 +347,7 @@ impl<T: Transport> Client<T> {
                 .await?;
         }
         let k = self.payment_account(id).await?;
-        let iban = k
-            .iban
-            .as_ref()
-            .ok_or(Error::Protocol("missing debtor IBAN"))?;
-        let summary = doc.inspect(iban.as_str(), k.bic.as_ref().map(|b| b.as_str()))?;
-        policy.check(job, &summary)?;
-        let row = self.capabilities().account(id)?;
-        for limit in row.limit.iter().chain(
-            row.permissions
-                .iter()
-                .filter(|p| p.transaction == job)
-                .filter_map(|p| p.limit.as_ref()),
-        ) {
-            check_limit(limit, summary.cents)?;
-        }
+        let summary = self.validate_credit(id, job, &policy, &k, doc)?;
         if job == "HKCUM" {
             let (iban, bic) = doc.recipient()?;
             if !self.transfer_recipients(id).await?.iter().any(|r| {

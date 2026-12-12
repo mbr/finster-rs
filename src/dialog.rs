@@ -95,18 +95,25 @@ impl Responses {
         &self.raw
     }
 
+    /// Separates a companion job and its feedback before checking the main job.
+    pub(crate) fn take_companion(&mut self, reference: u16) -> ResponseSegments {
+        self.raw.retain(|s| s.reference() != Some(reference));
+        self.take_segments(reference)
+    }
+
     /// Removes the data and status associated with a single customer segment.
-    pub(crate) fn into_segments(mut self, reference: u16) -> ResponseSegments {
+    fn take_segments(&mut self, reference: u16) -> ResponseSegments {
         self.by_reference
             .remove(&reference)
             .unwrap_or_else(ResponseSegments::new)
     }
 
-    /// Includes an unbound reply only when the job explicitly defines one.
+    /// Collects the job response, including a validated final `HKTAN` if present.
     pub(crate) fn into_job_segments(
         mut self,
         reference: u16,
         job: &str,
+        final_hktan: Option<u16>,
     ) -> Result<ResponseSegments, DialogError> {
         if self.raw.iter().any(|s| {
             !matches!(
@@ -117,12 +124,24 @@ impl Responses {
         }) {
             return Err(DialogError::InconsistentFrame);
         }
-        let unbound = std::mem::take(&mut self.unref_segments);
-        let mut segments = self.into_segments(reference);
+        let mut segments = self.take_segments(reference);
+        // PIN/TAN B.4.2.1 and B.4.2.2: final feedback refers to the order
+        // even when indexed by the standalone HKTAN. Only 0020 explicitly
+        // reports execution; receipt of a segment or a valid TAN does not.
+        if segments.codes.is_empty()
+            && let Some(n) = final_hktan
+            && let Some(status) = self.by_reference.remove(&n)
+            && let [code] = status.codes.as_slice()
+            && code.message.code() == "0020"
+        {
+            segments.codes = status.codes;
+        }
         if job == "HKSZT" {
-            segments
-                .data
-                .extend(unbound.into_iter().filter(|s| s.seg_type() == "HISZT"));
+            segments.data.extend(
+                self.unref_segments
+                    .into_iter()
+                    .filter(|s| s.seg_type() == "HISZT"),
+            );
         }
         Ok(segments)
     }

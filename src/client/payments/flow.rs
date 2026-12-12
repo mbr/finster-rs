@@ -1,4 +1,6 @@
-//! Scripted end-to-end transfer exchange with a lost acknowledgement.
+//! Scripted end-to-end transfer exchanges, including a lost acknowledgement.
+
+mod verification;
 
 use std::{
     io,

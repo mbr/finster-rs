@@ -243,7 +243,10 @@ impl<T: Transport> Client<T> {
     }
 
     /// Applies the explicit HIPINS rule and prepares the pinned mechanism.
-    fn authorization_flow(&self, job: &str) -> Result<Option<AuthFlow>, Error> {
+    pub(in crate::client) fn authorization_flow(
+        &self,
+        job: &str,
+    ) -> Result<Option<AuthFlow>, Error> {
         self.ensure_active()?;
         let required = self
             .capabilities()
@@ -309,22 +312,37 @@ impl<T: Transport> Client<T> {
         let order = builder.push(request)?;
         let function = self.auth.function();
         let submission = Submission::Job(P::TYPE, P::VERSION);
-        let Some(mut flow) = flow else {
+        let Some(flow) = flow else {
             let reply = self.send(builder, &function, submission, &[order]).await?;
             check_unchallenged(reply.raw())?;
-            let result = reply.into_job_segments(order, P::TYPE)?;
+            let result = reply.into_job_segments(order, P::TYPE, None)?;
             self.activate();
             return Ok(result);
         };
-        let mut hktan = flow.start(&mut builder, P::TYPE)?;
-        let mut reply = self
+        let hktan = flow.start(&mut builder, P::TYPE)?;
+        let reply = self
             .send(builder, &function, submission, &[order, hktan])
             .await?;
+        self.finish_authorization(P::TYPE, flow, order, hktan, reply)
+            .await
+    }
+
+    /// Drives the original challenge after any companion job has been validated.
+    pub(in crate::client) async fn finish_authorization(
+        &mut self,
+        job: &'static str,
+        mut flow: AuthFlow,
+        order: u16,
+        mut hktan: u16,
+        mut reply: Responses,
+    ) -> Result<ResponseSegments, Error> {
+        let function = self.auth.function();
         let started = tokio::time::Instant::now();
         loop {
+            let continuation = flow.reference.as_ref().map(|_| hktan);
             match flow.receive(reply.raw(), order, hktan)? {
                 AuthOutcome::Complete => {
-                    let mut result = reply.into_job_segments(order, P::TYPE)?;
+                    let mut result = reply.into_job_segments(order, job, continuation)?;
                     // A standalone continuation and the original order can have
                     // the same segment number in their respective messages.
                     result.data.retain(|segment| segment.seg_type() != "HITAN");
