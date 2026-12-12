@@ -2,4 +2,5 @@
 /.direnv/
 /target
 /transactions/
+/examples/credentials.json
 result
