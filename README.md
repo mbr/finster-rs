@@ -31,9 +31,11 @@ See the [API docs](https://docs.rs/finster), [balance example](https://github.co
 
 It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.
 
-FinTS 3.0 uses its own wire format: each message is a sequence of numbered segments with fields separated by delimiters. FinTS 4.0 uses XML instead. The distinction can blur at the field level: we've seen a bank send `1040` (updated bank parameters), a return code the catalogue lists for FinTS 4, inside an otherwise ordinary FinTS 3.0 reply. That's a FinTS 4 code, not an XML message, and it doesn't switch the dialog to FinTS 4.
+FinTS 3.0 uses its own wire format: each message is a sequence of numbered segments with fields separated by delimiters. FinTS 4.0 uses XML instead.
 
-Banks don't always follow the spec either. For example, a bank can negotiate two-step authentication and then label its reply as one-step. Finster tolerates that particular mismatch and emits a `tracing::warn!` without changing the authentication method.
+Some banks include FinTS 4 return codes or segments from the HBCI 2.2 PIN/TAN extension in FinTS 3.0 replies. HBCI was the predecessor to FinTS. Banks also sometimes mislabel two-step authentication as one-step.
+
+In short, Finster tries to read bank replies in [quirks mode](https://en.wikipedia.org/wiki/Quirks_mode). When it accepts a known deviation from the spec, it logs a `warn!` message. If Finster doesn't work with your bank, please [open an issue](https://github.com/mbr/finster-rs/issues/new) describing what went wrong. Leave out credentials and account details.
 
 ## License
 
