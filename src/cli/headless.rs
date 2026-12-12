@@ -9,11 +9,9 @@ use std::{
 use finster::{
     client::{
         Client, Error as ClientError,
-        auth::{
-            AuthError,
-            integration::{Authorization, ChallengeAnswer, ChallengeHandler, StatusConfirmation},
-        },
+        auth::{AuthError, integration::Authorization},
         login::LoginStep,
+        operation::{Operation, Step},
     },
     dialog::DialogConfig,
     field::security::tan::ChallengeDetails,
@@ -74,26 +72,28 @@ fn display(details: &ChallengeDetails, mut output: impl Write) -> Result<(), Aut
     Ok(())
 }
 
-/// Allows automatic status checks but never supplies user authorization.
-struct Headless;
-
-impl ChallengeHandler for Headless {
-    fn challenge<'a>(
-        &'a mut self,
-        details: &'a ChallengeDetails,
-        decoupled: bool,
-    ) -> ChallengeAnswer<'a> {
-        Box::pin(async move {
-            if !decoupled {
-                return Err(TAN);
-            }
-            display(details, io::stderr().lock())?;
-            Ok(None)
-        })
+/// Displays automatic challenges and refuses queries requiring a user gesture.
+fn automatic(manual: bool, details: &ChallengeDetails) -> Result<(), AuthError> {
+    if manual {
+        return Err(MANUAL);
     }
+    display(details, io::stderr().lock())
+}
 
-    fn confirm_status<'a>(&'a mut self, _: &'a ChallengeDetails) -> StatusConfirmation<'a> {
-        Box::pin(async { Err(MANUAL) })
+/// Drives one business call without prompting or replaying the operation.
+pub(crate) async fn run<R, F: Future<Output = Result<R, ClientError>>>(
+    operation: Operation<F>,
+) -> Result<R, ClientError> {
+    let mut step = operation.start().await?;
+    loop {
+        step = match step {
+            Step::Complete(result) => return Ok(result),
+            Step::EnterTan(_) => return Err(TAN.into()),
+            Step::ConfirmOnDevice(approval) => {
+                automatic(approval.manual(), approval.details())?;
+                approval.poll().await?
+            }
+        };
     }
 }
 
@@ -107,11 +107,8 @@ async fn login(client: &mut Client<HttpsTransport>) -> Result<(), ClientError> {
             LoginStep::ChooseDevice(_) => return Err(MEDIUM.into()),
             LoginStep::EnterTan(_) => return Err(TAN.into()),
             LoginStep::ConfirmOnDevice(approval) => {
-                if approval.manual() {
-                    return Err(MANUAL.into());
-                }
                 let until = *deadline.get_or_insert_with(|| Instant::now() + POLL_TIMEOUT);
-                display(approval.details(), io::stderr().lock())?;
+                automatic(approval.manual(), approval.details())?;
                 if Instant::now() >= until {
                     return Err(AuthError::PollTimeout.into());
                 }
@@ -145,9 +142,7 @@ pub(super) fn client(creds: Credentials) -> Result<Client<HttpsTransport>, Box<d
         system_id: creds.system_id,
     };
     let mut client = Client::new(HttpsTransport::new(&creds.endpoint)?, config);
-    let mut auth = Authorization::default()
-        .with_handler(Box::new(Headless))
-        .with_poll_timeout(POLL_TIMEOUT);
+    let mut auth = Authorization::default().with_poll_timeout(POLL_TIMEOUT);
     if let Some(name) = creds.tan_medium {
         auth = auth.with_medium(name);
     }
@@ -167,25 +162,15 @@ pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthError, ChallengeDetails, ChallengeHandler, Headless, Secret, display};
+    use super::{AuthError, ChallengeDetails, Secret, automatic, display};
 
     /// Only automatic decoupled checks can proceed without a user gesture.
-    #[tokio::test]
-    async fn refuses_interactive_authorization() {
+    #[test]
+    fn refuses_manual_checks() {
         let details = ChallengeDetails::default();
-        assert!(
-            Headless
-                .challenge(&details, true)
-                .await
-                .expect("automatic check")
-                .is_none()
-        );
+        automatic(false, &details).expect("automatic check");
         assert!(matches!(
-            Headless.challenge(&details, false).await,
-            Err(AuthError::Unsupported(_))
-        ));
-        assert!(matches!(
-            Headless.confirm_status(&details).await,
+            automatic(true, &details),
             Err(AuthError::Unsupported(_))
         ));
     }

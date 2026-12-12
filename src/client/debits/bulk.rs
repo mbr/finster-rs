@@ -8,6 +8,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         debits::document::{Instrument, Pain008, Sequence},
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{Amount, Bic, schema::layouts::KontoverbindungInternationalV1},
@@ -273,251 +274,260 @@ macro_rules! cancellation {
 impl<T: Transport> Client<T> {
     /// Lists the scheduled collective orders for one creditor, following every
     /// referenced continuation. Does not fetch individual debit documents.
-    pub async fn scheduled_debit_batches(
+    pub fn scheduled_debit_batches(
         &mut self,
         id: &AccountId,
         bic: &Bic,
         inventory: DebitBatchInventory,
         filter: DebitBatchFilter,
-    ) -> Result<Vec<ScheduledDebitBatch>, Error> {
-        let caps = self.capabilities();
-        let (job, bpd) = match inventory {
-            DebitBatchInventory::Core => ("HKDMB", "HIDMBS"),
-            DebitBatchInventory::Business => ("HKBMB", "HIBMBS"),
-        };
-        caps.negotiate(id, job, bpd, &[1])?;
-        let account = self.debit_account(id, bic)?;
-        let (dates, count) = match inventory {
-            DebitBatchInventory::Core => {
-                let p = self.debit_parameter::<hi::Hidmbs1>()?;
-                (p.zeitraum_moeglich, p.eingabe_anzahl_eintraege_erlaubt)
-            }
-            DebitBatchInventory::Business => {
-                let p = self.debit_parameter::<hi::Hibmbs1>()?;
-                (p.zeitraum_moeglich, p.eingabe_anzahl_eintraege_erlaubt)
-            }
-        };
-        filter.validate(dates, count)?;
-        let mut pages = Pages::default();
-        let mut token = None;
-        let mut rows = Vec::new();
-        loop {
-            let response = match inventory {
+    ) -> Operation<impl Future<Output = Result<Vec<ScheduledDebitBatch>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let (job, bpd) = match inventory {
+                DebitBatchInventory::Core => ("HKDMB", "HIDMBS"),
+                DebitBatchInventory::Business => ("HKBMB", "HIBMBS"),
+            };
+            caps.negotiate(id, job, bpd, &[1])?;
+            let account = self.debit_account(id, bic)?;
+            let (dates, count) = match inventory {
                 DebitBatchInventory::Core => {
-                    self.exchange(query!(Hkdmb1, self.debit_account(id, bic)?, filter, token))
-                        .await?
+                    let p = self.debit_parameter::<hi::Hidmbs1>()?;
+                    (p.zeitraum_moeglich, p.eingabe_anzahl_eintraege_erlaubt)
                 }
                 DebitBatchInventory::Business => {
-                    self.exchange(query!(Hkbmb1, self.debit_account(id, bic)?, filter, token))
-                        .await?
+                    let p = self.debit_parameter::<hi::Hibmbs1>()?;
+                    (p.zeitraum_moeglich, p.eingabe_anzahl_eintraege_erlaubt)
                 }
             };
-            for seg in &response.data {
-                let batch: ScheduledDebitBatch = match inventory {
+            filter.validate(dates, count)?;
+            let mut pages = Pages::default();
+            let mut token = None;
+            let mut rows = Vec::new();
+            loop {
+                let response = match inventory {
                     DebitBatchInventory::Core => {
-                        (*id, seg.decode_as::<hi::Hidmb1>().map_err(Error::Decode)?).into()
+                        self.exchange(query!(Hkdmb1, self.debit_account(id, bic)?, filter, token))
+                            .await?
                     }
                     DebitBatchInventory::Business => {
-                        (*id, seg.decode_as::<hi::Hibmb1>().map_err(Error::Decode)?).into()
+                        self.exchange(query!(Hkbmb1, self.debit_account(id, bic)?, filter, token))
+                            .await?
                     }
                 };
-                if batch.account.iban != account.iban || batch.account.bic != account.bic {
-                    return Err(Error::Protocol("unexpected batch inventory account"));
+                for seg in &response.data {
+                    let batch: ScheduledDebitBatch = match inventory {
+                        DebitBatchInventory::Core => {
+                            (*id, seg.decode_as::<hi::Hidmb1>().map_err(Error::Decode)?).into()
+                        }
+                        DebitBatchInventory::Business => {
+                            (*id, seg.decode_as::<hi::Hibmb1>().map_err(Error::Decode)?).into()
+                        }
+                    };
+                    if batch.account.iban != account.iban || batch.account.bic != account.bic {
+                        return Err(Error::Protocol("unexpected batch inventory account"));
+                    }
+                    rows.push(batch);
                 }
-                rows.push(batch);
+                token = pages.next(&response)?;
+                if token.is_none() {
+                    return Ok(rows);
+                }
             }
-            token = pages.next(&response)?;
-            if token.is_none() {
-                return Ok(rows);
-            }
-        }
+        })
     }
 
     /// Cancels an inventoried batch, replaying the complete bank-supplied row.
-    pub async fn cancel_debit_batch(
+    pub fn cancel_debit_batch(
         &mut self,
         batch: ScheduledDebitBatch,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        let caps = self.capabilities();
-        let (job, bpd) = match batch.inventory {
-            DebitBatchInventory::Core => ("HKDML", "HIDMLS"),
-            DebitBatchInventory::Business => ("HKBML", "HIBMLS"),
-        };
-        caps.negotiate(&batch.source, job, bpd, &[1])?;
-        let response = match batch.inventory {
-            DebitBatchInventory::Core => self.exchange(cancellation!(Hkdml1, batch)).await?,
-            DebitBatchInventory::Business => self.exchange(cancellation!(Hkbml1, batch)).await?,
-        };
-        require_acceptance(&response)?;
-        Ok(response.codes)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let (job, bpd) = match batch.inventory {
+                DebitBatchInventory::Core => ("HKDML", "HIDMLS"),
+                DebitBatchInventory::Business => ("HKBML", "HIBMLS"),
+            };
+            caps.negotiate(&batch.source, job, bpd, &[1])?;
+            let response = match batch.inventory {
+                DebitBatchInventory::Core => self.exchange(cancellation!(Hkdml1, batch)).await?,
+                DebitBatchInventory::Business => {
+                    self.exchange(cancellation!(Hkbml1, batch)).await?
+                }
+            };
+            require_acceptance(&response)?;
+            Ok(response.codes)
+        })
     }
 
     /// Submits a scheduled batch under the selected service, without retrying
     /// it under another version or workflow. The bank determines date cutoffs.
-    pub async fn submit_debit_batch(
+    pub fn submit_debit_batch(
         &mut self,
         id: &AccountId,
         service: DebitBatchService,
         document: &Pain008,
         individual_booking: Option<bool>,
-    ) -> Result<DebitBatchConfirmation, Error> {
-        let m = document.metadata();
-        let (job, bpd, versions): (_, _, &[u16]) = match (service, &m.instrument) {
-            (DebitBatchService::Consumer, Instrument::Core) => ("HKDME", "HIDMES", &[1, 2]),
-            (DebitBatchService::Consumer, Instrument::Cor1) => ("HKDME", "HIDMES", &[2]),
-            (DebitBatchService::Business, Instrument::B2b) => ("HKBME", "HIBMES", &[1, 2]),
-            (DebitBatchService::Cor1, Instrument::Cor1) => ("HKDMC", "HIDMCS", &[1]),
-            _ => return Err(Error::Protocol("batch instrument does not match service")),
-        };
-        let caps = self.capabilities();
-        let v = caps.negotiate(id, job, bpd, versions)?;
-        if caps.account(id)?.iban.as_ref() != Some(&m.creditor.iban) {
-            return Err(Error::Protocol("batch creditor does not match account"));
-        }
-        let today = crate::client::banking_now()?.date();
-        if m.collection_date <= today {
-            return Err(Error::Protocol(
-                "scheduled batch collection date must be in the future",
-            ));
-        }
-        if !m.control_sum || m.count == 0 {
-            return Err(Error::Protocol(
-                "batch requires a control sum and transactions",
-            ));
-        }
-        let gap = today
-            .duration_until(m.collection_date)
-            .as_secs()
-            .unsigned_abs()
-            / 86400;
-        let seq = m
-            .sequence
-            .as_ref()
-            .ok_or(Error::Unsupported("missing batch sequence"))?;
-        let check_window = |min: u64, max: u64| {
-            if gap < min || gap > max {
-                Err(Error::Unsupported(
-                    "collection date outside batch lead-time window",
-                ))
-            } else {
-                Ok(())
+    ) -> Operation<impl Future<Output = Result<DebitBatchConfirmation, Error>>> {
+        self.steps.clone().run(async move {
+            let m = document.metadata();
+            let (job, bpd, versions): (_, _, &[u16]) = match (service, &m.instrument) {
+                (DebitBatchService::Consumer, Instrument::Core) => ("HKDME", "HIDMES", &[1, 2]),
+                (DebitBatchService::Consumer, Instrument::Cor1) => ("HKDME", "HIDMES", &[2]),
+                (DebitBatchService::Business, Instrument::B2b) => ("HKBME", "HIBMES", &[1, 2]),
+                (DebitBatchService::Cor1, Instrument::Cor1) => ("HKDMC", "HIDMCS", &[1]),
+                _ => return Err(Error::Protocol("batch instrument does not match service")),
+            };
+            let caps = self.capabilities();
+            let v = caps.negotiate(id, job, bpd, versions)?;
+            if caps.account(id)?.iban.as_ref() != Some(&m.creditor.iban) {
+                return Err(Error::Protocol("batch creditor does not match account"));
             }
-        };
-        macro_rules! v1_window {
-            ($p:ident) => {
-                match seq {
-                    Sequence::Final | Sequence::Recurring => check_window(
-                        $p.minimale_vorlaufzeit_fnal_rcur,
-                        $p.maximale_vorlaufzeit_fnal_rcur,
-                    )?,
-                    Sequence::First | Sequence::OneOff => check_window(
-                        $p.minimale_vorlaufzeit_frst_ooff,
-                        $p.maximale_vorlaufzeit_frst_ooff,
-                    )?,
+            let today = crate::client::banking_now()?.date();
+            if m.collection_date <= today {
+                return Err(Error::Protocol(
+                    "scheduled batch collection date must be in the future",
+                ));
+            }
+            if !m.control_sum || m.count == 0 {
+                return Err(Error::Protocol(
+                    "batch requires a control sum and transactions",
+                ));
+            }
+            let gap = today
+                .duration_until(m.collection_date)
+                .as_secs()
+                .unsigned_abs()
+                / 86400;
+            let seq = m
+                .sequence
+                .as_ref()
+                .ok_or(Error::Unsupported("missing batch sequence"))?;
+            let check_window = |min: u64, max: u64| {
+                if gap < min || gap > max {
+                    Err(Error::Unsupported(
+                        "collection date outside batch lead-time window",
+                    ))
+                } else {
+                    Ok(())
                 }
             };
-        }
-        macro_rules! limits {
-            ($p:ident, $formats:expr) => {
-                (
-                    $p.maximale_anzahl_directdebittransfer_transactioninformation,
-                    $p.summenfeld_benoetigt,
-                    $p.einzelbuchung_erlaubt,
-                    $formats,
-                )
+            macro_rules! v1_window {
+                ($p:ident) => {
+                    match seq {
+                        Sequence::Final | Sequence::Recurring => check_window(
+                            $p.minimale_vorlaufzeit_fnal_rcur,
+                            $p.maximale_vorlaufzeit_fnal_rcur,
+                        )?,
+                        Sequence::First | Sequence::OneOff => check_window(
+                            $p.minimale_vorlaufzeit_frst_ooff,
+                            $p.maximale_vorlaufzeit_frst_ooff,
+                        )?,
+                    }
+                };
+            }
+            macro_rules! limits {
+                ($p:ident, $formats:expr) => {
+                    (
+                        $p.maximale_anzahl_directdebittransfer_transactioninformation,
+                        $p.summenfeld_benoetigt,
+                        $p.einzelbuchung_erlaubt,
+                        $formats,
+                    )
+                };
+            }
+            macro_rules! v2 {
+                ($p:ident,$min:ident,$max:ident) => {{
+                    check_purposes(document, $p.zulaessige_purpose_codes.as_deref())?;
+                    let unsupported =
+                        || Error::Unsupported("batch instrument or sequence not advertised");
+                    check_window(
+                        lead_days(&$p.$min, &m.instrument, seq, true).ok_or_else(unsupported)?,
+                        lead_days(&$p.$max, &m.instrument, seq, false).ok_or_else(unsupported)?,
+                    )?;
+                    limits!($p, $p.unterstuetzte_sepadatenformate)
+                }};
+            }
+            let (count, sum, booking, formats) = match (service, v) {
+                (DebitBatchService::Consumer, 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidmes1>()?
+                        .parameter_terminierte_sepasammellastschrift_einreichen;
+                    v1_window!(p);
+                    limits!(p, Vec::new())
+                }
+                (DebitBatchService::Consumer, 2) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidmes2>()?
+                        .parameter_terminierte_sepasammellastschrift_einreichen;
+                    v2!(
+                        p,
+                        minimale_vorlaufzeit_sepalastschrift,
+                        maximale_vorlaufzeit_sepalastschrift
+                    )
+                }
+                (DebitBatchService::Business, 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hibmes1>()?
+                        .parameter_terminierte_sepafirmensammellastschrift_einreichen;
+                    v1_window!(p);
+                    limits!(p, Vec::new())
+                }
+                (DebitBatchService::Business, 2) => {
+                    let p = self
+                        .debit_parameter::<hi::Hibmes2>()?
+                        .parameter_terminierte_sepafirmensammellastschrift_einreichen;
+                    v2!(
+                        p,
+                        minimale_vorlaufzeit_sepafirmenlastschrift,
+                        maximale_vorlaufzeit_sepafirmenlastschrift
+                    )
+                }
+                (DebitBatchService::Cor1, 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidmcs1>()?
+                        .parameter_terminierte_sepacor1sammellastschrift;
+                    v1_window!(p);
+                    check_purposes(document, p.zulaessige_purpose_codes.as_deref())?;
+                    limits!(p, p.unterstuetzte_sepadatenformate)
+                }
+                _ => return Err(Error::Unsupported("batch version")),
             };
-        }
-        macro_rules! v2 {
-            ($p:ident,$min:ident,$max:ident) => {{
-                check_purposes(document, $p.zulaessige_purpose_codes.as_deref())?;
-                let unsupported =
-                    || Error::Unsupported("batch instrument or sequence not advertised");
-                check_window(
-                    lead_days(&$p.$min, &m.instrument, seq, true).ok_or_else(unsupported)?,
-                    lead_days(&$p.$max, &m.instrument, seq, false).ok_or_else(unsupported)?,
-                )?;
-                limits!($p, $p.unterstuetzte_sepadatenformate)
-            }};
-        }
-        let (count, sum, booking, formats) = match (service, v) {
-            (DebitBatchService::Consumer, 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hidmes1>()?
-                    .parameter_terminierte_sepasammellastschrift_einreichen;
-                v1_window!(p);
-                limits!(p, Vec::new())
+            if (count != 0 && u64::from(m.count) > count)
+                || (!booking && individual_booking.is_some())
+            {
+                return Err(Error::Unsupported("batch count or individual booking"));
             }
-            (DebitBatchService::Consumer, 2) => {
-                let p = self
-                    .debit_parameter::<hi::Hidmes2>()?
-                    .parameter_terminierte_sepasammellastschrift_einreichen;
-                v2!(
-                    p,
-                    minimale_vorlaufzeit_sepalastschrift,
-                    maximale_vorlaufzeit_sepalastschrift
-                )
+            if !document.is_supported_by(&self.debit_formats(formats)?) {
+                return Err(Error::Unsupported("batch document format"));
             }
-            (DebitBatchService::Business, 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hibmes1>()?
-                    .parameter_terminierte_sepafirmensammellastschrift_einreichen;
-                v1_window!(p);
-                limits!(p, Vec::new())
+            macro_rules! send {
+                ($req:ident,$ack:ident) => {{
+                    let response = self
+                        .exchange(submission!(
+                            $req,
+                            self.debit_account(id, &m.creditor.bic)?,
+                            sum,
+                            individual_booking,
+                            document
+                        ))
+                        .await?;
+                    require_acceptance(&response)?;
+                    let order_id = receipt::<hi::$ack>(&response)?.0.order_id;
+                    Ok(DebitBatchConfirmation {
+                        order_id,
+                        feedback: response.codes,
+                    })
+                }};
             }
-            (DebitBatchService::Business, 2) => {
-                let p = self
-                    .debit_parameter::<hi::Hibmes2>()?
-                    .parameter_terminierte_sepafirmensammellastschrift_einreichen;
-                v2!(
-                    p,
-                    minimale_vorlaufzeit_sepafirmenlastschrift,
-                    maximale_vorlaufzeit_sepafirmenlastschrift
-                )
+            match (service, v) {
+                (DebitBatchService::Consumer, 1) => send!(Hkdme1, Hidme1),
+                (DebitBatchService::Consumer, 2) => send!(Hkdme2, Hidme2),
+                (DebitBatchService::Business, 1) => send!(Hkbme1, Hibme1),
+                (DebitBatchService::Business, 2) => send!(Hkbme2, Hibme2),
+                (DebitBatchService::Cor1, 1) => send!(Hkdmc1, Hidmc1),
+                _ => Err(Error::Unsupported("batch version")),
             }
-            (DebitBatchService::Cor1, 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hidmcs1>()?
-                    .parameter_terminierte_sepacor1sammellastschrift;
-                v1_window!(p);
-                check_purposes(document, p.zulaessige_purpose_codes.as_deref())?;
-                limits!(p, p.unterstuetzte_sepadatenformate)
-            }
-            _ => return Err(Error::Unsupported("batch version")),
-        };
-        if (count != 0 && u64::from(m.count) > count) || (!booking && individual_booking.is_some())
-        {
-            return Err(Error::Unsupported("batch count or individual booking"));
-        }
-        if !document.is_supported_by(&self.debit_formats(formats)?) {
-            return Err(Error::Unsupported("batch document format"));
-        }
-        macro_rules! send {
-            ($req:ident,$ack:ident) => {{
-                let response = self
-                    .exchange(submission!(
-                        $req,
-                        self.debit_account(id, &m.creditor.bic)?,
-                        sum,
-                        individual_booking,
-                        document
-                    ))
-                    .await?;
-                require_acceptance(&response)?;
-                let order_id = receipt::<hi::$ack>(&response)?.0.order_id;
-                Ok(DebitBatchConfirmation {
-                    order_id,
-                    feedback: response.codes,
-                })
-            }};
-        }
-        match (service, v) {
-            (DebitBatchService::Consumer, 1) => send!(Hkdme1, Hidme1),
-            (DebitBatchService::Consumer, 2) => send!(Hkdme2, Hidme2),
-            (DebitBatchService::Business, 1) => send!(Hkbme1, Hibme1),
-            (DebitBatchService::Business, 2) => send!(Hkbme2, Hibme2),
-            (DebitBatchService::Cor1, 1) => send!(Hkdmc1, Hidmc1),
-            _ => Err(Error::Unsupported("batch version")),
-        }
+        })
     }
 }
 

@@ -4,7 +4,7 @@
 mod tests;
 
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseSegments,
     field::{
         NationalAccount,
@@ -99,43 +99,53 @@ impl<T: Transport> Client<T> {
     }
 
     /// Lists the cards issued to this user on the selected account.
-    pub async fn card_details(&mut self, account: &AccountId) -> Result<Vec<Card>, Error> {
-        let (national, _) = self.card_job::<Hiazks2>(account, "HKAZK")?;
-        let reply = self
-            .exchange(Hkazk2 {
-                kontoverbindung_auftraggeber: national,
-            })
-            .await?;
-        Ok(card_list(&reply)?
-            .into_iter()
-            .map(|details| Card {
-                account: *account,
-                details,
-            })
-            .collect())
+    pub fn card_details(
+        &mut self,
+        account: &AccountId,
+    ) -> Operation<impl Future<Output = Result<Vec<Card>, Error>>> {
+        self.steps.clone().run(async move {
+            let (national, _) = self.card_job::<Hiazks2>(account, "HKAZK")?;
+            let reply = self
+                .exchange(Hkazk2 {
+                    kontoverbindung_auftraggeber: national,
+                })
+                .await?;
+            Ok(card_list(&reply)?
+                .into_iter()
+                .map(|details| Card {
+                    account: *account,
+                    details,
+                })
+                .collect())
+        })
     }
 
     /// Requests a total block of the selected card, not just one application.
     ///
     /// On an uncertain outcome, contact the bank rather than resubmitting.
-    pub async fn block_card(&mut self, card: &Card) -> Result<CardBlockStatus, Error> {
-        let (national, params) = self.card_job::<Hikass2>(&card.account, "HKKAS")?;
-        let request = block_request(national, &card.details, &params).ok_or(Error::Unsupported(
-            "card product not advertised for blocking",
-        ))?;
-        let reply = self.exchange(request).await?;
-        super::feedback_only(&reply)?;
-        Ok(
-            if reply
-                .codes
-                .iter()
-                .any(|entry| entry.message.code() == "0020")
-            {
-                CardBlockStatus::Executed
-            } else {
-                CardBlockStatus::Accepted
-            },
-        )
+    pub fn block_card(
+        &mut self,
+        card: &Card,
+    ) -> Operation<impl Future<Output = Result<CardBlockStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let (national, params) = self.card_job::<Hikass2>(&card.account, "HKKAS")?;
+            let request = block_request(national, &card.details, &params).ok_or(
+                Error::Unsupported("card product not advertised for blocking"),
+            )?;
+            let reply = self.exchange(request).await?;
+            super::feedback_only(&reply)?;
+            Ok(
+                if reply
+                    .codes
+                    .iter()
+                    .any(|entry| entry.message.code() == "0020")
+                {
+                    CardBlockStatus::Executed
+                } else {
+                    CardBlockStatus::Accepted
+                },
+            )
+        })
     }
 
     /// Lists orderable form codes, labels and imprint options from this dialog.
@@ -147,17 +157,19 @@ impl<T: Transport> Client<T> {
     /// Orders paper forms. Success acknowledges the order, not delivery.
     ///
     /// On an uncertain outcome, do not resubmit without checking with the bank.
-    pub async fn order_forms(
+    pub fn order_forms(
         &mut self,
         account: &AccountId,
         order: FormOrder,
-    ) -> Result<(), Error> {
-        let (national, params) = self.card_job::<Hivdbs3>(account, "HKVDB")?;
-        let request = order.request(national, &params).ok_or(Error::Unsupported(
-            "form code, quantity or imprint not permitted",
-        ))?;
-        let reply = self.exchange(request).await?;
-        super::feedback_only(&reply)
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let (national, params) = self.card_job::<Hivdbs3>(account, "HKVDB")?;
+            let request = order.request(national, &params).ok_or(Error::Unsupported(
+                "form code, quantity or imprint not permitted",
+            ))?;
+            let reply = self.exchange(request).await?;
+            super::feedback_only(&reply)
+        })
     }
 }
 

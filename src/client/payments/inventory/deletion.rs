@@ -5,6 +5,7 @@ use super::{
     ScheduledBatch, ScheduledDetails, ScheduledTransfer, SepaCancellation, Transport, has_code, hi,
     hk,
 };
+use crate::client::operation::Operation;
 
 /// Validates the current permission without re-querying an account after a mutation.
 fn deletion_account<T: Transport>(
@@ -97,76 +98,82 @@ fn scheduled_fields(record: &ScheduledDetails) -> Result<ScheduledFields<'_>, Er
 
 impl<T: Transport> Client<T> {
     /// Deletes the identified prepared payment once, preserving the original skeleton when required.
-    pub async fn delete_prepared_transfer(
+    pub fn delete_prepared_transfer(
         &mut self,
         order: &PreparedTransfer,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        let r = order.details();
-        let account = deletion_account(
-            self,
-            &order.1,
-            "HKCVL",
-            "HICVLS",
-            &r.kontoverbindung_international,
-        )?;
-        let full = self
-            .inventory_parameter::<hi::Hicvls1>()?
-            .senden_der_auftragsdaten_erforderlich;
-        let response = self.exchange(prepared_deletion(account, r, full)).await?;
-        deletion_feedback(response)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            let r = order.details();
+            let account = deletion_account(
+                self,
+                &order.1,
+                "HKCVL",
+                "HICVLS",
+                &r.kontoverbindung_international,
+            )?;
+            let full = self
+                .inventory_parameter::<hi::Hicvls1>()?
+                .senden_der_auftragsdaten_erforderlich;
+            let response = self.exchange(prepared_deletion(account, r, full)).await?;
+            deletion_feedback(response)
+        })
     }
 
     /// Requests deletion of a scheduled single order once, not reversal or recall.
-    pub async fn cancel_scheduled_transfer(
+    pub fn cancel_scheduled_transfer(
         &mut self,
         order: &ScheduledTransfer,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        let ScheduledFields {
-            account,
-            descriptor,
-            file,
-            id,
-        } = scheduled_fields(order.details())?;
-        let account = deletion_account(self, &order.1, "HKCSL", "HICSLS", account)?;
-        let full = self
-            .inventory_parameter::<hi::Hicsls1>()?
-            .senden_der_auftragsdaten_erforderlich;
-        let response = self
-            .exchange(hk::Hkcsl1 {
-                kontoverbindung_international: account,
-                sepa_descriptor: full.then(|| descriptor.to_owned()),
-                sepa_pain_message: full.then(|| file.to_vec()),
-                auftragsidentifikation: id.to_owned(),
-            })
-            .await?;
-        deletion_feedback(response)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            let ScheduledFields {
+                account,
+                descriptor,
+                file,
+                id,
+            } = scheduled_fields(order.details())?;
+            let account = deletion_account(self, &order.1, "HKCSL", "HICSLS", account)?;
+            let full = self
+                .inventory_parameter::<hi::Hicsls1>()?
+                .senden_der_auftragsdaten_erforderlich;
+            let response = self
+                .exchange(hk::Hkcsl1 {
+                    kontoverbindung_international: account,
+                    sepa_descriptor: full.then(|| descriptor.to_owned()),
+                    sepa_pain_message: full.then(|| file.to_vec()),
+                    auftragsidentifikation: id.to_owned(),
+                })
+                .await?;
+            deletion_feedback(response)
+        })
     }
 
     /// Requests deletion of the entire scheduled batch, including its original summary for comparison.
-    pub async fn cancel_scheduled_transfer_batch(
+    pub fn cancel_scheduled_transfer_batch(
         &mut self,
         order: &ScheduledBatch,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        let r = order.details();
-        let account = deletion_account(
-            self,
-            &order.1,
-            "HKCML",
-            "HICMLS",
-            &r.kontoverbindung_international,
-        )?;
-        self.inventory_parameter::<hi::Hicmls1>()?;
-        let response = self
-            .exchange(hk::Hkcml1 {
-                kontoverbindung_international: Some(account),
-                auftragsidentifikation: r.auftragsidentifikation.clone(),
-                einreichungsdatum: Some(r.einreichungsdatum),
-                ausfuehrungsdatum: Some(r.ausfuehrungsdatum),
-                anzahl_der_auftraege: Some(r.anzahl_der_auftraege),
-                summe_der_betraege: Some(r.summe_der_betraege),
-            })
-            .await?;
-        deletion_feedback(response)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            let r = order.details();
+            let account = deletion_account(
+                self,
+                &order.1,
+                "HKCML",
+                "HICMLS",
+                &r.kontoverbindung_international,
+            )?;
+            self.inventory_parameter::<hi::Hicmls1>()?;
+            let response = self
+                .exchange(hk::Hkcml1 {
+                    kontoverbindung_international: Some(account),
+                    auftragsidentifikation: r.auftragsidentifikation.clone(),
+                    einreichungsdatum: Some(r.einreichungsdatum),
+                    ausfuehrungsdatum: Some(r.ausfuehrungsdatum),
+                    anzahl_der_auftraege: Some(r.anzahl_der_auftraege),
+                    summe_der_betraege: Some(r.summe_der_betraege),
+                })
+                .await?;
+            deletion_feedback(response)
+        })
     }
 }
 

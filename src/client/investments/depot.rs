@@ -11,7 +11,7 @@ use super::{
     has_no_entries, records,
 };
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseSegments,
     field::CurrencyCode,
     segments::{
@@ -61,114 +61,122 @@ fn fragment<R: SegmentPayload>(response: &ResponseSegments) -> Result<Option<R>,
 
 impl<T: Transport> Client<T> {
     /// Downloads a complete SRG 1998 MT 535 holdings statement or `None` for no entries.
-    pub async fn securities_holdings_document(
+    pub fn securities_holdings_document(
         &mut self,
         depot: &AccountId,
         options: &HoldingsOptions,
-    ) -> Result<Option<Vec<u8>>, Error> {
-        let caps = self.capabilities();
-        let version = caps.negotiate(depot, "HKWPD", "HIWPDS", &[6])?;
-        let params = caps
-            .parameter("HIWPDS", version)
-            .ok_or(Error::Unsupported("HIWPDS"))?
-            .decode_as::<Hiwpds6>()
-            .map_err(Error::Decode)?
-            .parameter_depotaufstellung;
-        if (options.currency.is_some() && !params.waehrung_der_depotaufstellung_waehlbar)
-            || (options.quote_quality.is_some() && !params.kursqualitaet_waehlbar)
-        {
-            return Err(Error::Unsupported("requested depot valuation preference"));
-        }
-        let account = caps
-            .account(depot)?
-            .account
-            .clone()
-            .ok_or(Error::Unsupported("depot lacks domestic identifiers"))?;
-        self.collect_depot_report(
-            |cursor| Hkwpd6 {
-                depot: account.clone(),
-                waehrung_der_depotaufstellung: options.currency,
-                kursqualitaet: options.quote_quality.map(QuoteQuality::wire),
-                maximale_anzahl_eintraege: None,
-                aufsetzpunkt: cursor,
-            },
-            |r: Hiwpd6| r.depotaufstellung,
-        )
-        .await
+    ) -> Operation<impl Future<Output = Result<Option<Vec<u8>>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let version = caps.negotiate(depot, "HKWPD", "HIWPDS", &[6])?;
+            let params = caps
+                .parameter("HIWPDS", version)
+                .ok_or(Error::Unsupported("HIWPDS"))?
+                .decode_as::<Hiwpds6>()
+                .map_err(Error::Decode)?
+                .parameter_depotaufstellung;
+            if (options.currency.is_some() && !params.waehrung_der_depotaufstellung_waehlbar)
+                || (options.quote_quality.is_some() && !params.kursqualitaet_waehlbar)
+            {
+                return Err(Error::Unsupported("requested depot valuation preference"));
+            }
+            let account = caps
+                .account(depot)?
+                .account
+                .clone()
+                .ok_or(Error::Unsupported("depot lacks domestic identifiers"))?;
+            self.collect_depot_report(
+                |cursor| Hkwpd6 {
+                    depot: account.clone(),
+                    waehrung_der_depotaufstellung: options.currency,
+                    kursqualitaet: options.quote_quality.map(QuoteQuality::wire),
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt: cursor,
+                },
+                |r: Hiwpd6| r.depotaufstellung,
+            )
+            .await
+        })
     }
 
     /// Downloads a complete SRG 1998 MT 536 movement statement or `None` for no entries.
-    pub async fn securities_transactions_document(
+    pub fn securities_transactions_document(
         &mut self,
         depot: &AccountId,
         query: &DepotTransactions,
-    ) -> Result<Option<Vec<u8>>, Error> {
-        if query
-            .from
-            .zip(query.through)
-            .is_some_and(|(from, through)| from > through)
-        {
-            return Err(Error::Protocol("inverted depot movement date range"));
-        }
-        if let Some(instrument) = &query.instrument {
-            instrument.validate()?;
-        }
-        let caps = self.capabilities();
-        let version = caps.negotiate(depot, "HKWDU", "HIWDUS", &[5])?;
-        caps.parameter("HIWDUS", version)
-            .ok_or(Error::Unsupported("HIWDUS"))?
-            .decode_as::<Hiwdus5>()
-            .map_err(Error::Decode)?;
-        let account = caps
-            .account(depot)?
-            .account
-            .clone()
-            .ok_or(Error::Unsupported("depot lacks domestic identifiers"))?;
-        self.collect_depot_report(
-            |cursor| Hkwdu5 {
-                depot: account.clone(),
-                alle_depots: query.all_depots,
-                wertpapierreferenz: query.instrument.as_ref().map(InstrumentReference::wire),
-                zeitraum_von: query.from,
-                zeitraum_bis: query.through,
-                maximale_anzahl_eintraege: None,
-                aufsetzpunkt: cursor,
-            },
-            |r: Hiwdu5| r.umsatzauskunft,
-        )
-        .await
+    ) -> Operation<impl Future<Output = Result<Option<Vec<u8>>, Error>>> {
+        self.steps.clone().run(async move {
+            if query
+                .from
+                .zip(query.through)
+                .is_some_and(|(from, through)| from > through)
+            {
+                return Err(Error::Protocol("inverted depot movement date range"));
+            }
+            if let Some(instrument) = &query.instrument {
+                instrument.validate()?;
+            }
+            let caps = self.capabilities();
+            let version = caps.negotiate(depot, "HKWDU", "HIWDUS", &[5])?;
+            caps.parameter("HIWDUS", version)
+                .ok_or(Error::Unsupported("HIWDUS"))?
+                .decode_as::<Hiwdus5>()
+                .map_err(Error::Decode)?;
+            let account = caps
+                .account(depot)?
+                .account
+                .clone()
+                .ok_or(Error::Unsupported("depot lacks domestic identifiers"))?;
+            self.collect_depot_report(
+                |cursor| Hkwdu5 {
+                    depot: account.clone(),
+                    alle_depots: query.all_depots,
+                    wertpapierreferenz: query.instrument.as_ref().map(InstrumentReference::wire),
+                    zeitraum_von: query.from,
+                    zeitraum_bis: query.through,
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt: cursor,
+                },
+                |r: Hiwdu5| r.umsatzauskunft,
+            )
+            .await
+        })
     }
 
     /// Retrieves holdings in statement order, preserving quantities and page boundaries.
-    pub async fn securities_holdings(
+    pub fn securities_holdings(
         &mut self,
         depot: &AccountId,
         options: &HoldingsOptions,
-    ) -> Result<Vec<StatementPage<Position>>, Error> {
-        let Some(document) = self.securities_holdings_document(depot, options).await? else {
-            return Ok(Vec::new());
-        };
-        let pages = parse_holdings_document(&document)
-            .map_err(|ParseError::Invalid(reason)| Error::Protocol(reason))?;
-        self.check_depot_pages(depot, &pages)?;
-        Ok(pages)
+    ) -> Operation<impl Future<Output = Result<Vec<StatementPage<Position>>, Error>>> {
+        self.steps.clone().run(async move {
+            let Some(document) = self.securities_holdings_document(depot, options).await? else {
+                return Ok(Vec::new());
+            };
+            let pages = parse_holdings_document(&document)
+                .map_err(|ParseError::Invalid(reason)| Error::Protocol(reason))?;
+            self.check_depot_pages(depot, &pages)?;
+            Ok(pages)
+        })
     }
 
     /// Retrieves depot movements without merging transactions for the same instrument.
-    pub async fn securities_transactions(
+    pub fn securities_transactions(
         &mut self,
         depot: &AccountId,
         query: &DepotTransactions,
-    ) -> Result<Vec<StatementPage<Transaction>>, Error> {
-        let Some(document) = self.securities_transactions_document(depot, query).await? else {
-            return Ok(Vec::new());
-        };
-        let pages = parse_transactions_document(&document)
-            .map_err(|ParseError::Invalid(reason)| Error::Protocol(reason))?;
-        if !query.all_depots {
-            self.check_depot_pages(depot, &pages)?;
-        }
-        Ok(pages)
+    ) -> Operation<impl Future<Output = Result<Vec<StatementPage<Transaction>>, Error>>> {
+        self.steps.clone().run(async move {
+            let Some(document) = self.securities_transactions_document(depot, query).await? else {
+                return Ok(Vec::new());
+            };
+            let pages = parse_transactions_document(&document)
+                .map_err(|ParseError::Invalid(reason)| Error::Protocol(reason))?;
+            if !query.all_depots {
+                self.check_depot_pages(depot, &pages)?;
+            }
+            Ok(pages)
+        })
     }
 
     /// Compares the reported safekeeping account with the selected UPD account.

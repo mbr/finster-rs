@@ -5,6 +5,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
+        operation::Operation,
         payments::{transfers::document::TransferDocument, verification},
     },
     field::{Amount, Decimal, schema::layouts::KontoverbindungInternationalV1},
@@ -183,36 +184,38 @@ impl<T: Transport> Client<T> {
     /// bank format and totals. Exchange-rate instructions and equivalent amounts
     /// are unsupported even when the instructed amount is EUR. Reconcile any unknown
     /// outcome before taking further action.
-    pub async fn send_international_transfer(
+    pub fn send_international_transfer(
         &mut self,
         id: &AccountId,
         document: TransferDocument<'_>,
-    ) -> Result<ForeignTransferReceipt, Error> {
-        let caps = self.capabilities();
-        let version = caps.negotiate(id, "HKAUP", "HIAUPS", &[1])?;
-        let row = caps.account(id)?;
-        if row.currency.is_some_and(|ccy| ccy.as_str() != "EUR") {
-            return Err(Error::Unsupported(
-                "AZV currency conversion is not supported",
-            ));
-        }
-        if row.limit.is_some()
-            || row
-                .permissions
-                .iter()
-                .any(|p| p.transaction == "HKAUP" && p.limit.is_some())
-        {
-            return Err(Error::Unsupported(
-                "cannot evaluate account or transaction limit",
-            ));
-        }
-        let bpd = caps
-            .parameter("HIAUPS", version)
-            .ok_or(Error::Unsupported("missing AZV parameters"))?;
-        let params = policy(bpd, document.descriptor())?;
-        verification::guard(self, "HKAUP")?;
-        let account = self.payment_account(id).await?;
-        let request = order(account, params, document)?;
-        receipt(self.exchange(request).await?)
+    ) -> Operation<impl Future<Output = Result<ForeignTransferReceipt, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let version = caps.negotiate(id, "HKAUP", "HIAUPS", &[1])?;
+            let row = caps.account(id)?;
+            if row.currency.is_some_and(|ccy| ccy.as_str() != "EUR") {
+                return Err(Error::Unsupported(
+                    "AZV currency conversion is not supported",
+                ));
+            }
+            if row.limit.is_some()
+                || row
+                    .permissions
+                    .iter()
+                    .any(|p| p.transaction == "HKAUP" && p.limit.is_some())
+            {
+                return Err(Error::Unsupported(
+                    "cannot evaluate account or transaction limit",
+                ));
+            }
+            let bpd = caps
+                .parameter("HIAUPS", version)
+                .ok_or(Error::Unsupported("missing AZV parameters"))?;
+            let params = policy(bpd, document.descriptor())?;
+            verification::guard(self, "HKAUP")?;
+            let account = self.payment_account(id).await?;
+            let request = order(account, params, document)?;
+            receipt(self.exchange(request).await?)
+        })
     }
 }

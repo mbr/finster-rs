@@ -1,6 +1,6 @@
 //! Confirmation and receipt continuations for immediately preceding bank replies.
 
-use super::{Client, Error};
+use super::{Client, Error, operation::Operation, session::State};
 use crate::{
     dialog::request::{ResponseSegments, Severity},
     field::schema::codes::CustomerDecision,
@@ -61,19 +61,49 @@ impl<T: Transport> Client<T> {
         )
     }
 
-    /// Submits an actual customer decision after scope-specific preflight.
-    pub(super) async fn service_declaration(
+    /// Reserves the next message for this declaration after scope-specific checks.
+    pub(super) fn declaration(
         &mut self,
-        text: String,
         code: Option<Vec<u8>>,
         reference: Option<String>,
+    ) -> Declaration<'_, T> {
+        self.state = State::Poisoned;
+        Declaration {
+            client: self,
+            code,
+            reference,
+        }
+    }
+}
+
+/// The sole continuation that can reactivate a dialog awaiting HKWEK.
+pub(super) struct Declaration<'a, T: Transport> {
+    /// Original dialog, disabled if the declaration is abandoned.
+    client: &'a mut Client<T>,
+    /// Bank evidence to send instead of the text, when supplied.
+    code: Option<Vec<u8>>,
+    /// Reference linking the decision to the preceding order.
+    reference: Option<String>,
+}
+
+impl<T: Transport> Declaration<'_, T> {
+    /// Releases the typed receipt only after the bank confirms the declaration.
+    pub(super) fn submit<R>(
+        self,
+        text: String,
         decision: CustomerDecision,
-    ) -> Result<(), Error> {
-        status_only(
-            &self
-                .exchange(declaration(text, code, reference, decision))
-                .await?,
-        )
+        receipt: R,
+    ) -> Operation<impl Future<Output = Result<R, Error>>> {
+        self.client.steps.clone().run(async move {
+            let request = declaration(text, self.code, self.reference, decision);
+            self.client.activate();
+            self.client
+                .exchange(request)
+                .await
+                .and_then(|reply| status_only(&reply))
+                .inspect_err(|_| self.client.state = State::Poisoned)?;
+            Ok(receipt)
+        })
     }
 }
 

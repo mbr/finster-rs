@@ -4,7 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use super::{Pages, has_no_entries, national};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseSegments,
     field::schema::{codes::StatementFormat, layouts::UnterstuetzteCamtmessagesV1},
     segments::{SegmentPayload, hi, hk},
@@ -363,178 +363,184 @@ enum Address {
 
 impl<T: Transport> Client<T> {
     /// Lists the available statements for one account across all pages.
-    pub async fn list_statements(
+    pub fn list_statements(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<StatementIndexEntry>, Error> {
-        let v = self
-            .capabilities()
-            .negotiate(id, "HKKAU", "HIKAUS", &[3, 2, 1])?;
-        let account = if v == 1 {
-            Address::National(national(self.capabilities().account(id)?)?)
-        } else {
-            Address::International(self.account_identifiers(id).await?)
-        };
-        let mut pages = Pages::default();
-        let mut entries = vec![];
-        let mut cursor = None;
-        loop {
-            macro_rules! list {
-                ($ty:ident,$field:ident,$acct:expr) => {
-                    self.exchange(hk::$ty {
-                        $field: $acct,
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: cursor,
-                    })
-                    .await?
-                };
-            }
-            let page = match (&account, v) {
-                (Address::National(a), 1) => list!(Hkkau1, kontoverbindung_auftraggeber, a.clone()),
-                (Address::International(a), 2) => {
-                    list!(Hkkau2, kontoverbindung_international, super::copy_kti(a))
-                }
-                (Address::International(a), 3) => {
-                    list!(Hkkau3, kontoverbindung_international, super::copy_kti(a))
-                }
-                _ => return Err(Error::Unsupported("HKKAU layout")),
+    ) -> Operation<impl Future<Output = Result<Vec<StatementIndexEntry>, Error>>> {
+        self.steps.clone().run(async move {
+            let v = self
+                .capabilities()
+                .negotiate(id, "HKKAU", "HIKAUS", &[3, 2, 1])?;
+            let account = if v == 1 {
+                Address::National(national(self.capabilities().account(id)?)?)
+            } else {
+                Address::International(self.account_identifiers(id).await?)
             };
-            cursor = pages.next(&page)?;
-            for seg in data(&page)? {
-                entries.push(index_entry(v, seg)?);
+            let mut pages = Pages::default();
+            let mut entries = vec![];
+            let mut cursor = None;
+            loop {
+                macro_rules! list {
+                    ($ty:ident,$field:ident,$acct:expr) => {
+                        self.exchange(hk::$ty {
+                            $field: $acct,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: cursor,
+                        })
+                        .await?
+                    };
+                }
+                let page = match (&account, v) {
+                    (Address::National(a), 1) => {
+                        list!(Hkkau1, kontoverbindung_auftraggeber, a.clone())
+                    }
+                    (Address::International(a), 2) => {
+                        list!(Hkkau2, kontoverbindung_international, super::copy_kti(a))
+                    }
+                    (Address::International(a), 3) => {
+                        list!(Hkkau3, kontoverbindung_international, super::copy_kti(a))
+                    }
+                    _ => return Err(Error::Unsupported("HKKAU layout")),
+                };
+                cursor = pages.next(&page)?;
+                for seg in data(&page)? {
+                    entries.push(index_entry(v, seg)?);
+                }
+                if cursor.is_none() {
+                    return Ok(entries);
+                }
             }
-            if cursor.is_none() {
-                return Ok(entries);
-            }
-        }
+        })
     }
 
     /// Delivers each page to `store` before acknowledging receipt to the bank.
     ///
     /// Return success from `store` only after preserving the documents. A later
     /// error does not undo delivery or acknowledgement of earlier pages.
-    pub async fn download_statements(
+    pub fn download_statements(
         &mut self,
         id: &AccountId,
         format: StatementDelivery,
         selector: StatementSelector,
         mut store: impl FnMut(Vec<StatementDocument>) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let (job, bpd, versions): (_, _, &[u16]) = match (&format, &selector) {
-            (StatementDelivery::Conventional(_), StatementSelector::Document(_)) => {
-                ("HKEKA", "HIEKAS", &[6])
-            }
-            (StatementDelivery::Conventional(_), _) => ("HKEKA", "HIEKAS", &[6, 5, 4, 3]),
-            (_, StatementSelector::Document(_)) => {
-                return Err(Error::Unsupported("document ID requires HKEKA:6"));
-            }
-            (StatementDelivery::Pdf, _) => ("HKEKP", "HIEKPS", &[2, 1]),
-            (StatementDelivery::Camt(_), _) => ("HKECA", "HIECAS", &[1]),
-        };
-        let caps = self.capabilities();
-        caps.check_account(id, job)?;
-        let mut selected = None;
-        for &v in versions {
-            let Some(parameter) = caps.parameter(bpd, v) else {
-                continue;
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let (job, bpd, versions): (_, _, &[u16]) = match (&format, &selector) {
+                (StatementDelivery::Conventional(_), StatementSelector::Document(_)) => {
+                    ("HKEKA", "HIEKAS", &[6])
+                }
+                (StatementDelivery::Conventional(_), _) => ("HKEKA", "HIEKAS", &[6, 5, 4, 3]),
+                (_, StatementSelector::Document(_)) => {
+                    return Err(Error::Unsupported("document ID requires HKEKA:6"));
+                }
+                (StatementDelivery::Pdf, _) => ("HKEKP", "HIEKPS", &[2, 1]),
+                (StatementDelivery::Camt(_), _) => ("HKECA", "HIECAS", &[1]),
             };
-            let params = match settings(parameter, &format) {
-                Ok(p) => p,
-                Err(Error::Unsupported(_)) => continue,
-                Err(e) => return Err(e),
-            };
-            if !params.historical && matches!(selector, StatementSelector::Number { .. }) {
-                continue;
-            }
-            caps.negotiate_bank(bpd, &[v])?;
-            selected = Some((v, params));
-            break;
-        }
-        let (v, params) = selected.ok_or(Error::Unsupported(
-            "no offered statement layout supports this query",
-        ))?;
-        let (number, year, docid) = match selector {
-            StatementSelector::Current => (None, None, None),
-            StatementSelector::Document(id) => (None, None, Some(id)),
-            StatementSelector::Number { number, year } => (Some(number), year, None),
-        };
-        if params.receipt {
-            self.statement_followup(id, "HKQTG", "HIQTGS")?;
-        }
-        let upd = caps.account(id)?;
-        let upd_iban = upd.iban.clone();
-        let upd_bic = super::information::extension_bic(upd.extension.as_deref())?;
-        let limit = (params.receipt && params.limit_allowed).then_some(1);
-        let account = if v == 3 && job == "HKEKA" {
-            Address::National(national(self.capabilities().account(id)?)?)
-        } else {
-            Address::International(self.account_identifiers(id).await?)
-        };
-        let mut pages = Pages::default();
-        let mut cursor = None;
-        loop {
-            macro_rules! fetch {
-                ($ty:ident, $($field:ident : $value:expr),+) => {
-                    self.exchange(hk::$ty {
-                        $($field: $value,)+
-                        kontoauszugsnummer: number,
-                        kontoauszugsjahr: year,
-                        maximale_anzahl_eintraege: limit,
-                        aufsetzpunkt: cursor,
-                    }).await?
+            let caps = self.capabilities();
+            caps.check_account(id, job)?;
+            let mut selected = None;
+            for &v in versions {
+                let Some(parameter) = caps.parameter(bpd, v) else {
+                    continue;
                 };
+                let params = match settings(parameter, &format) {
+                    Ok(p) => p,
+                    Err(Error::Unsupported(_)) => continue,
+                    Err(e) => return Err(e),
+                };
+                if !params.historical && matches!(selector, StatementSelector::Number { .. }) {
+                    continue;
+                }
+                caps.negotiate_bank(bpd, &[v])?;
+                selected = Some((v, params));
+                break;
             }
-            let page = match (&format, v, &account) {
-                (StatementDelivery::Conventional(f), 3, Address::National(a)) => {
-                    fetch!(Hkeka3,kontoverbindung_auftraggeber:a.clone(),kontoauszugsformat:Some(*f))
-                }
-                (StatementDelivery::Conventional(f), 4, Address::International(a)) => {
-                    fetch!(Hkeka4,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f))
-                }
-                (StatementDelivery::Conventional(f), 5, Address::International(a)) => {
-                    fetch!(Hkeka5,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f))
-                }
-                (StatementDelivery::Conventional(f), 6, Address::International(a)) => {
-                    fetch!(Hkeka6,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f),dokumentenid:docid.clone())
-                }
-                (StatementDelivery::Camt(f), 1, Address::International(a)) => {
-                    fetch!(Hkeca1,kontoverbindung_international:super::copy_kti(a),unterstuetzte_camtmessages:UnterstuetzteCamtmessagesV1{camtdescriptor:vec![f.clone()]})
-                }
-                (StatementDelivery::Pdf, 1, Address::International(a)) => {
-                    fetch!(Hkekp1,kontoverbindung_international:super::copy_kti(a))
-                }
-                (StatementDelivery::Pdf, 2, Address::International(a)) => {
-                    fetch!(Hkekp2,kontoverbindung_international:super::copy_kti(a))
-                }
-                _ => return Err(Error::Unsupported("statement request layout")),
+            let (v, params) = selected.ok_or(Error::Unsupported(
+                "no offered statement layout supports this query",
+            ))?;
+            let (number, year, docid) = match selector {
+                StatementSelector::Current => (None, None, None),
+                StatementSelector::Document(id) => (None, None, Some(id)),
+                StatementSelector::Number { number, year } => (Some(number), year, None),
             };
-            cursor = pages.next(&page)?;
-            let (iban, bic) = match &account {
-                Address::International(a) => (
-                    a.iban.as_ref().or(upd_iban.as_ref()),
-                    a.bic.as_ref().or(upd_bic.as_ref()),
-                ),
-                Address::National(_) => (upd_iban.as_ref(), upd_bic.as_ref()),
+            if params.receipt {
+                self.statement_followup(id, "HKQTG", "HIQTGS")?;
+            }
+            let upd = caps.account(id)?;
+            let upd_iban = upd.iban.clone();
+            let upd_bic = super::information::extension_bic(upd.extension.as_deref())?;
+            let limit = (params.receipt && params.limit_allowed).then_some(1);
+            let account = if v == 3 && job == "HKEKA" {
+                Address::National(national(self.capabilities().account(id)?)?)
+            } else {
+                Address::International(self.account_identifiers(id).await?)
             };
-            let docs = data(&page)?
-                .iter()
-                .map(|s| {
-                    let doc = document(&format, v, params.encoded, s)?;
-                    doc.verify(iban, bic, number, year, docid.as_deref())?;
-                    Ok::<_, Error>(doc)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if !docs.is_empty() {
-                let receipt = params.receipt.then(|| receipt_code(&docs));
-                store(docs)?;
-                if let Some(quittungscode) = receipt.transpose()? {
-                    self.service_receipt(quittungscode).await?;
+            let mut pages = Pages::default();
+            let mut cursor = None;
+            loop {
+                macro_rules! fetch {
+                    ($ty:ident, $($field:ident : $value:expr),+) => {
+                        self.exchange(hk::$ty {
+                            $($field: $value,)+
+                            kontoauszugsnummer: number,
+                            kontoauszugsjahr: year,
+                            maximale_anzahl_eintraege: limit,
+                            aufsetzpunkt: cursor,
+                        }).await?
+                    };
+                }
+                let page = match (&format, v, &account) {
+                    (StatementDelivery::Conventional(f), 3, Address::National(a)) => {
+                        fetch!(Hkeka3,kontoverbindung_auftraggeber:a.clone(),kontoauszugsformat:Some(*f))
+                    }
+                    (StatementDelivery::Conventional(f), 4, Address::International(a)) => {
+                        fetch!(Hkeka4,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f))
+                    }
+                    (StatementDelivery::Conventional(f), 5, Address::International(a)) => {
+                        fetch!(Hkeka5,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f))
+                    }
+                    (StatementDelivery::Conventional(f), 6, Address::International(a)) => {
+                        fetch!(Hkeka6,kontoverbindung_international:super::copy_kti(a),kontoauszugsformat:Some(*f),dokumentenid:docid.clone())
+                    }
+                    (StatementDelivery::Camt(f), 1, Address::International(a)) => {
+                        fetch!(Hkeca1,kontoverbindung_international:super::copy_kti(a),unterstuetzte_camtmessages:UnterstuetzteCamtmessagesV1{camtdescriptor:vec![f.clone()]})
+                    }
+                    (StatementDelivery::Pdf, 1, Address::International(a)) => {
+                        fetch!(Hkekp1,kontoverbindung_international:super::copy_kti(a))
+                    }
+                    (StatementDelivery::Pdf, 2, Address::International(a)) => {
+                        fetch!(Hkekp2,kontoverbindung_international:super::copy_kti(a))
+                    }
+                    _ => return Err(Error::Unsupported("statement request layout")),
+                };
+                cursor = pages.next(&page)?;
+                let (iban, bic) = match &account {
+                    Address::International(a) => (
+                        a.iban.as_ref().or(upd_iban.as_ref()),
+                        a.bic.as_ref().or(upd_bic.as_ref()),
+                    ),
+                    Address::National(_) => (upd_iban.as_ref(), upd_bic.as_ref()),
+                };
+                let docs = data(&page)?
+                    .iter()
+                    .map(|s| {
+                        let doc = document(&format, v, params.encoded, s)?;
+                        doc.verify(iban, bic, number, year, docid.as_deref())?;
+                        Ok::<_, Error>(doc)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !docs.is_empty() {
+                    let receipt = params.receipt.then(|| receipt_code(&docs));
+                    store(docs)?;
+                    if let Some(quittungscode) = receipt.transpose()? {
+                        self.service_receipt(quittungscode).await?;
+                    }
+                }
+                if cursor.is_none() {
+                    return Ok(());
                 }
             }
-            if cursor.is_none() {
-                return Ok(());
-            }
-        }
+        })
     }
 }
 

@@ -7,6 +7,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -159,87 +160,91 @@ pub struct CancellationReceipt {
 impl<T: Transport> Client<T> {
     /// Retrieves changed bank notices for a depot, optionally for one order.
     /// Supply only this bank's cached revisions. An empty slice asks for all.
-    pub async fn order_notices(
+    pub fn order_notices(
         &mut self,
         depot: &AccountId,
         order: Option<&OrderReference>,
         known: &[NoticeVersion],
-    ) -> Result<Vec<Notice>, Error> {
-        let (depot, _) = order_context(self, depot, "HKWPH", "HIWPHS", &[3])?;
-        check_revisions(known)?;
-        if let Some(order) = order {
-            order.validate()?;
-        }
-        let p = params::<Hiwphs3>(self.capabilities())?.parameter_wichtige_informationen;
-        let (instruction, number) = order.map(OrderReference::parts).unwrap_or_default();
-        if (instruction.is_some() && !p.auftragsidentifikation_erlaubt)
-            || (number.is_some() && !p.ordernummer_erlaubt)
-            || known
-                .iter()
-                .filter_map(|v| v.category.as_ref())
-                .any(|c| !p.zulaessige_kategorien.contains(c))
-        {
-            return Err(Error::Unsupported("bank does not allow this notice filter"));
-        }
-        let result = self
-            .exchange(Hkwph3 {
-                depot,
-                auftragsidentifikation: instruction,
-                ordernummer: number,
-                referenz_auf_wichtige_informationen: known
+    ) -> Operation<impl Future<Output = Result<Vec<Notice>, Error>>> {
+        self.steps.clone().run(async move {
+            let (depot, _) = order_context(self, depot, "HKWPH", "HIWPHS", &[3])?;
+            check_revisions(known)?;
+            if let Some(order) = order {
+                order.validate()?;
+            }
+            let p = params::<Hiwphs3>(self.capabilities())?.parameter_wichtige_informationen;
+            let (instruction, number) = order.map(OrderReference::parts).unwrap_or_default();
+            if (instruction.is_some() && !p.auftragsidentifikation_erlaubt)
+                || (number.is_some() && !p.ordernummer_erlaubt)
+                || known
                     .iter()
-                    .map(NoticeVersion::wire)
-                    .collect(),
-            })
-            .await?;
-        if result.codes.iter().any(|c| c.message.code() == "3040") {
-            return Err(Error::Protocol(
-                "unexpected continuation for securities notices",
-            ));
-        }
-        let [reply]: [Hiwph3; 1] = super::records(&result)?
-            .try_into()
-            .map_err(|_| Error::Protocol("expected one securities notices response"))?;
-        let mut notices: Vec<_> = reply
-            .wichtige_informationen
-            .into_iter()
-            .map(Notice::try_from)
-            .collect::<Result<_, _>>()?;
-        notices.retain(|n| !known.contains(&n.revision));
-        Ok(notices)
+                    .filter_map(|v| v.category.as_ref())
+                    .any(|c| !p.zulaessige_kategorien.contains(c))
+            {
+                return Err(Error::Unsupported("bank does not allow this notice filter"));
+            }
+            let result = self
+                .exchange(Hkwph3 {
+                    depot,
+                    auftragsidentifikation: instruction,
+                    ordernummer: number,
+                    referenz_auf_wichtige_informationen: known
+                        .iter()
+                        .map(NoticeVersion::wire)
+                        .collect(),
+                })
+                .await?;
+            if result.codes.iter().any(|c| c.message.code() == "3040") {
+                return Err(Error::Protocol(
+                    "unexpected continuation for securities notices",
+                ));
+            }
+            let [reply]: [Hiwph3; 1] = super::records(&result)?
+                .try_into()
+                .map_err(|_| Error::Protocol("expected one securities notices response"))?;
+            let mut notices: Vec<_> = reply
+                .wichtige_informationen
+                .into_iter()
+                .map(Notice::try_from)
+                .collect::<Result<_, _>>()?;
+            notices.retain(|n| !known.contains(&n.revision));
+            Ok(notices)
+        })
     }
 
     /// Requests cancellation once; acceptance is subject to intervening execution.
     /// Pass all currently held revisions explicitly acknowledged by the customer
     /// when the bank requires them. Never retry after an ambiguous response.
-    pub async fn cancel_order(
+    pub fn cancel_order(
         &mut self,
         depot: &AccountId,
         order: &OrderReference,
         acknowledged: &[NoticeVersion],
-    ) -> Result<CancellationReceipt, Error> {
-        let (depot, _) = order_context(self, depot, "HKWPS", "HIWPSS", &[3])?;
-        order.validate()?;
-        check_revisions(acknowledged)?;
-        let p = params::<Hiwpss3>(self.capabilities())?;
-        if !p.wichtige_informationen_verpflichtend && !acknowledged.is_empty() {
-            return Err(Error::Unsupported(
-                "bank forbids notice references for cancellation",
-            ));
-        }
-        let (instruction, number) = order.parts();
-        let result = self
-            .exchange(Hkwps3 {
-                depot: Some(depot),
-                auftragsidentifikation: instruction,
-                ordernummer: number,
-                referenz_auf_wichtige_informationen: acknowledged
-                    .iter()
-                    .map(NoticeVersion::wire)
-                    .collect(),
-            })
-            .await?;
-        cancellation_receipt(result)
+    ) -> Operation<impl Future<Output = Result<CancellationReceipt, Error>>> {
+        self.steps.clone().run(async move {
+            let (depot, _) = order_context(self, depot, "HKWPS", "HIWPSS", &[3])?;
+            order.validate()?;
+            check_revisions(acknowledged)?;
+            let p = params::<Hiwpss3>(self.capabilities())?;
+            if !p.wichtige_informationen_verpflichtend && !acknowledged.is_empty() {
+                return Err(Error::Unsupported(
+                    "bank forbids notice references for cancellation",
+                ));
+            }
+            let (instruction, number) = order.parts();
+            let result = self
+                .exchange(Hkwps3 {
+                    depot: Some(depot),
+                    auftragsidentifikation: instruction,
+                    ordernummer: number,
+                    referenz_auf_wichtige_informationen: acknowledged
+                        .iter()
+                        .map(NoticeVersion::wire)
+                        .collect(),
+                })
+                .await?;
+            cancellation_receipt(result)
+        })
     }
 }
 

@@ -6,7 +6,10 @@ use jiff::civil::{Date, Time};
 
 use super::{collect_pages, depot_job, details::TradingVenue, quotes::QuotationUnit};
 use crate::{
-    client::{Client, Error, capabilities::AccountId, investments::InstrumentReference},
+    client::{
+        Client, Error, capabilities::AccountId, investments::InstrumentReference,
+        operation::Operation,
+    },
     field::{
         Amount, CurrencyCode, Decimal, NationalAccount,
         job::JobParameters,
@@ -386,39 +389,43 @@ impl NewIssueQuery {
 
 impl<T: Transport> Client<T> {
     /// Lists fixed-price offers, optionally limited to a bank-advertised group.
-    pub async fn fixed_price_offers(
+    pub fn fixed_price_offers(
         &mut self,
         query: &FixedPriceQuery,
-    ) -> Result<Vec<FixedPriceOffer>, Error> {
-        let (version, _) = depot_job(self, None, "HKWFP", "HIWFPS", &[3])?;
-        let params = self
-            .capabilities()
-            .parameter("HIWFPS", version)
-            .ok_or(Error::Unsupported("missing fixed-price parameters"))?;
-        query.validate(params)?;
-        collect_pages::<_, _, Hiwfp3, _>(self, |cursor| query.page(cursor)).await
+    ) -> Operation<impl Future<Output = Result<Vec<FixedPriceOffer>, Error>>> {
+        self.steps.clone().run(async move {
+            let (version, _) = depot_job(self, None, "HKWFP", "HIWFPS", &[3])?;
+            let params = self
+                .capabilities()
+                .parameter("HIWFPS", version)
+                .ok_or(Error::Unsupported("missing fixed-price parameters"))?;
+            query.validate(params)?;
+            collect_pages::<_, _, Hiwfp3, _>(self, |cursor| query.page(cursor)).await
+        })
     }
 
     /// Lists issues by subscription deadline, with undated announcements last.
-    pub async fn new_issues(
+    pub fn new_issues(
         &mut self,
         depot: Option<&AccountId>,
         query: &NewIssueQuery,
-    ) -> Result<Vec<NewIssue>, Error> {
-        let (version, national) = depot_job(self, depot, "HKNEA", "HINEAS", &[2])?;
-        let params = self
-            .capabilities()
-            .parameter("HINEAS", version)
-            .ok_or(Error::Unsupported("missing new issue parameters"))?
-            .decode_as()
-            .map_err(Error::Decode)?;
-        query.validate(params)?;
-        let mut issues = collect_pages::<_, _, Hinea2, NewIssue>(self, |cursor| {
-            query.page(national.as_ref(), cursor)
+    ) -> Operation<impl Future<Output = Result<Vec<NewIssue>, Error>>> {
+        self.steps.clone().run(async move {
+            let (version, national) = depot_job(self, depot, "HKNEA", "HINEAS", &[2])?;
+            let params = self
+                .capabilities()
+                .parameter("HINEAS", version)
+                .ok_or(Error::Unsupported("missing new issue parameters"))?
+                .decode_as()
+                .map_err(Error::Decode)?;
+            query.validate(params)?;
+            let mut issues = collect_pages::<_, _, Hinea2, NewIssue>(self, |cursor| {
+                query.page(national.as_ref(), cursor)
+            })
+            .await?;
+            issues.sort_by_key(|row| (row.closes.is_none(), row.closes));
+            Ok(issues)
         })
-        .await?;
-        issues.sort_by_key(|row| (row.closes.is_none(), row.closes));
-        Ok(issues)
     }
 }
 

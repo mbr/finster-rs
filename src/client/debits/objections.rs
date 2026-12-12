@@ -4,7 +4,7 @@ use jiff::civil::Date;
 
 use super::{Pages, require_acceptance};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
         Amount, Bic, Iban,
@@ -176,78 +176,83 @@ fn append_page(
 
 impl<T: Transport> Client<T> {
     /// Lists returnable direct debits and their revocation state across all pages.
-    pub async fn direct_debit_objections(
+    pub fn direct_debit_objections(
         &mut self,
         account: &AccountId,
         bic: &Bic,
         query: DebitObjectionQuery,
-    ) -> Result<DebitObjections, Error> {
-        self.capabilities()
-            .negotiate(account, "HKDSB", "HIDSBS", &[1])?;
-        query.validate(&self.debit_parameter::<Hidsbs1>()?)?;
-        let mut pages = Pages::default();
-        let mut cursor = None;
-        let mut output = DebitObjections {
-            entries: Vec::new(),
-            feedback: Vec::new(),
-        };
-        loop {
-            let debtor = self.debit_account(account, bic)?;
-            let iban = debtor
-                .iban
-                .clone()
-                .ok_or(Error::Protocol("missing debit account IBAN"))?;
-            let reply = self
-                .exchange(Hkdsb1 {
-                    kontoverbindung_international_kunde: debtor,
-                    von_datum: query.from,
-                    bis_datum: query.through,
-                    maximale_anzahl_eintraege: query.page_size.map(u64::from),
-                    aufsetzpunkt: cursor,
-                })
-                .await?;
-            cursor = append_page(&mut output, &mut pages, reply, &iban)?;
-            if cursor.is_none() {
-                return Ok(output);
+    ) -> Operation<impl Future<Output = Result<DebitObjections, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities()
+                .negotiate(account, "HKDSB", "HIDSBS", &[1])?;
+            query.validate(&self.debit_parameter::<Hidsbs1>()?)?;
+            let mut pages = Pages::default();
+            let mut cursor = None;
+            let mut output = DebitObjections {
+                entries: Vec::new(),
+                feedback: Vec::new(),
+            };
+            loop {
+                let debtor = self.debit_account(account, bic)?;
+                let iban = debtor
+                    .iban
+                    .clone()
+                    .ok_or(Error::Protocol("missing debit account IBAN"))?;
+                let reply = self
+                    .exchange(Hkdsb1 {
+                        kontoverbindung_international_kunde: debtor,
+                        von_datum: query.from,
+                        bis_datum: query.through,
+                        maximale_anzahl_eintraege: query.page_size.map(u64::from),
+                        aufsetzpunkt: cursor,
+                    })
+                    .await?;
+                cursor = append_page(&mut output, &mut pages, reply, &iban)?;
+                if cursor.is_none() {
+                    return Ok(output);
+                }
             }
-        }
+        })
     }
 
     /// Objects to a direct debit by bank reference or by booking details per BPD.
     ///
     /// A return may incur a charge. An indeterminate reply must not be retried
     /// automatically.
-    pub async fn object_to_direct_debit(
+    pub fn object_to_direct_debit(
         &mut self,
         account: &AccountId,
         booking: DebitBooking,
         reason: Option<DirectDebitReturnReason>,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.capabilities()
-            .negotiate(account, "HKDSW", "HIDSWS", &[1])?;
-        let expected = self
-            .capabilities()
-            .account(account)?
-            .iban
-            .as_ref()
-            .ok_or(Error::Protocol("missing debit account IBAN"))?;
-        if booking.debtor.iban.as_ref() != Some(expected) {
-            return Err(Error::Protocol(
-                "objection debtor does not match selected account",
-            ));
-        }
-        let params = self
-            .debit_parameter::<Hidsws1>()?
-            .parameter_sepalastschriftwiderspruch;
-        let request = booking.objection(params.senden_der_auftragsdaten_erforderlich, reason)?;
-        let reply = self.exchange(request).await?;
-        require_acceptance(&reply)?;
-        if !reply.data.is_empty() {
-            return Err(Error::Protocol(
-                "unexpected debit objection data; do not resubmit",
-            ));
-        }
-        Ok(reply.codes)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities()
+                .negotiate(account, "HKDSW", "HIDSWS", &[1])?;
+            let expected = self
+                .capabilities()
+                .account(account)?
+                .iban
+                .as_ref()
+                .ok_or(Error::Protocol("missing debit account IBAN"))?;
+            if booking.debtor.iban.as_ref() != Some(expected) {
+                return Err(Error::Protocol(
+                    "objection debtor does not match selected account",
+                ));
+            }
+            let params = self
+                .debit_parameter::<Hidsws1>()?
+                .parameter_sepalastschriftwiderspruch;
+            let request =
+                booking.objection(params.senden_der_auftragsdaten_erforderlich, reason)?;
+            let reply = self.exchange(request).await?;
+            require_acceptance(&reply)?;
+            if !reply.data.is_empty() {
+                return Err(Error::Protocol(
+                    "unexpected debit objection data; do not resubmit",
+                ));
+            }
+            Ok(reply.codes)
+        })
     }
 }
 

@@ -42,6 +42,7 @@ impl<T: Transport> fmt::Debug for LoginStep<'_, T> {
 }
 
 /// Holds the device names returned by this login's inventory request.
+#[must_use = "select a device or cancel login"]
 pub struct ChooseDevice<'a, T: Transport> {
     /// Suspended initialization.
     driver: Driver<'a, T>,
@@ -68,6 +69,7 @@ impl<'a, T: Transport> ChooseDevice<'a, T> {
 }
 
 /// Holds a bound challenge requiring a TAN in the next signature trailer.
+#[must_use = "submit a TAN or cancel login"]
 pub struct EnterTan<'a, T: Transport> {
     /// Suspended initialization.
     driver: Driver<'a, T>,
@@ -91,6 +93,7 @@ impl<'a, T: Transport> EnterTan<'a, T> {
 }
 
 /// Holds a bound challenge awaiting approval on a separate channel.
+#[must_use = "poll for approval or cancel login"]
 pub struct ConfirmOnDevice<'a, T: Transport> {
     /// Suspended initialization.
     driver: Driver<'a, T>,

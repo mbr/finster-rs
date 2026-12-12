@@ -4,7 +4,7 @@ use jiff::civil::{Date, Time};
 
 use super::{check_unpaged, records, single_record, status_only};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseSegments,
     field::{
         CountryCode, NationalAccount,
@@ -268,63 +268,69 @@ impl<T: Transport> Client<T> {
     }
 
     /// Reads all authorized customer and spouse records for this account.
-    pub async fn customer_details(
+    pub fn customer_details(
         &mut self,
         account: &AccountId,
-    ) -> Result<Vec<CustomerRecord>, Error> {
-        let account = self.customer_account::<Hikdds1>(account, "HKKDD")?;
-        customer_records(
-            &self
-                .exchange(Hkkdd1 {
-                    kontoverbindung_auftraggeber: account,
-                })
-                .await?,
-        )
+    ) -> Operation<impl Future<Output = Result<Vec<CustomerRecord>, Error>>> {
+        self.steps.clone().run(async move {
+            let account = self.customer_account::<Hikdds1>(account, "HKKDD")?;
+            customer_records(
+                &self
+                    .exchange(Hkkdd1 {
+                        kontoverbindung_auftraggeber: account,
+                    })
+                    .await?,
+            )
+        })
     }
 
     /// Submits one address change; never resubmits after an ambiguous reply.
-    pub async fn change_address(
+    pub fn change_address(
         &mut self,
         account: &AccountId,
         address: CustomerAddress,
-    ) -> Result<AddressChangeStatus, Error> {
-        let account = self.customer_account::<Hiadrs1>(account, "HKADR")?;
-        let reply = self
-            .exchange(Hkadr1 {
-                kontoverbindung_auftraggeber: account,
-                adressdaten: address.into(),
-            })
-            .await?;
-        status_only(&reply)?;
-        if reply.codes.iter().any(|c| c.message.code() == "0020") {
-            Ok(AddressChangeStatus::Executed)
-        } else if reply.codes.iter().any(|c| c.message.code() == "0010") {
-            Ok(AddressChangeStatus::Accepted)
-        } else {
-            Err(Error::Protocol("unrecognized address change status"))
-        }
+    ) -> Operation<impl Future<Output = Result<AddressChangeStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let account = self.customer_account::<Hiadrs1>(account, "HKADR")?;
+            let reply = self
+                .exchange(Hkadr1 {
+                    kontoverbindung_auftraggeber: account,
+                    adressdaten: address.into(),
+                })
+                .await?;
+            status_only(&reply)?;
+            if reply.codes.iter().any(|c| c.message.code() == "0020") {
+                Ok(AddressChangeStatus::Executed)
+            } else if reply.codes.iter().any(|c| c.message.code() == "0010") {
+                Ok(AddressChangeStatus::Accepted)
+            } else {
+                Err(Error::Protocol("unrecognized address change status"))
+            }
+        })
     }
 
     /// Reads the bank's full civil timestamp and zone from the current dialog.
-    pub async fn server_time(&mut self) -> Result<ServerTime, Error> {
-        self.ensure_active()?;
-        let caps = self.capabilities();
-        caps.check_general("HKSZT")?;
-        caps.negotiate_bank("HISZTS", &[1])?;
-        caps.parameter("HISZTS", 1)
-            .ok_or(Error::Unsupported("HISZTS"))?
-            .decode_as::<Hiszts1>()
-            .map_err(Error::Decode)?;
-        let reply = self.exchange(Hkszt1 {}).await?;
-        check_unpaged(&reply)?;
-        let result = single_record::<Hiszt1>(&reply)?;
-        Ok(ServerTime {
-            date: result.serverzeit.datum,
-            time: result
-                .serverzeit
-                .uhrzeit
-                .ok_or(Error::Protocol("missing bank time of day"))?,
-            zone: result.zeitzone,
+    pub fn server_time(&mut self) -> Operation<impl Future<Output = Result<ServerTime, Error>>> {
+        self.steps.clone().run(async move {
+            self.ensure_active()?;
+            let caps = self.capabilities();
+            caps.check_general("HKSZT")?;
+            caps.negotiate_bank("HISZTS", &[1])?;
+            caps.parameter("HISZTS", 1)
+                .ok_or(Error::Unsupported("HISZTS"))?
+                .decode_as::<Hiszts1>()
+                .map_err(Error::Decode)?;
+            let reply = self.exchange(Hkszt1 {}).await?;
+            check_unpaged(&reply)?;
+            let result = single_record::<Hiszt1>(&reply)?;
+            Ok(ServerTime {
+                date: result.serverzeit.datum,
+                time: result
+                    .serverzeit
+                    .uhrzeit
+                    .ok_or(Error::Protocol("missing bank time of day"))?,
+                zone: result.zeitzone,
+            })
         })
     }
 }

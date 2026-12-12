@@ -8,6 +8,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         investments::{InstrumentReference, Pages, QuoteQuality, has_no_entries, records},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{
@@ -158,48 +159,50 @@ impl From<BoersenkursV1> for MarketPrice {
 
 impl<T: Transport> Client<T> {
     /// Fetches quotes for an instrument or advertised package across all pages.
-    pub async fn quotes(
+    pub fn quotes(
         &mut self,
         depot: Option<&AccountId>,
         selection: &QuoteSelection,
         options: &QuoteOptions,
-    ) -> Result<Vec<Quote>, Error> {
-        let (version, account) = depot_job(self, depot, "HKWPK", "HIWPKS", &[3])?;
-        let parameters = self
-            .capabilities()
-            .parameter("HIWPKS", version)
-            .ok_or(Error::Unsupported("missing securities quote parameters"))?
-            .decode_as::<Hiwpks3>()
-            .map_err(Error::Decode)?
-            .parameter_wertpapierkurse;
-        let mut cursor = None;
-        let mut pages = Pages::default();
-        let mut result = Vec::new();
-        loop {
-            let mut query = request(&parameters, account.as_ref(), selection, options)?;
-            query.aufsetzpunkt = cursor;
-            let response = self.exchange(query).await?;
-            let quotes = quotes_on_page(&response)?;
-            if let QuoteSelection::Instrument(reference) = selection {
-                for quote in &quotes {
-                    if &quote.instrument != reference
-                        || options
-                            .venue
-                            .as_ref()
-                            .is_some_and(|venue| venue != &quote.venue)
-                    {
-                        return Err(Error::Protocol(
-                            "bank returned a quote for another instrument or venue",
-                        ));
+    ) -> Operation<impl Future<Output = Result<Vec<Quote>, Error>>> {
+        self.steps.clone().run(async move {
+            let (version, account) = depot_job(self, depot, "HKWPK", "HIWPKS", &[3])?;
+            let parameters = self
+                .capabilities()
+                .parameter("HIWPKS", version)
+                .ok_or(Error::Unsupported("missing securities quote parameters"))?
+                .decode_as::<Hiwpks3>()
+                .map_err(Error::Decode)?
+                .parameter_wertpapierkurse;
+            let mut cursor = None;
+            let mut pages = Pages::default();
+            let mut result = Vec::new();
+            loop {
+                let mut query = request(&parameters, account.as_ref(), selection, options)?;
+                query.aufsetzpunkt = cursor;
+                let response = self.exchange(query).await?;
+                let quotes = quotes_on_page(&response)?;
+                if let QuoteSelection::Instrument(reference) = selection {
+                    for quote in &quotes {
+                        if &quote.instrument != reference
+                            || options
+                                .venue
+                                .as_ref()
+                                .is_some_and(|venue| venue != &quote.venue)
+                        {
+                            return Err(Error::Protocol(
+                                "bank returned a quote for another instrument or venue",
+                            ));
+                        }
                     }
                 }
+                result.extend(quotes);
+                cursor = pages.next(&response)?;
+                if cursor.is_none() {
+                    return Ok(result);
+                }
             }
-            result.extend(quotes);
-            cursor = pages.next(&response)?;
-            if cursor.is_none() {
-                return Ok(result);
-            }
-        }
+        })
     }
 }
 

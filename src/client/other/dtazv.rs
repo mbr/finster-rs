@@ -12,6 +12,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
         payments::verification,
     },
     field::{
@@ -262,170 +263,174 @@ impl<T: Transport> Client<T> {
     ///
     /// Version 9 needs the servicing bank BIC and a matching German UPD IBAN.
     /// Success means acceptance, not settlement. Never retry an uncertain order.
-    pub async fn submit_dtazv_transfer(
+    pub fn submit_dtazv_transfer(
         &mut self,
         id: &AccountId,
         edition: Edition,
         bank_bic: Option<&Bic>,
         file: Vec<u8>,
-    ) -> Result<(), Error> {
-        verification::guard(self, "HKAUB")?;
-        let c = self.capabilities();
-        let versions: &[u16] = match edition {
-            Edition::July2003 => &[6, 8, 9],
-            Edition::May2004 => &[7, 8, 9],
-            Edition::October2009 => &[8, 9],
-        };
-        let mut candidates = versions.iter().rev().copied();
-        let domestic = debtor(c, id, "HKAUB")?;
-        let legacy = Decimal::from_parts(12500, 0).map_err(|_| invalid())?;
-        let (v, max, threshold) = loop {
-            let v = candidates
-                .next()
-                .ok_or(Error::Unsupported("no matching DTAZV handbook advertised"))?;
-            let Some(p) = c.parameter("HIAUBS", v) else {
-                continue;
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            verification::guard(self, "HKAUB")?;
+            let c = self.capabilities();
+            let versions: &[u16] = match edition {
+                Edition::July2003 => &[6, 8, 9],
+                Edition::May2004 => &[7, 8, 9],
+                Edition::October2009 => &[8, 9],
             };
-            c.negotiate(id, "HKAUB", "HIAUBS", &[v])?;
-            let (jobs, limits) = match v {
+            let mut candidates = versions.iter().rev().copied();
+            let domestic = debtor(c, id, "HKAUB")?;
+            let legacy = Decimal::from_parts(12500, 0).map_err(|_| invalid())?;
+            let (v, max, threshold) = loop {
+                let v = candidates
+                    .next()
+                    .ok_or(Error::Unsupported("no matching DTAZV handbook advertised"))?;
+                let Some(p) = c.parameter("HIAUBS", v) else {
+                    continue;
+                };
+                c.negotiate(id, "HKAUB", "HIAUBS", &[v])?;
+                let (jobs, limits) = match v {
+                    6 => {
+                        let b = p.decode_as::<hi::Hiaubs6>()?;
+                        (
+                            b.maximale_anzahl_auftraege,
+                            Some((
+                                b.parameter_auslandsueberweisung.maximale_anzahl_tsaetze,
+                                legacy,
+                            )),
+                        )
+                    }
+                    7 => {
+                        let b = p.decode_as::<hi::Hiaubs7>()?;
+                        (
+                            b.maximale_anzahl_auftraege,
+                            Some((
+                                b.parameter_auslandsueberweisung.maximale_anzahl_tsaetze,
+                                legacy,
+                            )),
+                        )
+                    }
+                    8 => {
+                        let b = p.decode_as::<hi::Hiaubs8>()?;
+                        (
+                            b.maximale_anzahl_auftraege,
+                            aub_limits(&b.parameter_auslandsueberweisung, edition)?,
+                        )
+                    }
+                    9 => {
+                        let b = p.decode_as::<hi::Hiaubs9>()?;
+                        (
+                            b.maximale_anzahl_auftraege,
+                            aub_limits(&b.parameter_auslandsueberweisung, edition)?,
+                        )
+                    }
+                    _ => return Err(invalid()),
+                };
+                if let Some((max, threshold)) = limits {
+                    if jobs == 0 {
+                        return Err(invalid());
+                    }
+                    break (v, max, threshold);
+                }
+            };
+            inspect(&file, &domestic, max, threshold, None)?;
+            let year = edition as u64;
+            let reply = match v {
                 6 => {
-                    let b = p.decode_as::<hi::Hiaubs6>()?;
-                    (
-                        b.maximale_anzahl_auftraege,
-                        Some((
-                            b.parameter_auslandsueberweisung.maximale_anzahl_tsaetze,
-                            legacy,
-                        )),
-                    )
+                    self.exchange(hk::Hkaub6 {
+                        kontoverbindung_auftraggeber: domestic,
+                        dtazvdatensatz: file,
+                    })
+                    .await?
                 }
                 7 => {
-                    let b = p.decode_as::<hi::Hiaubs7>()?;
-                    (
-                        b.maximale_anzahl_auftraege,
-                        Some((
-                            b.parameter_auslandsueberweisung.maximale_anzahl_tsaetze,
-                            legacy,
-                        )),
-                    )
+                    self.exchange(hk::Hkaub7 {
+                        kontoverbindung_auftraggeber: domestic,
+                        dtazvdatensatz: file,
+                    })
+                    .await?
                 }
                 8 => {
-                    let b = p.decode_as::<hi::Hiaubs8>()?;
-                    (
-                        b.maximale_anzahl_auftraege,
-                        aub_limits(&b.parameter_auslandsueberweisung, edition)?,
-                    )
+                    self.exchange(hk::Hkaub8 {
+                        kontoverbindung_auftraggeber: domestic,
+                        dtazvhandbuch: year,
+                        dtazvdatensatz: file,
+                    })
+                    .await?
                 }
                 9 => {
-                    let b = p.decode_as::<hi::Hiaubs9>()?;
-                    (
-                        b.maximale_anzahl_auftraege,
-                        aub_limits(&b.parameter_auslandsueberweisung, edition)?,
-                    )
+                    let i = c.account(id)?.iban.clone().ok_or_else(invalid)?;
+                    let s = i.as_str().as_bytes();
+                    let b = bank_bic.ok_or_else(invalid)?;
+                    if s.len() != 22
+                        || !s.starts_with(b"DE")
+                        || !iban(s)
+                        || s[4..12] != file[261..269]
+                        || s[12..] != file[272..282]
+                        || !bic(b.as_str().as_bytes())
+                        || b.as_str().as_bytes().get(4..6) != Some(b"DE")
+                    {
+                        return Err(invalid());
+                    }
+                    self.exchange(hk::Hkaub9 {
+                        kontoverbindung_international: KontoverbindungInternationalV1 {
+                            iban: Some(i),
+                            bic: Some(b.clone()),
+                            konto_depotnummer: None,
+                            unterkontomerkmal: None,
+                            kreditinstitutskennung: None,
+                        },
+                        dtazvhandbuch: year,
+                        dtazvdatensatz: file,
+                    })
+                    .await?
                 }
                 _ => return Err(invalid()),
             };
-            if let Some((max, threshold)) = limits {
-                if jobs == 0 {
-                    return Err(invalid());
-                }
-                break (v, max, threshold);
-            }
-        };
-        inspect(&file, &domestic, max, threshold, None)?;
-        let year = edition as u64;
-        let reply = match v {
-            6 => {
-                self.exchange(hk::Hkaub6 {
-                    kontoverbindung_auftraggeber: domestic,
-                    dtazvdatensatz: file,
-                })
-                .await?
-            }
-            7 => {
-                self.exchange(hk::Hkaub7 {
-                    kontoverbindung_auftraggeber: domestic,
-                    dtazvdatensatz: file,
-                })
-                .await?
-            }
-            8 => {
-                self.exchange(hk::Hkaub8 {
-                    kontoverbindung_auftraggeber: domestic,
-                    dtazvhandbuch: year,
-                    dtazvdatensatz: file,
-                })
-                .await?
-            }
-            9 => {
-                let i = c.account(id)?.iban.clone().ok_or_else(invalid)?;
-                let s = i.as_str().as_bytes();
-                let b = bank_bic.ok_or_else(invalid)?;
-                if s.len() != 22
-                    || !s.starts_with(b"DE")
-                    || !iban(s)
-                    || s[4..12] != file[261..269]
-                    || s[12..] != file[272..282]
-                    || !bic(b.as_str().as_bytes())
-                    || b.as_str().as_bytes().get(4..6) != Some(b"DE")
-                {
-                    return Err(invalid());
-                }
-                self.exchange(hk::Hkaub9 {
-                    kontoverbindung_international: KontoverbindungInternationalV1 {
-                        iban: Some(i),
-                        bic: Some(b.clone()),
-                        konto_depotnummer: None,
-                        unterkontomerkmal: None,
-                        kreditinstitutskennung: None,
-                    },
-                    dtazvhandbuch: year,
-                    dtazvdatensatz: file,
-                })
-                .await?
-            }
-            _ => return Err(invalid()),
-        };
-        feedback_only(&reply)
+            feedback_only(&reply)
+        })
     }
 
     /// Submits an express EUR payment file once (C.5.5, type 11).
     ///
     /// The bank must advertise the edition and every destination. No foreign
     /// currency ceilings are converted. Do not retry an uncertain order.
-    pub async fn submit_dtazv_express(
+    pub fn submit_dtazv_express(
         &mut self,
         id: &AccountId,
         edition: Edition,
         file: Vec<u8>,
-    ) -> Result<(), Error> {
-        verification::guard(self, "HKEUE")?;
-        let c = self.capabilities();
-        c.negotiate(id, "HKEUE", "HIEUES", &[2])?;
-        let b = c
-            .parameter("HIEUES", 2)
-            .ok_or_else(invalid)?
-            .decode_as::<hi::Hieues2>()?;
-        let h = unique(b.handbooks.iter().filter(|h| h.year == edition as u16))?;
-        let domestic = debtor(c, id, "HKEUE")?;
-        if b.job.max_orders() == 0 {
-            return Err(invalid());
-        }
-        inspect(
-            &file,
-            &domestic,
-            u64::from(h.max_transfer_records),
-            h.reporting_threshold,
-            Some(h),
-        )?;
-        feedback_only(
-            &self
-                .exchange(hk::Hkeue2 {
-                    kontoverbindung_auftraggeber: domestic,
-                    dtazvhandbuch: edition as u64,
-                    dtazvdatensatz: file,
-                })
-                .await?,
-        )
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            verification::guard(self, "HKEUE")?;
+            let c = self.capabilities();
+            c.negotiate(id, "HKEUE", "HIEUES", &[2])?;
+            let b = c
+                .parameter("HIEUES", 2)
+                .ok_or_else(invalid)?
+                .decode_as::<hi::Hieues2>()?;
+            let h = unique(b.handbooks.iter().filter(|h| h.year == edition as u16))?;
+            let domestic = debtor(c, id, "HKEUE")?;
+            if b.job.max_orders() == 0 {
+                return Err(invalid());
+            }
+            inspect(
+                &file,
+                &domestic,
+                u64::from(h.max_transfer_records),
+                h.reporting_threshold,
+                Some(h),
+            )?;
+            feedback_only(
+                &self
+                    .exchange(hk::Hkeue2 {
+                        kontoverbindung_auftraggeber: domestic,
+                        dtazvhandbuch: edition as u64,
+                        dtazvdatensatz: file,
+                    })
+                    .await?,
+            )
+        })
     }
 }
 

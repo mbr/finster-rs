@@ -11,6 +11,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, CapabilityError},
+        operation::Operation,
     },
     field::{NationalAccount, schema::layouts::ZeitstempelV1},
     segments::{
@@ -243,166 +244,170 @@ macro_rules! display_page {
 
 impl<T: Transport> Client<T> {
     /// Lists current order copies, following continuation points automatically.
-    pub async fn securities_orders(
+    pub fn securities_orders(
         &mut self,
         depot_id: &AccountId,
         selection: &OrderSelection,
-    ) -> Result<Vec<ListedOrder>, Error> {
-        let caps = self.capabilities();
-        let supported: &[u16] = if selection.own_orders_only {
-            &[3, 4]
-        } else {
-            &[2, 3, 4]
-        };
-        let version = caps.negotiate(depot_id, "HKOAN", "HIOANS", supported)?;
-        let parameter = caps
-            .parameter("HIOANS", version)
-            .ok_or(CapabilityError::Unsupported)?;
-        let group = match version {
-            2 => {
-                parameter
-                    .decode_as::<Hioans2>()
-                    .map_err(Error::Decode)?
-                    .0
-                    .group
-            }
-            3 => {
-                parameter
-                    .decode_as::<Hioans3>()
-                    .map_err(Error::Decode)?
-                    .0
-                    .group
-            }
-            4 => {
-                parameter
-                    .decode_as::<Hioans4>()
-                    .map_err(Error::Decode)?
-                    .0
-                    .group
-            }
-            _ => return Err(Error::Unsupported("unsupported securities listing version")),
-        };
-        if selection.own_orders_only && !group.own_orders_selectable {
-            return Err(Error::Unsupported("own-order selection not offered"));
-        }
-        let depot = caps
-            .account(depot_id)?
-            .account
-            .clone()
-            .ok_or(CapabilityError::MissingIdentifiers)?;
-        if let Some(reference) = &selection.reference {
-            reference.validate()?;
-        }
-        let mut pages = Pages::default();
-        let mut point = None;
-        let mut orders = Vec::new();
-        loop {
-            let (auftragsidentifikation, ordernummer) = selection
-                .reference
-                .as_ref()
-                .map(OrderReference::parts)
-                .unwrap_or_default();
-            let (response, rows) = match version {
-                2 => display_page!(
-                    self,
-                    Hkoan2 {
-                        depot: depot.clone(),
-                        alle_depots: selection.all_depots,
-                        auftragsidentifikation,
-                        ordernummer,
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: point
-                    },
-                    Hioan2
-                ),
-                3 => display_page!(
-                    self,
-                    Hkoan3 {
-                        depot: depot.clone(),
-                        alle_depots: selection.all_depots,
-                        nur_selbst_erteilte_auftraege: selection.own_orders_only,
-                        auftragsidentifikation,
-                        ordernummer,
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: point
-                    },
-                    Hioan3
-                ),
-                4 => display_page!(
-                    self,
-                    Hkoan4 {
-                        depot: depot.clone(),
-                        alle_depots: selection.all_depots,
-                        nur_selbst_erteilte_auftraege: selection.own_orders_only,
-                        auftragsidentifikation,
-                        ordernummer,
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: point
-                    },
-                    Hioan4
-                ),
+    ) -> Operation<impl Future<Output = Result<Vec<ListedOrder>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let supported: &[u16] = if selection.own_orders_only {
+                &[3, 4]
+            } else {
+                &[2, 3, 4]
+            };
+            let version = caps.negotiate(depot_id, "HKOAN", "HIOANS", supported)?;
+            let parameter = caps
+                .parameter("HIOANS", version)
+                .ok_or(CapabilityError::Unsupported)?;
+            let group = match version {
+                2 => {
+                    parameter
+                        .decode_as::<Hioans2>()
+                        .map_err(Error::Decode)?
+                        .0
+                        .group
+                }
+                3 => {
+                    parameter
+                        .decode_as::<Hioans3>()
+                        .map_err(Error::Decode)?
+                        .0
+                        .group
+                }
+                4 => {
+                    parameter
+                        .decode_as::<Hioans4>()
+                        .map_err(Error::Decode)?
+                        .0
+                        .group
+                }
                 _ => return Err(Error::Unsupported("unsupported securities listing version")),
             };
-            if rows.is_empty() && !has_no_entries(&response) {
-                return Err(Error::Protocol("missing securities order listing"));
+            if selection.own_orders_only && !group.own_orders_selectable {
+                return Err(Error::Unsupported("own-order selection not offered"));
             }
-            if !selection.all_depots && rows.iter().any(|row| row.depot != depot) {
-                return Err(Error::Protocol("order listing returned a different depot"));
+            let depot = caps
+                .account(depot_id)?
+                .account
+                .clone()
+                .ok_or(CapabilityError::MissingIdentifiers)?;
+            if let Some(reference) = &selection.reference {
+                reference.validate()?;
             }
-            orders.extend(rows);
-            point = pages.next(&response)?;
-            if point.is_none() {
-                return Ok(orders);
+            let mut pages = Pages::default();
+            let mut point = None;
+            let mut orders = Vec::new();
+            loop {
+                let (auftragsidentifikation, ordernummer) = selection
+                    .reference
+                    .as_ref()
+                    .map(OrderReference::parts)
+                    .unwrap_or_default();
+                let (response, rows) = match version {
+                    2 => display_page!(
+                        self,
+                        Hkoan2 {
+                            depot: depot.clone(),
+                            alle_depots: selection.all_depots,
+                            auftragsidentifikation,
+                            ordernummer,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: point
+                        },
+                        Hioan2
+                    ),
+                    3 => display_page!(
+                        self,
+                        Hkoan3 {
+                            depot: depot.clone(),
+                            alle_depots: selection.all_depots,
+                            nur_selbst_erteilte_auftraege: selection.own_orders_only,
+                            auftragsidentifikation,
+                            ordernummer,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: point
+                        },
+                        Hioan3
+                    ),
+                    4 => display_page!(
+                        self,
+                        Hkoan4 {
+                            depot: depot.clone(),
+                            alle_depots: selection.all_depots,
+                            nur_selbst_erteilte_auftraege: selection.own_orders_only,
+                            auftragsidentifikation,
+                            ordernummer,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: point
+                        },
+                        Hioan4
+                    ),
+                    _ => return Err(Error::Unsupported("unsupported securities listing version")),
+                };
+                if rows.is_empty() && !has_no_entries(&response) {
+                    return Err(Error::Protocol("missing securities order listing"));
+                }
+                if !selection.all_depots && rows.iter().any(|row| row.depot != depot) {
+                    return Err(Error::Protocol("order listing returned a different depot"));
+                }
+                orders.extend(rows);
+                point = pages.next(&response)?;
+                if point.is_none() {
+                    return Ok(orders);
+                }
             }
-        }
+        })
     }
 
     /// Retrieves historical copies including individual splits, in bank order.
-    pub async fn securities_order_history(
+    pub fn securities_order_history(
         &mut self,
         depot_id: &AccountId,
         reference: &OrderReference,
         all_depots: bool,
-    ) -> Result<Vec<OrderCopy>, Error> {
-        reference.validate()?;
-        let caps = self.capabilities();
-        let version = caps.negotiate(depot_id, "HKWOH", "HIWOHS", &[3])?;
-        caps.parameter("HIWOHS", version)
-            .ok_or(CapabilityError::Unsupported)?
-            .decode_as::<Hiwohs3>()
-            .map_err(Error::Decode)?;
-        let depot = caps
-            .account(depot_id)?
-            .account
-            .clone()
-            .ok_or(CapabilityError::MissingIdentifiers)?;
-        let mut pages = Pages::default();
-        let mut point = None;
-        let mut orders = Vec::new();
-        loop {
-            let (auftragsidentifikation, ordernummer) = reference.parts();
-            let response = self
-                .exchange(Hkwoh3 {
-                    depot: depot.clone(),
-                    alle_depots: all_depots,
-                    auftragsidentifikation,
-                    ordernummer,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: point,
-                })
-                .await?;
-            let rows = records::<Hiwoh3>(&response)?;
-            if rows.is_empty() && !has_no_entries(&response) {
-                return Err(Error::Protocol("missing securities order history"));
+    ) -> Operation<impl Future<Output = Result<Vec<OrderCopy>, Error>>> {
+        self.steps.clone().run(async move {
+            reference.validate()?;
+            let caps = self.capabilities();
+            let version = caps.negotiate(depot_id, "HKWOH", "HIWOHS", &[3])?;
+            caps.parameter("HIWOHS", version)
+                .ok_or(CapabilityError::Unsupported)?
+                .decode_as::<Hiwohs3>()
+                .map_err(Error::Decode)?;
+            let depot = caps
+                .account(depot_id)?
+                .account
+                .clone()
+                .ok_or(CapabilityError::MissingIdentifiers)?;
+            let mut pages = Pages::default();
+            let mut point = None;
+            let mut orders = Vec::new();
+            loop {
+                let (auftragsidentifikation, ordernummer) = reference.parts();
+                let response = self
+                    .exchange(Hkwoh3 {
+                        depot: depot.clone(),
+                        alle_depots: all_depots,
+                        auftragsidentifikation,
+                        ordernummer,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: point,
+                    })
+                    .await?;
+                let rows = records::<Hiwoh3>(&response)?;
+                if rows.is_empty() && !has_no_entries(&response) {
+                    return Err(Error::Protocol("missing securities order history"));
+                }
+                for row in rows {
+                    orders.push(OrderCopy::try_from(row)?);
+                }
+                point = pages.next(&response)?;
+                if point.is_none() {
+                    return Ok(orders);
+                }
             }
-            for row in rows {
-                orders.push(OrderCopy::try_from(row)?);
-            }
-            point = pages.next(&response)?;
-            if point.is_none() {
-                return Ok(orders);
-            }
-        }
+        })
     }
 }
 

@@ -6,7 +6,7 @@ use sec::Secret;
 
 use super::{check_unpaged, next_page, records, single_record, status_only};
 use crate::{
-    client::{Client, Error},
+    client::{Client, Error, operation::Operation},
     field::extensions::push::Product,
     segments::{
         SegmentPayload,
@@ -59,118 +59,129 @@ impl<T: Transport> Client<T> {
     }
 
     /// Registers an installation and returns its bearer token and expiry.
-    pub async fn register_push(
+    pub fn register_push(
         &mut self,
         product: Product,
         services: Vec<String>,
-    ) -> Result<Hipur1, Error> {
-        self.push_job("HKPUR")?;
-        if !self.capabilities().general_listed("HKPUR") {
-            return Err(Error::Unsupported("HKPUR not offered in UPD"));
-        }
-        let bpd = self.push_parameters::<Hipurs1>()?;
-        if services.is_empty() || !offered(&bpd, &services) {
-            return Err(Error::Unsupported("push registration services"));
-        }
-        let response = self
-            .exchange(Hkpur1 {
-                product,
-                services: services.clone(),
-            })
-            .await?;
-        check_unpaged(&response)?;
-        let reply = single_record::<Hipur1>(&response)?;
-        if !confirms(&services, &reply.services) {
-            return Err(Error::Protocol("unexpected registered services"));
-        }
-        Ok(reply)
+    ) -> Operation<impl Future<Output = Result<Hipur1, Error>>> {
+        self.steps.clone().run(async move {
+            self.push_job("HKPUR")?;
+            if !self.capabilities().general_listed("HKPUR") {
+                return Err(Error::Unsupported("HKPUR not offered in UPD"));
+            }
+            let bpd = self.push_parameters::<Hipurs1>()?;
+            if services.is_empty() || !offered(&bpd, &services) {
+                return Err(Error::Unsupported("push registration services"));
+            }
+            let response = self
+                .exchange(Hkpur1 {
+                    product,
+                    services: services.clone(),
+                })
+                .await?;
+            check_unpaged(&response)?;
+            let reply = single_record::<Hipur1>(&response)?;
+            if !confirms(&services, &reply.services) {
+                return Err(Error::Protocol("unexpected registered services"));
+            }
+            Ok(reply)
+        })
     }
 
     /// Replaces all services and optionally updates the installation metadata.
     ///
     /// Supply the current service set to refresh the token without changing
     /// subscriptions. An empty set removes the registration and its token.
-    pub async fn change_push_services(
+    pub fn change_push_services(
         &mut self,
         system_name: String,
         token: Secret<String>,
         changes: PushProductChanges,
         services: Vec<String>,
-    ) -> Result<Hipua1, Error> {
-        self.push_job("HKPUA")?;
-        self.push_parameters::<Hipuas1>()?;
-        if self.capabilities().tan_required("HKPUA")? != Some(false) {
-            return Err(Error::Unsupported(
-                "push update requires a non-TAN HIPINS rule",
-            ));
-        }
-        let bpd = self.push_parameters::<Hipurs1>()?;
-        if !offered(&bpd, &services) {
-            return Err(Error::Unsupported("push replacement services"));
-        }
-        let request = Hkpua1 {
-            system_name,
-            token,
-            services: services.clone(),
-            name: changes.name,
-            version: changes.version,
-            manufacturer: changes.manufacturer,
-        };
-        let response = self.exchange(request).await?;
-        check_unpaged(&response)?;
-        let reply = single_record::<Hipua1>(&response)?;
-        let confirmed = match &reply {
-            Hipua1::Deregistered => services.is_empty(),
-            Hipua1::Registered(state) => confirms(&services, &state.services),
-        };
-        if !confirmed {
-            return Err(Error::Protocol("unexpected push registration state"));
-        }
-        Ok(reply)
+    ) -> Operation<impl Future<Output = Result<Hipua1, Error>>> {
+        self.steps.clone().run(async move {
+            self.push_job("HKPUA")?;
+            self.push_parameters::<Hipuas1>()?;
+            if self.capabilities().tan_required("HKPUA")? != Some(false) {
+                return Err(Error::Unsupported(
+                    "push update requires a non-TAN HIPINS rule",
+                ));
+            }
+            let bpd = self.push_parameters::<Hipurs1>()?;
+            if !offered(&bpd, &services) {
+                return Err(Error::Unsupported("push replacement services"));
+            }
+            let request = Hkpua1 {
+                system_name,
+                token,
+                services: services.clone(),
+                name: changes.name,
+                version: changes.version,
+                manufacturer: changes.manufacturer,
+            };
+            let response = self.exchange(request).await?;
+            check_unpaged(&response)?;
+            let reply = single_record::<Hipua1>(&response)?;
+            let confirmed = match &reply {
+                Hipua1::Deregistered => services.is_empty(),
+                Hipua1::Registered(state) => confirms(&services, &state.services),
+            };
+            if !confirmed {
+                return Err(Error::Protocol("unexpected push registration state"));
+            }
+            Ok(reply)
+        })
     }
 
     /// Lists the user's registered installations across all response pages.
-    pub async fn registered_push_products(
+    pub fn registered_push_products(
         &mut self,
         page_size: Option<u16>,
-    ) -> Result<Vec<Product>, Error> {
-        self.push_job("HKPRB")?;
-        let bpd = self.push_parameters::<Hiprbs1>()?;
-        if page_size.is_some_and(|size| !bpd.allow_max_entries || !(1..=9999).contains(&size)) {
-            return Err(Error::Unsupported("push registry page size"));
-        }
-        let mut products = Vec::new();
-        let mut continuation = None;
-        let mut seen = HashSet::new();
-        loop {
-            let response = self
-                .exchange(Hkprb1 {
-                    max_entries: page_size,
-                    continuation,
-                })
-                .await?;
-            let page = records::<Hiprb1>(&response)?;
-            continuation = next_page(&response, &mut seen)?;
-            let no_data = response.codes.iter().any(|c| c.message.code() == "3010");
-            if page.is_empty() != no_data || (no_data && continuation.is_some()) {
-                return Err(Error::Protocol("inconsistent push registry records"));
+    ) -> Operation<impl Future<Output = Result<Vec<Product>, Error>>> {
+        self.steps.clone().run(async move {
+            self.push_job("HKPRB")?;
+            let bpd = self.push_parameters::<Hiprbs1>()?;
+            if page_size.is_some_and(|size| !bpd.allow_max_entries || !(1..=9999).contains(&size)) {
+                return Err(Error::Unsupported("push registry page size"));
             }
-            products.extend(page.into_iter().map(|row| row.product));
-            if continuation.is_none() {
-                break;
+            let mut products = Vec::new();
+            let mut continuation = None;
+            let mut seen = HashSet::new();
+            loop {
+                let response = self
+                    .exchange(Hkprb1 {
+                        max_entries: page_size,
+                        continuation,
+                    })
+                    .await?;
+                let page = records::<Hiprb1>(&response)?;
+                continuation = next_page(&response, &mut seen)?;
+                let no_data = response.codes.iter().any(|c| c.message.code() == "3010");
+                if page.is_empty() != no_data || (no_data && continuation.is_some()) {
+                    return Err(Error::Protocol("inconsistent push registry records"));
+                }
+                products.extend(page.into_iter().map(|row| row.product));
+                if continuation.is_none() {
+                    break;
+                }
             }
-        }
-        Ok(products)
+            Ok(products)
+        })
     }
 
     /// Requests removal by installation name and requires a bank acknowledgment.
-    pub async fn deregister_push_product(&mut self, system_name: String) -> Result<(), Error> {
-        self.push_job("HKPRL")?;
-        self.push_parameters::<Hiprls1>()?;
-        if self.capabilities().tan_required("HKPRL")? != Some(true) {
-            return Err(Error::Unsupported("push deregistration requires TAN"));
-        }
-        status_only(&self.exchange(Hkprl1 { system_name }).await?)
+    pub fn deregister_push_product(
+        &mut self,
+        system_name: String,
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            self.push_job("HKPRL")?;
+            self.push_parameters::<Hiprls1>()?;
+            if self.capabilities().tan_required("HKPRL")? != Some(true) {
+                return Err(Error::Unsupported("push deregistration requires TAN"));
+            }
+            status_only(&self.exchange(Hkprl1 { system_name }).await?)
+        })
     }
 }
 

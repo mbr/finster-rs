@@ -7,6 +7,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{
@@ -185,23 +186,25 @@ impl<T: Transport> Client<T> {
     /// identifiers when HISPAS explicitly allows them. An incomplete UPD pair
     /// can require HKSPA discovery. A failed lookup or rejected inquiry is not
     /// retried with a different selector.
-    pub async fn transactions(
+    pub fn transactions(
         &mut self,
         account: &AccountId,
         start: Option<Date>,
         end: Option<Date>,
         format: TurnoverFormat<'_>,
-    ) -> Result<Vec<TurnoverPage<TurnoverReport>>, Error> {
-        if matches!((start,end),(Some(start),Some(end)) if start > end) {
-            return Err(Error::Protocol("turnover range ends before it starts"));
-        }
-        let mut pages = Vec::new();
-        self.turnover(account, Selection::Period(start, end), format, |page| {
-            pages.push(page);
-            Ok(())
+    ) -> Operation<impl Future<Output = Result<Vec<TurnoverPage<TurnoverReport>>, Error>>> {
+        self.steps.clone().run(async move {
+            if matches!((start,end),(Some(start),Some(end)) if start > end) {
+                return Err(Error::Protocol("turnover range ends before it starts"));
+            }
+            let mut pages = Vec::new();
+            self.turnover(account, Selection::Period(start, end), format, |page| {
+                pages.push(page);
+                Ok(())
+            })
+            .await?;
+            Ok(pages)
         })
-        .await?;
-        Ok(pages)
     }
 
     /// Retrieves pages since the previous new-entry retrieval at the bank.
@@ -209,43 +212,47 @@ impl<T: Transport> Client<T> {
     /// The consumer can persist each page before the next request or stop with an
     /// error. A failed exchange can still advance bank state. Do not retry blindly;
     /// a period query can recover lost bookings without advancing that state.
-    pub async fn new_transactions(
+    pub fn new_transactions(
         &mut self,
         account: &AccountId,
         format: TurnoverFormat<'_>,
         receive: impl FnMut(TurnoverPage<TurnoverReport>) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        self.turnover(account, Selection::New, format, receive)
-            .await
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            self.turnover(account, Selection::New, format, receive)
+                .await
+        })
     }
 
     /// Retrieves the day's complete pending set as ordered MT942 data fields.
     ///
     /// Reconcile the snapshot rather than appending it to an earlier retrieval.
-    pub async fn pending_transactions(
+    pub fn pending_transactions(
         &mut self,
         account: &AccountId,
-    ) -> Result<Vec<TurnoverPage<Vec<u8>>>, Error> {
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKVMK", "HIVMKS", &[1])?;
-        parameters::<Hivmks1>(caps)?;
-        let national = national(caps.account(account)?)?;
-        let mut pages = Vec::new();
-        self.turnover_pages(
-            |page| {
-                pages.push(page);
-                Ok(())
-            },
-            |cursor| Hkvmk1 {
-                kontoverbindung_auftraggeber: national.clone(),
-                alle_konten: false,
-                maximale_anzahl_eintraege: None,
-                aufsetzpunkt: cursor,
-            },
-            |r: Hivmk1| Ok(r.pending),
-        )
-        .await?;
-        Ok(pages)
+    ) -> Operation<impl Future<Output = Result<Vec<TurnoverPage<Vec<u8>>>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKVMK", "HIVMKS", &[1])?;
+            parameters::<Hivmks1>(caps)?;
+            let national = national(caps.account(account)?)?;
+            let mut pages = Vec::new();
+            self.turnover_pages(
+                |page| {
+                    pages.push(page);
+                    Ok(())
+                },
+                |cursor| Hkvmk1 {
+                    kontoverbindung_auftraggeber: national.clone(),
+                    alle_konten: false,
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt: cursor,
+                },
+                |r: Hivmk1| Ok(r.pending),
+            )
+            .await?;
+            Ok(pages)
+        })
     }
 
     /// Selects one permitted order and keeps its layout and selector on all pages.

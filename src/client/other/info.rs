@@ -8,6 +8,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{
@@ -211,80 +212,90 @@ fn ordered_text(
 
 impl<T: Transport> Client<T> {
     /// Sends one signed customer message. Success acknowledges receipt only.
-    pub async fn send_customer_message(
+    pub fn send_customer_message(
         &mut self,
         text: String,
         options: MessageOptions,
-    ) -> Result<(), Error> {
-        let caps = self.capabilities();
-        let parameters = declaration::<hi::Hikdms5>(caps, "HKKDM", options.account.as_ref())?;
-        let account = options
-            .account
-            .as_ref()
-            .map(|id| national(caps, id))
-            .transpose()?;
-        let request = message(text, account, options, parameters).ok_or(Error::Unsupported(
-            "message exceeds allowed length or is empty",
-        ))?;
-        let reply = self.exchange(request).await?;
-        super::feedback_only(&reply)
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let parameters = declaration::<hi::Hikdms5>(caps, "HKKDM", options.account.as_ref())?;
+            let account = options
+                .account
+                .as_ref()
+                .map(|id| national(caps, id))
+                .transpose()?;
+            let request = message(text, account, options, parameters).ok_or(Error::Unsupported(
+                "message exceeds allowed length or is empty",
+            ))?;
+            let reply = self.exchange(request).await?;
+            super::feedback_only(&reply)
+        })
     }
 
     /// Sends one consultation request. Receipt does not confirm the appointment.
-    pub async fn request_appointment(
+    pub fn request_appointment(
         &mut self,
         id: &AccountId,
         preferences: AppointmentPreferences,
-    ) -> Result<(), Error> {
-        let caps = self.capabilities();
-        declaration::<hi::Hitmvs3>(caps, "HKTMV", Some(id))?;
-        let account = national(caps, id)?;
-        super::feedback_only(&self.exchange(appointment(account, preferences)).await?)
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            declaration::<hi::Hitmvs3>(caps, "HKTMV", Some(id))?;
+            let account = national(caps, id)?;
+            super::feedback_only(&self.exchange(appointment(account, preferences)).await?)
+        })
     }
 
     /// Reads the bank's full catalog, following referenced continuation tokens.
-    pub async fn bank_offers(&mut self) -> Result<Vec<BankOffer>, Error> {
-        declaration::<hi::Hikias4>(self.capabilities(), "HKKIA", None)?;
-        let mut seen = HashSet::new();
-        let mut cursor = None;
-        let mut offers = Vec::new();
-        loop {
-            let mut reply = self
-                .exchange(hk::Hkkia4 {
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: cursor,
-                })
-                .await?;
-            let page = offer_page(&reply)?;
-            if reply.codes.iter().any(|c| c.message.code() == "3010") {
-                if !page.is_empty() || reply.codes.iter().any(|c| c.message.code() == "3040") {
-                    return Err(Error::Protocol("inconsistent empty offer catalog"));
+    pub fn bank_offers(
+        &mut self,
+    ) -> Operation<impl Future<Output = Result<Vec<BankOffer>, Error>>> {
+        self.steps.clone().run(async move {
+            declaration::<hi::Hikias4>(self.capabilities(), "HKKIA", None)?;
+            let mut seen = HashSet::new();
+            let mut cursor = None;
+            let mut offers = Vec::new();
+            loop {
+                let mut reply = self
+                    .exchange(hk::Hkkia4 {
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: cursor,
+                    })
+                    .await?;
+                let page = offer_page(&reply)?;
+                if reply.codes.iter().any(|c| c.message.code() == "3010") {
+                    if !page.is_empty() || reply.codes.iter().any(|c| c.message.code() == "3040") {
+                        return Err(Error::Protocol("inconsistent empty offer catalog"));
+                    }
+                    reply.codes.retain(|c| c.message.code() != "3010");
                 }
-                reply.codes.retain(|c| c.message.code() != "3010");
+                offers.extend(page);
+                cursor = super::next_page(&reply, &mut seen)?;
+                if cursor.is_none() {
+                    return Ok(offers);
+                }
             }
-            offers.extend(page);
-            cursor = super::next_page(&reply, &mut seen)?;
-            if cursor.is_none() {
-                return Ok(offers);
-            }
-        }
+        })
     }
 
     /// Orders one current catalog item, returning free text for electronic items.
     ///
     /// For paper documents, success acknowledges the order, not delivery.
-    pub async fn bank_information(
+    pub fn bank_information(
         &mut self,
         code: &str,
         address: Option<AdresseV2>,
-    ) -> Result<Option<String>, Error> {
-        declaration::<hi::Hiinfs4>(self.capabilities(), "HKINF", None)?;
-        let offers = self.bank_offers().await?;
-        let kind = orderable(&offers, code).ok_or(Error::Unsupported(
-            "information code is not an orderable catalog item",
-        ))?;
-        let reply = self.exchange(information_order(code, address)).await?;
-        ordered_text(&reply, code, kind == OfferKind::Text)
+    ) -> Operation<impl Future<Output = Result<Option<String>, Error>>> {
+        self.steps.clone().run(async move {
+            declaration::<hi::Hiinfs4>(self.capabilities(), "HKINF", None)?;
+            let offers = self.bank_offers().await?;
+            let kind = orderable(&offers, code).ok_or(Error::Unsupported(
+                "information code is not an orderable catalog item",
+            ))?;
+            let reply = self.exchange(information_order(code, address)).await?;
+            ordered_text(&reply, code, kind == OfferKind::Text)
+        })
     }
 }
 

@@ -4,7 +4,7 @@ use jiff::civil::Date;
 
 use super::{Pages, verification};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
         business::{
@@ -148,131 +148,139 @@ fn acknowledged(r: ResponseSegments) -> Result<Vec<ResponseCode>, Error> {
 
 impl<T: Transport> Client<T> {
     /// Lists pending payment files for one account, following bank continuations.
-    pub async fn list_payment_files(
+    pub fn list_payment_files(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<PendingPaymentFile>, Error> {
-        self.file_parameters::<hi::Hibazs1>(id, "HKBAZ")?;
-        let upd = self.capabilities().account(id)?;
-        let account = if let Some(n) = &upd.account {
-            address(&Account::National(n.clone()))
-        } else {
-            self.payment_account(id).await?
-        };
-        let mut expected = copy_address(&account);
-        if expected.iban.is_none() {
-            expected.iban = self.capabilities().account(id)?.iban.clone();
-        }
-        let mut result = Vec::new();
-        let mut pages = Pages::default();
-        let mut cursor = None;
-        loop {
-            let response = self
-                .exchange(hk::Hkbaz1 {
-                    kontoverbindung_international: copy_address(&account),
-                    alle_konten: None,
-                    von_datum: None,
-                    bis_datum: None,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: cursor,
-                })
-                .await?;
-            cursor = pages.next(&response)?;
-            let empty = response.codes.iter().any(|c| c.message.code() == "3010");
-            if response.data.is_empty() != empty || (empty && cursor.is_some()) {
-                return Err(Error::Protocol(
-                    "missing or contradictory payment file inventory",
-                ));
+    ) -> Operation<impl Future<Output = Result<Vec<PendingPaymentFile>, Error>>> {
+        self.steps.clone().run(async move {
+            self.file_parameters::<hi::Hibazs1>(id, "HKBAZ")?;
+            let upd = self.capabilities().account(id)?;
+            let account = if let Some(n) = &upd.account {
+                address(&Account::National(n.clone()))
+            } else {
+                self.payment_account(id).await?
+            };
+            let mut expected = copy_address(&account);
+            if expected.iban.is_none() {
+                expected.iban = self.capabilities().account(id)?.iban.clone();
             }
-            for seg in response.data {
-                let report = seg.decode_as::<hi::Hibaz1>().map_err(Error::Decode)?;
-                if !same_account(&expected, &address(&report.account)) {
+            let mut result = Vec::new();
+            let mut pages = Pages::default();
+            let mut cursor = None;
+            loop {
+                let response = self
+                    .exchange(hk::Hkbaz1 {
+                        kontoverbindung_international: copy_address(&account),
+                        alle_konten: None,
+                        von_datum: None,
+                        bis_datum: None,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: cursor,
+                    })
+                    .await?;
+                cursor = pages.next(&response)?;
+                let empty = response.codes.iter().any(|c| c.message.code() == "3010");
+                if response.data.is_empty() != empty || (empty && cursor.is_some()) {
                     return Err(Error::Protocol(
-                        "file reported for a different or unverifiable account",
+                        "missing or contradictory payment file inventory",
                     ));
                 }
-                result.push(PendingPaymentFile {
-                    account: *id,
-                    report,
-                });
+                for seg in response.data {
+                    let report = seg.decode_as::<hi::Hibaz1>().map_err(Error::Decode)?;
+                    if !same_account(&expected, &address(&report.account)) {
+                        return Err(Error::Protocol(
+                            "file reported for a different or unverifiable account",
+                        ));
+                    }
+                    result.push(PendingPaymentFile {
+                        account: *id,
+                        report,
+                    });
+                }
+                if cursor.is_none() {
+                    return Ok(result);
+                }
             }
-            if cursor.is_none() {
-                return Ok(result);
-            }
-        }
+        })
     }
 
     /// Deletes the identified file without authorizing or resubmitting it.
-    pub async fn delete_payment_file(
+    pub fn delete_payment_file(
         &mut self,
         file: &PendingPaymentFile,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.check_payment_file(file, "HKZDL")?;
-        self.file_parameters::<hi::Hizdls1>(&file.account, "HKZDL")?;
-        let r = &file.report;
-        acknowledged(
-            self.exchange(hk::Hkzdl1 {
-                kontoverbindung_international: address(&r.account),
-                auftragsidentifikation: r.order_id.clone(),
-                dateiinformation: metadata(r, None),
-            })
-            .await?,
-        )
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.check_payment_file(file, "HKZDL")?;
+            self.file_parameters::<hi::Hizdls1>(&file.account, "HKZDL")?;
+            let r = &file.report;
+            acknowledged(
+                self.exchange(hk::Hkzdl1 {
+                    kontoverbindung_international: address(&r.account),
+                    auftragsidentifikation: r.order_id.clone(),
+                    dateiinformation: metadata(r, None),
+                })
+                .await?,
+            )
+        })
     }
 
     /// Releases the identified file unless its signature state or VOP forbids it.
-    pub async fn release_payment_file(
+    pub fn release_payment_file(
         &mut self,
         file: &PendingPaymentFile,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.check_payment_file(file, "HKZDF")?;
-        let params = self.file_parameters::<hi::Hizdfs1>(&file.account, "HKZDF")?;
-        verification::guard(self, "HKZDF")?;
-        let r = &file.report;
-        releasable(r)?;
-        if let Some(d) = r.file.new_execution.or(r.file.execution) {
-            lead(
-                d,
-                params
-                    .parameter_zahlungsverkehrsdatei_freigeben
-                    .maximale_vorlaufzeit,
-            )?;
-        }
-        acknowledged(
-            self.exchange(hk::Hkzdf1 {
-                kontoverbindung_international: address(&r.account),
-                auftragsidentifikation: r.order_id.clone(),
-                dateiinformation: metadata(r, r.file.new_execution),
-            })
-            .await?,
-        )
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.check_payment_file(file, "HKZDF")?;
+            let params = self.file_parameters::<hi::Hizdfs1>(&file.account, "HKZDF")?;
+            verification::guard(self, "HKZDF")?;
+            let r = &file.report;
+            releasable(r)?;
+            if let Some(d) = r.file.new_execution.or(r.file.execution) {
+                lead(
+                    d,
+                    params
+                        .parameter_zahlungsverkehrsdatei_freigeben
+                        .maximale_vorlaufzeit,
+                )?;
+            }
+            acknowledged(
+                self.exchange(hk::Hkzdf1 {
+                    kontoverbindung_international: address(&r.account),
+                    auftragsidentifikation: r.order_id.clone(),
+                    dateiinformation: metadata(r, r.file.new_execution),
+                })
+                .await?,
+            )
+        })
     }
 
     /// Reschedules the identified file where no paired SRZ verification is needed.
-    pub async fn reschedule_payment_file(
+    pub fn reschedule_payment_file(
         &mut self,
         file: &PendingPaymentFile,
         date: Date,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.check_payment_file(file, "HKZDA")?;
-        let params = self.file_parameters::<hi::Hizdas1>(&file.account, "HKZDA")?;
-        verification::guard(self, "HKZDA")?;
-        let r = &file.report;
-        releasable(r)?;
-        lead(
-            date,
-            params
-                .parameter_aendern_ausfuehrungsdatum_zahlungsverkehrsdatei
-                .maximale_vorlaufzeit,
-        )?;
-        acknowledged(
-            self.exchange(hk::Hkzda1 {
-                kontoverbindung_international: address(&r.account),
-                auftragsidentifikation: r.order_id.clone(),
-                dateiinformation: metadata(r, Some(date)),
-            })
-            .await?,
-        )
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.check_payment_file(file, "HKZDA")?;
+            let params = self.file_parameters::<hi::Hizdas1>(&file.account, "HKZDA")?;
+            verification::guard(self, "HKZDA")?;
+            let r = &file.report;
+            releasable(r)?;
+            lead(
+                date,
+                params
+                    .parameter_aendern_ausfuehrungsdatum_zahlungsverkehrsdatei
+                    .maximale_vorlaufzeit,
+            )?;
+            acknowledged(
+                self.exchange(hk::Hkzda1 {
+                    kontoverbindung_international: address(&r.account),
+                    auftragsidentifikation: r.order_id.clone(),
+                    dateiinformation: metadata(r, Some(date)),
+                })
+                .await?,
+            )
+        })
     }
 
     /// Rejects non-credit files and releases with unevaluated UPD limits.

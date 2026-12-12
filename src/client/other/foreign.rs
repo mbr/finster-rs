@@ -1,7 +1,9 @@
 //! Foreign payments without a reporting part (FinTS C.5.3).
 
 use crate::{
-    client::{Client, Error, capabilities::AccountId, payments::verification},
+    client::{
+        Client, Error, capabilities::AccountId, operation::Operation, payments::verification,
+    },
     dialog::request::ResponseSegments,
     field::{Amount, CountryCode, Iban, NationalAccount},
     transport::Transport,
@@ -42,46 +44,48 @@ impl<T: Transport> Client<T> {
     /// Requires an identified German EUR account and explicit destination terms.
     /// No fallback to a different payment format or retry is attempted. If a
     /// submitted order is not acknowledged, reconcile it with the bank first.
-    pub async fn send_foreign_transfer_without_report(
+    pub fn send_foreign_transfer_without_report(
         &mut self,
         id: &AccountId,
         transfer: ForeignTransfer,
-    ) -> Result<ForeignTransferReceipt, Error> {
-        let caps = self.capabilities();
-        let v = caps.negotiate(id, "HKAOM", "HIAOMS", &[2])?;
-        let bpd = caps
-            .parameter("HIAOMS", v)
-            .ok_or(Error::Unsupported("missing foreign transfer parameters"))?
-            .decode_as::<Hiaoms2>()
-            .map_err(Error::Decode)?;
-        let row = caps.account(id)?;
-        if row.limit.is_some()
-            || row
-                .permissions
-                .iter()
-                .any(|p| p.transaction == "HKAOM" && p.limit.is_some())
-        {
-            return Err(Error::Unsupported(
-                "cannot evaluate account or transaction limit",
-            ));
-        }
-        if !row.currency.is_some_and(|c| c.as_str() == "EUR") {
-            return Err(Error::Unsupported(
-                "ordering account must be denominated in EUR",
-            ));
-        }
-        let account = row
-            .account
-            .as_ref()
-            .filter(|a| {
-                a.bank.country == CountryCode::GERMANY && a.bank.validate_german_blz().is_ok()
-            })
-            .ok_or(Error::Unsupported("missing German ordering account"))?;
-        verification::guard(self, "HKAOM")?;
-        let order = transfer
-            .order(account.clone(), &bpd)
-            .map_err(Error::Unsupported)?;
-        receipt(self.exchange(order).await?)
+    ) -> Operation<impl Future<Output = Result<ForeignTransferReceipt, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let v = caps.negotiate(id, "HKAOM", "HIAOMS", &[2])?;
+            let bpd = caps
+                .parameter("HIAOMS", v)
+                .ok_or(Error::Unsupported("missing foreign transfer parameters"))?
+                .decode_as::<Hiaoms2>()
+                .map_err(Error::Decode)?;
+            let row = caps.account(id)?;
+            if row.limit.is_some()
+                || row
+                    .permissions
+                    .iter()
+                    .any(|p| p.transaction == "HKAOM" && p.limit.is_some())
+            {
+                return Err(Error::Unsupported(
+                    "cannot evaluate account or transaction limit",
+                ));
+            }
+            if !row.currency.is_some_and(|c| c.as_str() == "EUR") {
+                return Err(Error::Unsupported(
+                    "ordering account must be denominated in EUR",
+                ));
+            }
+            let account = row
+                .account
+                .as_ref()
+                .filter(|a| {
+                    a.bank.country == CountryCode::GERMANY && a.bank.validate_german_blz().is_ok()
+                })
+                .ok_or(Error::Unsupported("missing German ordering account"))?;
+            verification::guard(self, "HKAOM")?;
+            let order = transfer
+                .order(account.clone(), &bpd)
+                .map_err(Error::Unsupported)?;
+            receipt(self.exchange(order).await?)
+        })
     }
 }
 

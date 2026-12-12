@@ -6,7 +6,7 @@ use finster::{client::Client, transport::https::HttpsTransport, wire::writer::Wi
 use sec::Secret;
 
 #[path = "headless.rs"]
-mod headless;
+pub(super) mod headless;
 
 /// Loads the given configuration without including secret input in errors.
 async fn credentials(path: &Path) -> Result<headless::Credentials, Box<dyn Error>> {

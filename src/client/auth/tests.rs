@@ -4,14 +4,8 @@ use std::time::Duration;
 
 use sec::Secret;
 
-use super::{
-    AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged,
-    integration::{ChallengeAnswer, ChallengeHandler},
-};
-use crate::{
-    dialog::MessageBuilder, field::security::tan::ChallengeDetails, parse_message,
-    segments::hi::Hitans7, wire::ParsedSegment,
-};
+use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
+use crate::{dialog::MessageBuilder, parse_message, segments::hi::Hitans7, wire::ParsedSegment};
 
 /// One process-2 numeric input method.
 const TAN: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
@@ -157,19 +151,9 @@ fn correction_is_limited_to_exempt_login_with_replaced_upd() {
     }
 }
 
-/// A pre-existing handler only knows the interactive and auto-query API.
-struct LegacyHandler;
-
-impl ChallengeHandler for LegacyHandler {
-    fn challenge<'a>(&'a mut self, _: &'a ChallengeDetails, _: bool) -> ChallengeAnswer<'a> {
-        panic!("a legacy handler must not silently authorize a manual query")
-    }
-}
-
-/// Neither an omitted automation flag nor permission for an early manual
-/// override allows an old automatic polling handler to send a query.
-#[tokio::test]
-async fn manual_confirmation_defaults_to_denial() {
+/// Only explicit permission allows automated status checks.
+#[test]
+fn missing_automation_flag_requires_manual_confirmation() {
     for suffix in ["3'", "3:J:N'", "3:N:N'"] {
         let method = APP.replace("3::J'", suffix);
         let first = pending(
@@ -178,10 +162,7 @@ async fn manual_confirmation_defaults_to_denial() {
             4,
         );
         assert_eq!(first.delay(), Duration::from_secs(15));
-        assert!(matches!(
-            first.answer(&mut LegacyHandler).await,
-            Err(AuthError::HandlerUnavailable)
-        ));
+        assert!(first.manual());
     }
 }
 

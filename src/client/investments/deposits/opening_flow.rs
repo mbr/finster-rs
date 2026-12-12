@@ -1,4 +1,4 @@
-//! Scripted exchange for quotation paging and uncertain order delivery.
+//! Scripted exchanges for quotation selection and single-use submission.
 
 use std::{
     io,
@@ -7,7 +7,10 @@ use std::{
 
 use sec::Secret;
 
-use super::model::{Maturity, Opening};
+use super::{
+    OrderStatus, Pending,
+    model::{Maturity, Opening},
+};
 use crate::{
     client::{Client, Error},
     dialog::DialogConfig,
@@ -17,14 +20,19 @@ use crate::{
     transport::Transport,
 };
 
-/// Returns differently versioned quotations and loses the opening acknowledgement.
+/// Returns differently versioned quotations before accepting an opening.
 #[derive(Default)]
-struct Peer(AtomicUsize);
+struct Peer {
+    /// Number of messages received, including login.
+    exchanges: AtomicUsize,
+    /// Simulates a lost acknowledgement after delivery.
+    lose_reply: bool,
+}
 
 impl Transport for Peer {
     type Error = io::Error;
     async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Self::Error> {
-        let n = self.0.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = self.exchanges.fetch_add(1, Ordering::Relaxed) + 1;
         let outer = parse_message(bytes).expect("signed envelope");
         let body = outer
             .iter()
@@ -50,7 +58,7 @@ impl Transport for Peer {
                 assert_eq!(q.waehrung_der_konditionen.as_str(), "EUR");
                 assert_eq!(q.aufsetzpunkt.as_deref(), (n == 3).then_some("part:2"));
                 if n == 2 {
-                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3040::More:part?:2'HIFGK:4:3:3+V1:20260310:120000+20260401:20261001:1,5:A'"
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3040::More:part?:2'HIFGK:4:3:3+V1:20260310:120000+20260401:20261001:1,5:A:1500,:EUR'"
                 } else {
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::OK'HIFGK:4:3:3+V2:20260311:120000+20260401:20261001:2,5:A'"
                 }
@@ -65,7 +73,14 @@ impl Transport for Peer {
                 assert_eq!(open.version_der_konditionen.konditionenversion, "V2");
                 assert_eq!(open.festgeldkondition.zinssatz.to_string(), "2,5");
                 assert_eq!(open.belastungskonto.number, "1234567");
-                return Err(io::Error::other("connection lost after delivery"));
+                assert_eq!(open.anlagebetrag.value.to_string(), "1000,");
+                assert_eq!(open.anlagebetrag.currency.as_str(), "EUR");
+                assert!(open.eigene_rechnung);
+                assert_eq!(open.wiederanlagekennzeichen.as_str(), "1");
+                if self.lose_reply {
+                    return Err(io::Error::other("connection lost after delivery"));
+                }
+                "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::OK'HIFGN:4:4:3+7654321::280:10020030+R42'"
             }
             _ => panic!("unexpected replay"),
         };
@@ -78,9 +93,8 @@ impl Transport for Peer {
     }
 }
 
-/// Selects from all pages and never retries a mutation whose reply is lost.
-#[tokio::test]
-async fn selects_current_offer_and_never_resends_on_lost_reply() {
+/// Logs in to a fresh scripted dialog.
+async fn client() -> Client<Peer> {
     let mut client = Client::new(
         Peer::default(),
         DialogConfig {
@@ -94,6 +108,11 @@ async fn selects_current_offer_and_never_resends_on_lost_reply() {
         client.login().await.expect("offline login"),
         crate::client::login::LoginStep::Ready
     ));
+    client
+}
+
+/// Requests an opening with a principal below the first tier's minimum.
+async fn pending(client: &mut Client<Peer>) -> Pending<'_, Peer> {
     let debit = *client.accounts().next().expect("funding account").0;
     let currency = "EUR".parse().expect("currency");
     let instructions = Opening {
@@ -109,13 +128,61 @@ async fn selects_current_offer_and_never_resends_on_lost_reply() {
         payout: None,
         interest: None,
     };
-    let result = client
-        .open_term_deposit(&debit, instructions, |offers| {
-            assert_eq!(offers.len(), 2);
-            Some(1)
-        })
-        .await;
-    assert!(matches!(result, Err(Error::Transport(_))));
+    client
+        .open_term_deposit(&debit, instructions)
+        .await
+        .expect("current offers")
+}
+
+/// Submits the reviewed tier with its quotation version and original funding.
+#[tokio::test]
+async fn selects_current_offer_across_pages() {
+    let mut client = client().await;
+    let opening = pending(&mut client).await;
+    let offers = opening.offers();
+    assert_eq!(offers.len(), 2);
+    assert_eq!(offers[0].version().konditionenversion, "V1");
+    assert_eq!(offers[1].version().konditionenversion, "V2");
+    assert_eq!(offers[1].terms().zinssatz.to_string(), "2,5");
+    let confirmation = opening.select(1).await.expect("confirmed opening");
+    assert_eq!(confirmation.status, OrderStatus::Executed);
+    assert_eq!(confirmation.account.expect("account").number, "7654321");
+    assert_eq!(confirmation.reference.as_deref(), Some("R42"));
+}
+
+/// Cancelling after review releases the dialog without sending an order.
+#[tokio::test]
+async fn cancellation_is_local() {
+    let mut client = client().await;
+    pending(&mut client).await.cancel();
+    assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 3);
+    client.ensure_active().expect("dialog remains usable");
+}
+
+/// Rejects both out-of-range indices and unsuitable tiers before transmission.
+#[tokio::test]
+async fn invalid_selection_sends_no_order() {
+    for (index, reason) in [
+        (2, "no current deposit tier selected"),
+        (0, "deposit amount outside quoted tier"),
+    ] {
+        let mut client = client().await;
+        let result = pending(&mut client).await.select(index).await;
+        assert!(matches!(result, Err(Error::Protocol(message)) if message == reason));
+        assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 3);
+        client.ensure_active().expect("dialog remains usable");
+    }
+}
+
+/// Never retries a mutation whose reply is lost.
+#[tokio::test]
+async fn never_resends_on_lost_reply() {
+    let mut client = client().await;
+    client.transport.lose_reply = true;
+    let opening = pending(&mut client).await;
+    let currency = opening.offers()[1].currency();
+    assert!(matches!(opening.select(1).await, Err(Error::Transport(_))));
+    assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 4);
     assert!(matches!(
         client.term_deposit_terms(currency).await,
         Err(Error::State)

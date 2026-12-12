@@ -11,6 +11,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, CapabilityError},
+        operation::Operation,
         statements::inquiry_account,
     },
     field::{
@@ -97,98 +98,103 @@ pub struct BalanceReport {
 
 impl<T: Transport> Client<T> {
     /// Enquires about one account, negotiating the layout from this dialog's BPD.
-    pub async fn balance(&mut self, id: &AccountId) -> Result<BalanceReport, Error> {
-        self.ensure_active()?;
-        let caps = self.capabilities();
-        let version = caps.negotiate(id, "HKSAL", "HISALS", &[6, 7, 8])?;
-        let params = caps
-            .parameter("HISALS", version)
-            .ok_or(CapabilityError::Unsupported)?;
-        match version {
-            6 => {
-                params.decode_as::<Hisals6>().map_err(Error::Decode)?;
-            }
-            7 => {
-                params.decode_as::<Hisals7>().map_err(Error::Decode)?;
-            }
-            8 => {
-                params.decode_as::<Hisals8>().map_err(Error::Decode)?;
-            }
-            _ => return Err(Error::Unsupported("balance version")),
-        }
-        let account = caps.account(id)?;
-        let national = account.account.clone();
-        let mut iban = account.iban.clone();
-        let currency = account.currency;
-        self.preflight_authorization("HKSAL")?;
-        let address = if version == 6 {
-            Account::National(
-                national
-                    .clone()
-                    .ok_or(CapabilityError::MissingIdentifiers)?,
-            )
-        } else {
-            let address = inquiry_account(&self.account_identifiers(id).await?)?;
-            if let Some(i) = address.international() {
-                iban = Some(i.iban.clone());
-            }
-            address
-        };
-        let mut continuation = None;
-        let mut received = HashSet::new();
-        let mut report = None;
-        loop {
-            let page = match version {
+    pub fn balance(
+        &mut self,
+        id: &AccountId,
+    ) -> Operation<impl Future<Output = Result<BalanceReport, Error>>> {
+        self.steps.clone().run(async move {
+            self.ensure_active()?;
+            let caps = self.capabilities();
+            let version = caps.negotiate(id, "HKSAL", "HISALS", &[6, 7, 8])?;
+            let params = caps
+                .parameter("HISALS", version)
+                .ok_or(CapabilityError::Unsupported)?;
+            match version {
                 6 => {
-                    self.exchange(Hksal6 {
-                        account: address
-                            .national()
-                            .ok_or(CapabilityError::MissingIdentifiers)?
-                            .clone(),
-                        all_accounts: false,
-                        max_entries: None,
-                        continuation,
-                    })
-                    .await?
+                    params.decode_as::<Hisals6>().map_err(Error::Decode)?;
                 }
                 7 => {
-                    self.exchange(Hksal7 {
-                        account: address.clone(),
-                        all_accounts: false,
-                        max_entries: None,
-                        continuation,
-                    })
-                    .await?
+                    params.decode_as::<Hisals7>().map_err(Error::Decode)?;
                 }
-                _ => {
-                    self.exchange(Hksal8 {
-                        account: address.clone(),
-                        all_accounts: false,
-                        max_entries: None,
-                        continuation,
-                    })
-                    .await?
+                8 => {
+                    params.decode_as::<Hisals8>().map_err(Error::Decode)?;
                 }
+                _ => return Err(Error::Unsupported("balance version")),
+            }
+            let account = caps.account(id)?;
+            let national = account.account.clone();
+            let mut iban = account.iban.clone();
+            let currency = account.currency;
+            self.preflight_authorization("HKSAL")?;
+            let address = if version == 6 {
+                Account::National(
+                    national
+                        .clone()
+                        .ok_or(CapabilityError::MissingIdentifiers)?,
+                )
+            } else {
+                let address = inquiry_account(&self.account_identifiers(id).await?)?;
+                if let Some(i) = address.international() {
+                    iban = Some(i.iban.clone());
+                }
+                address
             };
-            for seg in page.data.iter().filter(|s| s.seg_type() == "HISAL") {
-                let item = decode(seg, version)?;
-                if report.is_some()
-                    || !matches_account(&item.account, national.as_ref(), iban.as_ref())
-                    || currency.is_some_and(|c| c != item.currency)
-                {
-                    return Err(Error::Protocol("unexpected balance report"));
+            let mut continuation = None;
+            let mut received = HashSet::new();
+            let mut report = None;
+            loop {
+                let page = match version {
+                    6 => {
+                        self.exchange(Hksal6 {
+                            account: address
+                                .national()
+                                .ok_or(CapabilityError::MissingIdentifiers)?
+                                .clone(),
+                            all_accounts: false,
+                            max_entries: None,
+                            continuation,
+                        })
+                        .await?
+                    }
+                    7 => {
+                        self.exchange(Hksal7 {
+                            account: address.clone(),
+                            all_accounts: false,
+                            max_entries: None,
+                            continuation,
+                        })
+                        .await?
+                    }
+                    _ => {
+                        self.exchange(Hksal8 {
+                            account: address.clone(),
+                            all_accounts: false,
+                            max_entries: None,
+                            continuation,
+                        })
+                        .await?
+                    }
+                };
+                for seg in page.data.iter().filter(|s| s.seg_type() == "HISAL") {
+                    let item = decode(seg, version)?;
+                    if report.is_some()
+                        || !matches_account(&item.account, national.as_ref(), iban.as_ref())
+                        || currency.is_some_and(|c| c != item.currency)
+                    {
+                        return Err(Error::Protocol("unexpected balance report"));
+                    }
+                    report = Some(item);
                 }
-                report = Some(item);
+                if page.codes.iter().any(|c| c.message.code() == "3000") {
+                    return Err(Error::Protocol("partial balance without continuation"));
+                }
+                continuation = super::pages::next(&page, &mut received, 64)?;
+                if continuation.is_none() {
+                    break;
+                }
             }
-            if page.codes.iter().any(|c| c.message.code() == "3000") {
-                return Err(Error::Protocol("partial balance without continuation"));
-            }
-            continuation = super::pages::next(&page, &mut received, 64)?;
-            if continuation.is_none() {
-                break;
-            }
-        }
-        report.ok_or(Error::Protocol("missing balance report"))
+            report.ok_or(Error::Protocol("missing balance report"))
+        })
     }
 }
 

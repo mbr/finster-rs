@@ -9,6 +9,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
+        operation::Operation,
         payments::{Pages, transfers::document::supported_descriptor},
     },
     field::schema::layouts::{
@@ -84,20 +85,24 @@ impl<T: Transport> Client<T> {
     }
 
     /// Lists the SEPA standing orders for one account, following the bank's cursors.
-    pub async fn standing_orders(
+    pub fn standing_orders(
         &mut self,
         account: &AccountId,
-    ) -> Result<Vec<StandingOrder>, Error> {
-        self.standing_inventory(account, None, false).await
+    ) -> Operation<impl Future<Output = Result<Vec<StandingOrder>, Error>>> {
+        self.steps
+            .clone()
+            .run(async move { self.standing_inventory(account, None, false).await })
     }
 
     /// Returns the next execution state followed by any pending modifications in bank order.
-    pub async fn pending_standing_order_changes(
+    pub fn pending_standing_order_changes(
         &mut self,
         account: &AccountId,
         id: &str,
-    ) -> Result<Vec<StandingOrder>, Error> {
-        self.standing_inventory(account, Some(id), true).await
+    ) -> Operation<impl Future<Output = Result<Vec<StandingOrder>, Error>>> {
+        self.steps
+            .clone()
+            .run(async move { self.standing_inventory(account, Some(id), true).await })
     }
 
     /// Reads the full selected order before modifying it, never guessing an identifier.

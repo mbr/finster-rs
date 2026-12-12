@@ -9,7 +9,7 @@ use std::time::Duration;
 use sec::Secret;
 use tokio::time::Instant;
 
-use super::{AuthError, AuthFlow, AuthOutcome, Mode, Pending, check_unchallenged};
+use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
 use crate::{
     client::{
         Client, Error,
@@ -123,13 +123,7 @@ impl LoginChallenge {
 
     /// Returns whether explicit user permission is required for this query.
     pub(crate) fn manual(&self) -> bool {
-        matches!(
-            self.pending.flow.mode,
-            Mode::Decoupled {
-                automated: false,
-                ..
-            }
-        )
+        self.pending.manual()
     }
 
     /// Returns the bank's minimum delay since receiving this response.

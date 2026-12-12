@@ -7,7 +7,7 @@ use super::{
     require_acceptance,
 };
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseCode,
     field::schema::layouts::{
         KontoverbindungInternationalV1, ParameterSepaCardClearingNachrichtEinreichenV1,
@@ -64,27 +64,29 @@ impl<T: Transport> Client<T> {
     /// for the merchant account. Returns the referenced receipt, including bank
     /// corrections. Acceptance does not establish settlement. After an ambiguous
     /// failure reconcile with the bank before submitting another order.
-    pub async fn submit_card_clearing(
+    pub fn submit_card_clearing(
         &mut self,
         merchant: &AccountId,
         document: &Pain008,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.capabilities()
-            .negotiate(merchant, "HKSCC", "HISCCS", &[1])?;
-        let params = self
-            .debit_parameter::<Hisccs1>()?
-            .parameter_sepa_card_clearing_nachricht_einreichen;
-        let account = self.debit_account(merchant, &document.metadata().creditor.bic)?;
-        let today = crate::client::banking_now()?.date();
-        let response = self
-            .exchange(order(account, document, today, params)?)
-            .await?;
-        require_acceptance(&response)?;
-        if !response.data.is_empty() {
-            return Err(Error::Protocol(
-                "unexpected clearing response data; do not resubmit",
-            ));
-        }
-        Ok(response.codes)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities()
+                .negotiate(merchant, "HKSCC", "HISCCS", &[1])?;
+            let params = self
+                .debit_parameter::<Hisccs1>()?
+                .parameter_sepa_card_clearing_nachricht_einreichen;
+            let account = self.debit_account(merchant, &document.metadata().creditor.bic)?;
+            let today = crate::client::banking_now()?.date();
+            let response = self
+                .exchange(order(account, document, today, params)?)
+                .await?;
+            require_acceptance(&response)?;
+            if !response.data.is_empty() {
+                return Err(Error::Protocol(
+                    "unexpected clearing response data; do not resubmit",
+                ));
+            }
+            Ok(response.codes)
+        })
     }
 }

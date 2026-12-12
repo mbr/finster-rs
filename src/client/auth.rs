@@ -1,8 +1,8 @@
 //! Single-authorization, same-dialog PIN/TAN process variant 2 (Security PIN/TAN B.4.2).
 //!
 //! [`integration::Authorization`] pins the security function for a dialog.
-//! Login yields device selection and approval to the caller. Business orders
-//! can use a configured [`integration::ChallengeHandler`] for approval.
+//! Login yields device selection and approval to the caller. For business
+//! orders, [`super::operation::Operation::start`] yields each approval step.
 //! Interactive methods require a single numeric or ASCII alphanumeric TAN;
 //! decoupled methods require a manual confirmation for each status query
 //! unless the bank explicitly permits automated polling. The
@@ -56,12 +56,9 @@ pub enum AuthError {
         /// Eligible names, kept out of diagnostic output.
         candidates: Vec<Secret<String>>,
     },
-    /// A callback is needed to continue authorization.
-    #[error("no authorization handler available")]
-    HandlerUnavailable,
-    /// The caller declined or cancelled authorization.
-    #[error("authorization cancelled")]
-    Cancelled,
+    /// An unattended operation encountered a bank challenge after submission.
+    #[error("approval required; order outcome unknown; do not resubmit")]
+    InteractionRequired,
     /// Bank parameters require an unimplemented mechanism.
     #[error("unsupported PIN/TAN method: {0}")]
     Unsupported(&'static str),
@@ -279,7 +276,7 @@ impl AuthFlow {
             codes,
         } = reply;
         // Continuing can signify acceptance of a bank correction (B.4.2).
-        // Never ask for a TAN on warnings the handler cannot review.
+        // Never ask for a TAN on warnings the caller cannot review.
         if codes.paginated && ((self.reference.is_none() && !codes.exempt) || codes.pending) {
             return Err(AuthError::Feedback(3040));
         }
@@ -376,24 +373,15 @@ impl AuthFlow {
 type Continuation = (AuthFlow, u16, Option<Secret<String>>);
 
 impl Pending {
-    /// Obtains permission for one business-order continuation. A handler that
-    /// allows automated polling cannot accidentally authorize a manual query.
-    pub(super) async fn answer(
-        &self,
-        handler: &mut dyn integration::ChallengeHandler,
-    ) -> Result<Option<Secret<String>>, AuthError> {
-        if matches!(
+    /// Whether this query needs explicit user confirmation.
+    pub(super) fn manual(&self) -> bool {
+        matches!(
             self.flow.mode,
             Mode::Decoupled {
                 automated: false,
                 ..
             }
-        ) {
-            handler.confirm_status(self.details()).await?;
-            Ok(None)
-        } else {
-            handler.challenge(self.details(), self.decoupled()).await
-        }
+        )
     }
 
     /// Returns protected display data without rendering bank-provided markup.

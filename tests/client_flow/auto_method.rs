@@ -1,4 +1,4 @@
-//! Exercises automatic method selection without an application TAN handler.
+//! Exercises automatic method selection and single-use business approval.
 
 use std::{
     convert::Infallible,
@@ -9,7 +9,7 @@ use std::{
 };
 
 use finster::{
-    client::{Client, Error, auth::AuthError, login::LoginStep},
+    client::{Client, Error, auth::AuthError, login::LoginStep, operation::Step},
     dialog::DialogConfig,
     parse_message,
     transport::Transport,
@@ -44,7 +44,7 @@ const BALANCE: &str = concat!(
     "HIRMS:5:2:3+0020::Executed'HISAL:6:7:3+::1234567::280:10020030+Current+EUR+C:17,52:EUR:20240531'",
 );
 
-/// Rejects extra exchanges, including a TAN submission, poll or retry.
+/// Accepts only the requested operations and one standalone TAN submission.
 struct Peer {
     /// Number of requests signed and sent by the client.
     calls: Arc<AtomicUsize>,
@@ -88,6 +88,14 @@ impl Transport for Peer {
                 &["HKSAL", "HKTAN"],
                 "HIRMG:2:2+0010::OK'HIRMS:3:2:4+0030::Approve'HITAN:4:7:4+4++ref+Approve enquiry'",
             ),
+            5 if !self.challenge_login => (
+                "jobs",
+                "jobs",
+                4,
+                "920",
+                &["HKTAN"],
+                "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+2++ref'HISAL:5:7:3+::1234567::280:10020030+Current+EUR+C:18,52:EUR:20240531'",
+            ),
             _ => panic!("unexpected exchange after challenge"),
         };
         let outer = parse_message(wire).expect("signed frame");
@@ -101,7 +109,7 @@ impl Transport for Peer {
             panic!("missing signature")
         };
         assert_eq!(signature.de(1, 0), Some(function.as_bytes()));
-        assert_eq!(trailer.de(2, 1), None);
+        assert_eq!(trailer.de(2, 1), (call == 5).then_some(&b"123456"[..]));
         assert!(orders.iter().map(|s| s.seg_type()).eq(jobs.iter().copied()));
         if call == 1 {
             assert_eq!(orders[0].de(0, 0), Some(id.as_bytes()));
@@ -113,8 +121,13 @@ impl Transport for Peer {
         }
         if let Some(tan) = orders.last().filter(|s| s.seg_type() == "HKTAN") {
             assert_eq!(tan.version(), 7);
-            assert_eq!(tan.de(0, 0), Some(b"4".as_slice()));
-            assert_eq!(tan.de(1, 0), Some(jobs[0].as_bytes()));
+            if call == 5 {
+                assert_eq!(tan.de(0, 0), Some(&b"2"[..]));
+                assert_eq!(tan.de(4, 0), Some(&b"ref"[..]));
+            } else {
+                assert_eq!(tan.de(0, 0), Some(b"4".as_slice()));
+                assert_eq!(tan.de(1, 0), Some(jobs[0].as_bytes()));
+            }
         }
         let last = body.matches('\'').count() + 2;
         let tail = format!(
@@ -123,6 +136,50 @@ impl Transport for Peer {
         );
         Ok(format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes())
     }
+}
+
+/// A challenge can interrupt the same operation that previously ran unattended.
+#[tokio::test]
+async fn balance_resumes_with_a_typed_result_and_no_second_enquiry() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut client = Client::new(
+        Peer {
+            calls: calls.clone(),
+            challenge_login: false,
+        },
+        DialogConfig {
+            bank_code: "10020030".into(),
+            user_id: "12345".into(),
+            pin: Secret::new("test".into()),
+            system_id: None,
+        },
+    );
+    assert!(matches!(
+        client.login().await.expect("login"),
+        LoginStep::Ready
+    ));
+    let id = *client.accounts().next().expect("account").0;
+    let Step::Complete(first) = client.balance(&id).start().await.expect("exemption") else {
+        panic!("unexpected challenge");
+    };
+    assert_eq!(first.booked.to_string(), "17.52 EUR");
+    let Step::EnterTan(request) = client.balance(&id).start().await.expect("enquiry") else {
+        panic!("missing challenge");
+    };
+    assert_eq!(
+        request.details().challenge.as_ref().expect("text").reveal(),
+        "Approve enquiry"
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
+    let Step::Complete(second) = request
+        .submit(Secret::new("123456".into()))
+        .await
+        .expect("approval")
+    else {
+        panic!("unexpected challenge");
+    };
+    assert_eq!(second.booked.to_string(), "18.52 EUR");
+    assert_eq!(calls.load(Ordering::Relaxed), 6);
 }
 
 /// Accepts exemptions with the synchronized method but never answers a challenge.
@@ -172,7 +229,7 @@ async fn sync_method_serves_exempt_orders_and_stops_on_challenge() {
                 .await
                 .expect_err("next balance needs approval");
             assert!(
-                matches!(err, Error::Authorization(AuthError::HandlerUnavailable)),
+                matches!(err, Error::Authorization(AuthError::InteractionRequired)),
                 "{err:?}"
             );
         }

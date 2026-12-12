@@ -12,6 +12,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
+        operation::Operation,
         payments::{transfers::document::TransferDocument, verification::guard},
     },
     dialog::request::ResponseSegments,
@@ -147,165 +148,175 @@ impl<T: Transport> Client<T> {
     }
     /// Creates a single standing transfer with a bank-supported recurrence.
     /// Reconcile the inventory before retrying after an uncertain result.
-    pub async fn create_standing_order(
+    pub fn create_standing_order(
         &mut self,
         account: &AccountId,
         document: TransferDocument<'_>,
         schedule: &Schedule,
-    ) -> Result<Confirmation, Error> {
-        let p = self
-            .standing_parameters::<hi::Hicdes1>(account, "HKCDE")?
-            .parameter_sepadauerauftrag_einrichten;
-        self.standing_mutation_guard(account, "HKCDE")?;
-        if !self
-            .pain_formats()?
-            .iter()
-            .any(|d| d == document.descriptor())
-        {
-            return Err(Error::Unsupported("standing transfer format"));
-        }
-        let first = schedule.first;
-        let schedule = schedule.checked(&p, crate::client::banking_now()?.date())?;
-        let debtor = self.payment_account(account).await?;
-        let terms = super::terms::read(document, &debtor)?;
-        if terms.document_date != date(1999, 1, 1) && terms.document_date != first {
-            return Err(Error::Protocol(
-                "payment date conflicts with standing order schedule",
-            ));
-        }
-        let lines: usize = terms
-            .remittance
-            .iter()
-            .flat_map(|s| s.lines())
-            .map(|s| s.chars().count().div_ceil(27).max(1))
-            .sum();
-        if terms.structured_remittance || lines as u64 > p.maximale_anzahl_verwendungszweckzeilen {
-            return Err(Error::Unsupported("standing order remittance"));
-        }
-        let r = self
-            .exchange(hk::Hkcde1 {
-                kontoverbindung_international: debtor,
-                sepa_descriptor: document.descriptor().to_owned(),
-                sepa_pain_message: document.bytes().to_owned(),
-                dauerauftragdetails: schedule,
+    ) -> Operation<impl Future<Output = Result<Confirmation, Error>>> {
+        self.steps.clone().run(async move {
+            let p = self
+                .standing_parameters::<hi::Hicdes1>(account, "HKCDE")?
+                .parameter_sepadauerauftrag_einrichten;
+            self.standing_mutation_guard(account, "HKCDE")?;
+            if !self
+                .pain_formats()?
+                .iter()
+                .any(|d| d == document.descriptor())
+            {
+                return Err(Error::Unsupported("standing transfer format"));
+            }
+            let first = schedule.first;
+            let schedule = schedule.checked(&p, crate::client::banking_now()?.date())?;
+            let debtor = self.payment_account(account).await?;
+            let terms = super::terms::read(document, &debtor)?;
+            if terms.document_date != date(1999, 1, 1) && terms.document_date != first {
+                return Err(Error::Protocol(
+                    "payment date conflicts with standing order schedule",
+                ));
+            }
+            let lines: usize = terms
+                .remittance
+                .iter()
+                .flat_map(|s| s.lines())
+                .map(|s| s.chars().count().div_ceil(27).max(1))
+                .sum();
+            if terms.structured_remittance
+                || lines as u64 > p.maximale_anzahl_verwendungszweckzeilen
+            {
+                return Err(Error::Unsupported("standing order remittance"));
+            }
+            let r = self
+                .exchange(hk::Hkcde1 {
+                    kontoverbindung_international: debtor,
+                    sepa_descriptor: document.descriptor().to_owned(),
+                    sepa_pain_message: document.bytes().to_owned(),
+                    dauerauftragdetails: schedule,
+                })
+                .await?;
+            Ok(Confirmation {
+                executed: accepted(&r)?,
+                order_id: single::<hi::Hicde1>(&r)?.auftragsidentifikation,
             })
-            .await?;
-        Ok(Confirmation {
-            executed: accepted(&r)?,
-            order_id: single::<hi::Hicde1>(&r)?.auftragsidentifikation,
         })
     }
 
     /// Changes only the final execution date, preserving the retrieved payment.
     /// Pass `None` to remove the end date. Do not retry an uncertain change.
-    pub async fn amend_standing_order_end(
+    pub fn amend_standing_order_end(
         &mut self,
         account: &AccountId,
         id: &str,
         end: Option<Date>,
-    ) -> Result<Confirmation, Error> {
-        let p = self
-            .standing_parameters::<hi::Hicdns1>(account, "HKCDN")?
-            .parameter_sepadauerauftrag_aendern;
-        self.standing_mutation_guard(account, "HKCDN")?;
-        if !p.letztes_ausfuehrungsdatum_aenderbar {
-            return Err(Error::Unsupported("standing order end date change"));
-        }
-        let mut order = self.current_standing_order(account, id).await?;
-        if order.amendable != Some(true) || order.suspension.is_some() {
-            return Err(Error::Unsupported("standing order cannot be amended"));
-        }
-        let now = crate::client::banking_now()?.date();
-        if end.is_some_and(|end| end < now || !execution_date(&order.schedule, end)) {
-            return Err(Error::Protocol("end date outside supported recurrence"));
-        }
-        let revised = end.map(virtual_date).transpose()?;
-        if revised.as_ref().map(|d| (d.year, d.month, d.day))
-            == order
-                .schedule
-                .letztmals_ausfuehren_am
-                .as_ref()
-                .map(|d| (d.year, d.month, d.day))
-        {
-            return Err(Error::Protocol("standing order end date unchanged"));
-        }
-        order.schedule.letztmals_ausfuehren_am = revised;
-        let r = self
-            .exchange(hk::Hkcdn1 {
-                kontoverbindung_international: order.debtor,
-                sepa_descriptor: order.descriptor,
-                sepa_pain_message: order.payment,
-                ausfuehrungsdatum: None,
-                auftragsidentifikation: order.id,
-                dauerauftragdetails: Some(order.schedule),
-            })
-            .await?;
-        changed(&r, single::<hi::Hicdn1>(&r)?.0, id)
+    ) -> Operation<impl Future<Output = Result<Confirmation, Error>>> {
+        self.steps.clone().run(async move {
+            let p = self
+                .standing_parameters::<hi::Hicdns1>(account, "HKCDN")?
+                .parameter_sepadauerauftrag_aendern;
+            self.standing_mutation_guard(account, "HKCDN")?;
+            if !p.letztes_ausfuehrungsdatum_aenderbar {
+                return Err(Error::Unsupported("standing order end date change"));
+            }
+            let mut order = self.current_standing_order(account, id).await?;
+            if order.amendable != Some(true) || order.suspension.is_some() {
+                return Err(Error::Unsupported("standing order cannot be amended"));
+            }
+            let now = crate::client::banking_now()?.date();
+            if end.is_some_and(|end| end < now || !execution_date(&order.schedule, end)) {
+                return Err(Error::Protocol("end date outside supported recurrence"));
+            }
+            let revised = end.map(virtual_date).transpose()?;
+            if revised.as_ref().map(|d| (d.year, d.month, d.day))
+                == order
+                    .schedule
+                    .letztmals_ausfuehren_am
+                    .as_ref()
+                    .map(|d| (d.year, d.month, d.day))
+            {
+                return Err(Error::Protocol("standing order end date unchanged"));
+            }
+            order.schedule.letztmals_ausfuehren_am = revised;
+            let r = self
+                .exchange(hk::Hkcdn1 {
+                    kontoverbindung_international: order.debtor,
+                    sepa_descriptor: order.descriptor,
+                    sepa_pain_message: order.payment,
+                    ausfuehrungsdatum: None,
+                    auftragsidentifikation: order.id,
+                    dauerauftragdetails: Some(order.schedule),
+                })
+                .await?;
+            changed(&r, single::<hi::Hicdn1>(&r)?.0, id)
+        })
     }
 
     /// Skips a fixed number of executions starting with the next one.
     /// Reconcile the order before retrying after an uncertain response.
-    pub async fn suspend_standing_order(
+    pub fn suspend_standing_order(
         &mut self,
         account: &AccountId,
         id: &str,
         count: NonZeroU8,
-    ) -> Result<Confirmation, Error> {
-        let p = self
-            .standing_parameters::<hi::Hicdus1>(account, "HKCDU")?
-            .parameter_sepadauerauftrag_aussetzen;
-        self.standing_mutation_guard(account, "HKCDU")?;
-        if count.get() > 99 || !matches!(p.aussetzungseingabe.as_str(), "2" | "3") {
-            return Err(Error::Unsupported("standing order suspension by count"));
-        }
-        let order = self.current_standing_order(account, id).await?;
-        if order.suspendable != Some(true) || order.suspension.is_some() {
-            return Err(Error::Unsupported("standing order cannot be suspended"));
-        }
-        let r = self
-            .exchange(hk::Hkcdu1 {
-                kontoverbindung_international: order.debtor,
-                sepa_descriptor: order.descriptor,
-                sepa_pain_message: order.payment,
-                ausfuehrungsdatum: None,
-                auftragsidentifikation: order.id,
-                dauerauftragdetails: order.schedule,
-                aussetzung: AussetzungV3 {
-                    aussetzung_jaehrlich_wiederkehrend: false,
-                    aussetzen_von: None,
-                    aussetzen_bis: None,
-                    anzahl_aussetzungen: Some(count.get().into()),
-                    abweichender_betrag: None,
-                },
-            })
-            .await?;
-        changed(&r, single::<hi::Hicdu1>(&r)?.0, id)
+    ) -> Operation<impl Future<Output = Result<Confirmation, Error>>> {
+        self.steps.clone().run(async move {
+            let p = self
+                .standing_parameters::<hi::Hicdus1>(account, "HKCDU")?
+                .parameter_sepadauerauftrag_aussetzen;
+            self.standing_mutation_guard(account, "HKCDU")?;
+            if count.get() > 99 || !matches!(p.aussetzungseingabe.as_str(), "2" | "3") {
+                return Err(Error::Unsupported("standing order suspension by count"));
+            }
+            let order = self.current_standing_order(account, id).await?;
+            if order.suspendable != Some(true) || order.suspension.is_some() {
+                return Err(Error::Unsupported("standing order cannot be suspended"));
+            }
+            let r = self
+                .exchange(hk::Hkcdu1 {
+                    kontoverbindung_international: order.debtor,
+                    sepa_descriptor: order.descriptor,
+                    sepa_pain_message: order.payment,
+                    ausfuehrungsdatum: None,
+                    auftragsidentifikation: order.id,
+                    dauerauftragdetails: order.schedule,
+                    aussetzung: AussetzungV3 {
+                        aussetzung_jaehrlich_wiederkehrend: false,
+                        aussetzen_von: None,
+                        aussetzen_bis: None,
+                        anzahl_aussetzungen: Some(count.get().into()),
+                        abweichender_betrag: None,
+                    },
+                })
+                .await?;
+            changed(&r, single::<hi::Hicdu1>(&r)?.0, id)
+        })
     }
 
     /// Cancels an identified standing order immediately using its current bank data.
     /// Reconcile the inventory before retrying after an uncertain response.
-    pub async fn cancel_standing_order(
+    pub fn cancel_standing_order(
         &mut self,
         account: &AccountId,
         id: &str,
-    ) -> Result<Confirmation, Error> {
-        let p = self
-            .standing_parameters::<hi::Hicdls1>(account, "HKCDL")?
-            .0
-            .group;
-        self.standing_mutation_guard(account, "HKCDL")?;
-        let order = self.current_standing_order(account, id).await?;
-        let r = self
-            .exchange(deletion(order, p.requires_order_data)?)
-            .await?;
-        if !r.data.is_empty() {
-            return Err(Error::Protocol(
-                "unexpected standing order cancellation data; reconcile before retry",
-            ));
-        }
-        Ok(Confirmation {
-            executed: accepted(&r)?,
-            order_id: Some(id.to_owned()),
+    ) -> Operation<impl Future<Output = Result<Confirmation, Error>>> {
+        self.steps.clone().run(async move {
+            let p = self
+                .standing_parameters::<hi::Hicdls1>(account, "HKCDL")?
+                .0
+                .group;
+            self.standing_mutation_guard(account, "HKCDL")?;
+            let order = self.current_standing_order(account, id).await?;
+            let r = self
+                .exchange(deletion(order, p.requires_order_data)?)
+                .await?;
+            if !r.data.is_empty() {
+                return Err(Error::Protocol(
+                    "unexpected standing order cancellation data; reconcile before retry",
+                ));
+            }
+            Ok(Confirmation {
+                executed: accepted(&r)?,
+                order_id: Some(id.to_owned()),
+            })
         })
     }
 }

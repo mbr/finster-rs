@@ -1,4 +1,14 @@
 //! Stateful async PIN/TAN client for one FinTS dialog.
+//!
+//! [`Client::login`] returns a [`login::LoginStep`]. For business calls, use
+//! `client.balance(&id).await?` to run unattended or
+//! `client.balance(&id).start().await?` to handle [`operation::Step`]s.
+//! Choose before submitting: a challenge cannot be recovered by retrying.
+//!
+//! Bank authorization and customer decisions are separate. For example,
+//! [`Client::enroll_statements`] can return a review of the bank's terms.
+//! Calling `decide` on that review submits a declaration, which can itself
+//! require approval.
 
 pub mod auth;
 pub mod balance;
@@ -7,6 +17,7 @@ mod confirmation;
 pub mod debits;
 pub mod investments;
 pub mod login;
+pub mod operation;
 pub mod other;
 mod pages;
 pub mod payments;
@@ -123,8 +134,10 @@ pub struct Client<T: Transport> {
     state: session::State,
     /// Bank and customer parameter snapshot from this initialization.
     capabilities: Capabilities,
-    /// PIN/TAN selection and challenge handler.
+    /// PIN/TAN method and medium bound to this dialog.
     auth: Authorization,
+    /// Hands challenges to the caller driving the current operation.
+    steps: operation::Steps,
 }
 
 impl<T: Transport> std::fmt::Debug for Client<T> {

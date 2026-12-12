@@ -8,6 +8,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         investments::{order_reads::OrderState, records},
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{Amount, Decimal, NationalAccount, schema::layouts as schema_layouts},
@@ -213,32 +214,34 @@ impl<T: Transport> Client<T> {
     ///
     /// Display returned notices and obtain explicit confirmation before resending.
     /// A finite bank or account limit cannot be verified from amendment fields alone.
-    pub async fn amend_order(
+    pub fn amend_order(
         &mut self,
         depot: &AccountId,
         reference: &OrderReference,
         changes: &OrderAmendment,
-    ) -> Result<AmendmentResult, Error> {
-        let (account, _) = order_context(self, depot, "HKWOA", "HIWOAS", &[3])?;
-        let caps = self.capabilities();
-        let upd = caps.account(depot)?;
-        if upd.limit.is_some()
-            || upd
-                .permissions
-                .iter()
-                .any(|entry| entry.transaction == "HKWOA" && entry.limit.is_some())
-        {
-            return Err(Error::Unsupported(
-                "cannot verify account limit from amendment fields",
-            ));
-        }
-        let p = params::<hi::Hiwoas3>(caps)?;
-        if p.maximale_anzahl_auftraege == 0 {
-            return Err(Error::Unsupported("no amendments permitted per message"));
-        }
-        let request =
-            changes.request(&account, reference, &p.parameter_wertpapierorderaenderung)?;
-        AmendmentResult::parse(self.exchange(request).await?)
+    ) -> Operation<impl Future<Output = Result<AmendmentResult, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = order_context(self, depot, "HKWOA", "HIWOAS", &[3])?;
+            let caps = self.capabilities();
+            let upd = caps.account(depot)?;
+            if upd.limit.is_some()
+                || upd
+                    .permissions
+                    .iter()
+                    .any(|entry| entry.transaction == "HKWOA" && entry.limit.is_some())
+            {
+                return Err(Error::Unsupported(
+                    "cannot verify account limit from amendment fields",
+                ));
+            }
+            let p = params::<hi::Hiwoas3>(caps)?;
+            if p.maximale_anzahl_auftraege == 0 {
+                return Err(Error::Unsupported("no amendments permitted per message"));
+            }
+            let request =
+                changes.request(&account, reference, &p.parameter_wertpapierorderaenderung)?;
+            AmendmentResult::parse(self.exchange(request).await?)
+        })
     }
 }
 

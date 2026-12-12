@@ -40,6 +40,7 @@ impl<T: Transport> Client<T> {
             dialog: Dialog::new(config),
             state: State::New,
             auth: Default::default(),
+            steps: Default::default(),
             capabilities: Default::default(),
         }
     }

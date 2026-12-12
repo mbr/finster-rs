@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use super::{check_unpaged, next_page, records, single_record, status_only};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{
+        Client, Error, capabilities::AccountId, confirmation::Declaration, operation::Operation,
+    },
     dialog::request::ResponseSegments,
     field::schema::{
         codes::CustomerDecision,
@@ -148,9 +150,60 @@ pub struct MailboxConfirmation {
     pub decision: Option<CustomerDecision>,
 }
 
+/// Result of selecting mailbox message types.
+#[must_use = "dropping an unanswered review abandons the dialog"]
+pub enum Outcome<'a, T: Transport> {
+    /// The bank did not require a declaration.
+    Complete(MailboxConfirmation),
+    /// Present the exact terms before requesting a customer decision.
+    Review(Pending<'a, T>),
+}
+
+/// Single-use declaration for the selection just submitted in this dialog.
+///
+/// Dropping this review has the same effect as [`Self::cancel`].
+#[must_use = "decide on the terms or cancel the review"]
+pub struct Pending<'a, T: Transport> {
+    /// Declaration bound to this selection.
+    declaration: Declaration<'a, T>,
+    /// Original confirmation text and formatting rules.
+    terms: MailboxTerms,
+}
+
+impl<T: Transport> Pending<'_, T> {
+    /// Borrows the bank's terms without allowing changes to the declaration.
+    pub fn terms(&self) -> &MailboxTerms {
+        &self.terms
+    }
+
+    /// Sends the customer's decision once, without resubmitting the selection.
+    pub fn decide(
+        self,
+        decision: CustomerDecision,
+    ) -> Operation<impl Future<Output = Result<MailboxConfirmation, Error>>> {
+        self.declaration.submit(
+            self.terms.text.clone(),
+            decision,
+            MailboxConfirmation {
+                terms: self.terms,
+                decision: Some(decision),
+            },
+        )
+    }
+
+    /// Abandons the dialog locally without sending a declaration.
+    ///
+    /// To report [`CustomerDecision::Cancelled`] to the bank, use [`Self::decide`].
+    pub fn cancel(self) {}
+}
+
 impl<T: Transport> Client<T> {
     /// Checks non-account permissions before selecting an advertised layout.
-    fn mailbox_version(&self, job: &'static str, versions: &[u16]) -> Result<u16, Error> {
+    pub(super) fn mailbox_version(
+        &self,
+        job: &'static str,
+        versions: &[u16],
+    ) -> Result<u16, Error> {
         self.capabilities().check_general(job)?;
         let version = self.version(job, versions)?;
         self.preflight_authorization(job)?;
@@ -179,126 +232,116 @@ impl<T: Transport> Client<T> {
     }
 
     /// Replaces all selected message types after checking current availability.
-    pub async fn select_mailbox_message_types(
+    pub fn select_mailbox_message_types(
         &mut self,
         types: &[String],
-        decide: impl FnOnce(&MailboxTerms) -> CustomerDecision,
-    ) -> Result<MailboxConfirmation, Error> {
-        self.mailbox_version("HKAPN", &[1])?;
-        let params = self.mailbox_parameter::<hi::Hiapns1>()?;
-        let required = params.willenserklaerung_erforderlich;
-        if required {
-            self.mailbox_version("HKWEK", &[1])?;
-        }
-        let offered = self.mailbox_message_types().await?;
-        let mut seen = HashSet::new();
-        if types.is_empty()
-            || types
-                .iter()
-                .any(|t| !seen.insert(t) || !offered.iter().any(|o| o.nachrichtentyp == *t))
-        {
-            return Err(Error::Unsupported("invalid mailbox type selection"));
-        }
-        let reply = self
-            .exchange(hk::Hkapn1 {
-                nachrichtentyp: types.to_vec(),
-            })
-            .await?;
-        check_unpaged(&reply)?;
-        let terms: hi::Hiapn1 = single_record(&reply)?;
-        self.finish_mailbox_change(
-            required,
-            MailboxTerms {
-                text: terms.bestaetigungstext,
+    ) -> Operation<impl Future<Output = Result<Outcome<'_, T>, Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKAPN", &[1])?;
+            let params = self.mailbox_parameter::<hi::Hiapns1>()?;
+            let required = params.willenserklaerung_erforderlich;
+            if required {
+                self.mailbox_version("HKWEK", &[1])?;
+            }
+            let offered = self.mailbox_message_types().await?;
+            let mut seen = HashSet::new();
+            if types.is_empty()
+                || types
+                    .iter()
+                    .any(|t| !seen.insert(t) || !offered.iter().any(|o| o.nachrichtentyp == *t))
+            {
+                return Err(Error::Unsupported("invalid mailbox type selection"));
+            }
+            let reply = self
+                .exchange(hk::Hkapn1 {
+                    nachrichtentyp: types.to_vec(),
+                })
+                .await?;
+            check_unpaged(&reply)?;
+            let result: hi::Hiapn1 = single_record(&reply)?;
+            let terms = MailboxTerms {
+                text: result.bestaetigungstext,
                 structured: params.bestaetigungstext_strukturiert,
-            },
-            terms.bestaetigungscode,
-            terms.auftragsreferenz,
-            decide,
-        )
-        .await
-    }
-
-    /// Completes a change before another order can displace the reference.
-    async fn finish_mailbox_change(
-        &mut self,
-        required: bool,
-        terms: MailboxTerms,
-        code: Option<Vec<u8>>,
-        reference: Option<String>,
-        decide: impl FnOnce(&MailboxTerms) -> CustomerDecision,
-    ) -> Result<MailboxConfirmation, Error> {
-        let decision = if required {
-            Some(
-                self.mailbox_declaration(terms.text.clone(), code, reference, |_| decide(&terms))
-                    .await?,
-            )
-        } else {
-            None
-        };
-        Ok(MailboxConfirmation { terms, decision })
+            };
+            if !required {
+                return Ok(Outcome::Complete(MailboxConfirmation {
+                    terms,
+                    decision: None,
+                }));
+            }
+            self.mailbox_version("HKWEK", &[1])?;
+            Ok(Outcome::Review(Pending {
+                declaration: self.declaration(result.bestaetigungscode, result.auftragsreferenz),
+                terms,
+            }))
+        })
     }
 
     /// Generates a statement in the mailbox and returns its ID if assigned.
-    pub async fn generate_mailbox_statement(
+    pub fn generate_mailbox_statement(
         &mut self,
         id: &AccountId,
         number: u64,
         year: Option<u64>,
-    ) -> Result<Option<MailboxId>, Error> {
-        let account = self.mailbox_account(id, "HKAPE", "HIAPES").await?;
-        let reply = self
-            .exchange(hk::Hkape1 {
-                kontoverbindung_international: account,
-                kontoauszugsnummer: number,
-                kontoauszugsjahr: year,
-            })
-            .await?;
-        check_unpaged(&reply)?;
-        Ok(single_record::<hi::Hiape1>(&reply)?
-            .dokumentid
-            .map(|id| MailboxId {
-                id,
-                snapshot: self.capabilities().snapshot_id(),
-            }))
+    ) -> Operation<impl Future<Output = Result<Option<MailboxId>, Error>>> {
+        self.steps.clone().run(async move {
+            let account = self.mailbox_account(id, "HKAPE", "HIAPES").await?;
+            let reply = self
+                .exchange(hk::Hkape1 {
+                    kontoverbindung_international: account,
+                    kontoauszugsnummer: number,
+                    kontoauszugsjahr: year,
+                })
+                .await?;
+            check_unpaged(&reply)?;
+            Ok(single_record::<hi::Hiape1>(&reply)?
+                .dokumentid
+                .map(|id| MailboxId {
+                    id,
+                    snapshot: self.capabilities().snapshot_id(),
+                }))
+        })
     }
 
     /// Deletes listed documents only if their read status permits it.
-    pub async fn delete_mailbox_messages(
+    pub fn delete_mailbox_messages(
         &mut self,
         messages: &[&MailboxEntry],
-    ) -> Result<(), Error> {
-        self.mailbox_version("HKPNL", &[1])?;
-        let unread = self
-            .mailbox_parameter::<hi::Hipnls1>()?
-            .loeschung_ungelesener_nachrichten_erlaubt;
-        let mut seen = HashSet::new();
-        if messages.is_empty()
-            || messages.iter().any(|m| {
-                m.snapshot != self.capabilities().snapshot_id() || !seen.insert(&m.entry.dokumentid)
-            })
-        {
-            return Err(Error::Unsupported("invalid mailbox deletion"));
-        }
-        if !unread {
-            let current = self.list_mailbox_messages(None).await?;
-            if !messages.iter().all(|m| {
-                current.iter().any(|c| {
-                    c.entry.dokumentid == m.entry.dokumentid && c.entry.nachricht_abgerufen
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKPNL", &[1])?;
+            let unread = self
+                .mailbox_parameter::<hi::Hipnls1>()?
+                .loeschung_ungelesener_nachrichten_erlaubt;
+            let mut seen = HashSet::new();
+            if messages.is_empty()
+                || messages.iter().any(|m| {
+                    m.snapshot != self.capabilities().snapshot_id()
+                        || !seen.insert(&m.entry.dokumentid)
                 })
-            }) {
-                return Err(Error::Unsupported("unread or unavailable mailbox message"));
+            {
+                return Err(Error::Unsupported("invalid mailbox deletion"));
             }
-        }
-        let reply = self
-            .exchange(hk::Hkpnl1 {
-                dokumentid: messages
-                    .iter()
-                    .map(|m| m.entry.dokumentid.clone())
-                    .collect(),
-            })
-            .await?;
-        status_only(&reply)
+            if !unread {
+                let current = self.list_mailbox_messages(None).await?;
+                if !messages.iter().all(|m| {
+                    current.iter().any(|c| {
+                        c.entry.dokumentid == m.entry.dokumentid && c.entry.nachricht_abgerufen
+                    })
+                }) {
+                    return Err(Error::Unsupported("unread or unavailable mailbox message"));
+                }
+            }
+            let reply = self
+                .exchange(hk::Hkpnl1 {
+                    dokumentid: messages
+                        .iter()
+                        .map(|m| m.entry.dokumentid.clone())
+                        .collect(),
+                })
+                .await?;
+            status_only(&reply)
+        })
     }
 
     /// Reads all correlated pages, without retrying a failed exchange.
@@ -320,62 +363,70 @@ impl<T: Transport> Client<T> {
     }
 
     /// Lists the message types the customer can subscribe to.
-    pub async fn mailbox_message_types(
+    pub fn mailbox_message_types(
         &mut self,
-    ) -> Result<Vec<NachrichtentypinformationV1>, Error> {
-        self.mailbox_version("HKPNA", &[1])?;
-        let pages: Vec<hi::Hipna1> = self
-            .mailbox_pages(|aufsetzpunkt| hk::Hkpna1 {
-                maximale_anzahl_eintraege: None,
-                aufsetzpunkt,
-            })
-            .await?;
-        Ok(pages
-            .into_iter()
-            .flat_map(|p| p.nachrichtentypinformation)
-            .collect())
+    ) -> Operation<impl Future<Output = Result<Vec<NachrichtentypinformationV1>, Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKPNA", &[1])?;
+            let pages: Vec<hi::Hipna1> = self
+                .mailbox_pages(|aufsetzpunkt| hk::Hkpna1 {
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt,
+                })
+                .await?;
+            Ok(pages
+                .into_iter()
+                .flat_map(|p| p.nachrichtentypinformation)
+                .collect())
+        })
     }
 
     /// Lists mailboxes the customer may access and the associated permissions.
-    pub async fn mailbox_permissions(&mut self) -> Result<Vec<hi::Hipba1>, Error> {
-        self.mailbox_version("HKPBA", &[1])?;
-        self.mailbox_pages(|aufsetzpunkt| hk::Hkpba1 {
-            maximale_anzahl_eintraege: None,
-            aufsetzpunkt,
-        })
-        .await
-    }
-
-    /// Lists mailbox messages with their read and receipt status.
-    pub async fn list_mailbox_messages(
+    pub fn mailbox_permissions(
         &mut self,
-        message_type: Option<&str>,
-    ) -> Result<Vec<MailboxEntry>, Error> {
-        self.mailbox_version("HKPOF", &[1])?;
-        let p = self
-            .mailbox_parameter::<hi::Hipofs1>()?
-            .parameter_postfach_nachrichtenliste_anfordern;
-        if message_type.is_some_and(|t| {
-            !p.nachrichtentyp_erlaubt
-                || !p
-                    .nachrichtentyp_codiert
-                    .iter()
-                    .any(|entry| entry.split(';').next() == Some(t))
-        }) {
-            return Err(Error::Unsupported("mailbox type filter unavailable"));
-        }
-        let rows = self
-            .mailbox_pages(|aufsetzpunkt| hk::Hkpof1 {
-                nachrichtentyp: message_type.map(str::to_owned),
+    ) -> Operation<impl Future<Output = Result<Vec<hi::Hipba1>, Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKPBA", &[1])?;
+            self.mailbox_pages(|aufsetzpunkt| hk::Hkpba1 {
                 maximale_anzahl_eintraege: None,
                 aufsetzpunkt,
             })
-            .await?;
-        let snapshot = self.capabilities().snapshot_id();
-        Ok(rows
-            .into_iter()
-            .map(|entry| MailboxEntry { entry, snapshot })
-            .collect())
+            .await
+        })
+    }
+
+    /// Lists mailbox messages with their read and receipt status.
+    pub fn list_mailbox_messages(
+        &mut self,
+        message_type: Option<&str>,
+    ) -> Operation<impl Future<Output = Result<Vec<MailboxEntry>, Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKPOF", &[1])?;
+            let p = self
+                .mailbox_parameter::<hi::Hipofs1>()?
+                .parameter_postfach_nachrichtenliste_anfordern;
+            if message_type.is_some_and(|t| {
+                !p.nachrichtentyp_erlaubt
+                    || !p
+                        .nachrichtentyp_codiert
+                        .iter()
+                        .any(|entry| entry.split(';').next() == Some(t))
+            }) {
+                return Err(Error::Unsupported("mailbox type filter unavailable"));
+            }
+            let rows = self
+                .mailbox_pages(|aufsetzpunkt| hk::Hkpof1 {
+                    nachrichtentyp: message_type.map(str::to_owned),
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt,
+                })
+                .await?;
+            let snapshot = self.capabilities().snapshot_id();
+            Ok(rows
+                .into_iter()
+                .map(|entry| MailboxEntry { entry, snapshot })
+                .collect())
+        })
     }
 
     /// Delivers each document to `store` before acknowledging its receipt.
@@ -383,221 +434,209 @@ impl<T: Transport> Client<T> {
     /// Return success from `store` only after retaining the document. An error
     /// stops the download without sending a receipt for that page. Previously
     /// delivered documents remain with the caller even on transport failure.
-    pub async fn read_mailbox_messages(
+    pub fn read_mailbox_messages(
         &mut self,
         selection: MailboxSelection<'_>,
         mut store: impl FnMut(MailboxDocument) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let v = self.mailbox_version("HKKAA", &[1, 2])?;
-        let (bulk, formats, receipt, offered) = if v == 1 {
-            let p = self
-                .mailbox_parameter::<hi::Hikaas1>()?
-                .parameter_postfachnachricht_abrufen;
-            (
-                p.alle_dokumente_erlaubt,
-                p.formattyp_erlaubt,
-                p.quittierung_fallweise_benoetigt,
-                p.formatinformation_codiert,
-            )
-        } else {
-            let p = self
-                .mailbox_parameter::<hi::Hikaas2>()?
-                .parameter_postfachnachricht_abrufen;
-            (
-                p.alle_dokumente_erlaubt,
-                p.formattyp_erlaubt,
-                p.quittierung_fallweise_benoetigt,
-                p.formatinformation_codiert,
-            )
-        };
-        let snapshot = self.capabilities().snapshot_id();
-        let (id, format, all) = match selection {
-            MailboxSelection::Message(entry, f) => {
-                if entry.snapshot != snapshot {
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let v = self.mailbox_version("HKKAA", &[1, 2])?;
+            let (bulk, formats, receipt, offered) = if v == 1 {
+                let p = self
+                    .mailbox_parameter::<hi::Hikaas1>()?
+                    .parameter_postfachnachricht_abrufen;
+                (
+                    p.alle_dokumente_erlaubt,
+                    p.formattyp_erlaubt,
+                    p.quittierung_fallweise_benoetigt,
+                    p.formatinformation_codiert,
+                )
+            } else {
+                let p = self
+                    .mailbox_parameter::<hi::Hikaas2>()?
+                    .parameter_postfachnachricht_abrufen;
+                (
+                    p.alle_dokumente_erlaubt,
+                    p.formattyp_erlaubt,
+                    p.quittierung_fallweise_benoetigt,
+                    p.formatinformation_codiert,
+                )
+            };
+            let snapshot = self.capabilities().snapshot_id();
+            let (id, format, all) = match selection {
+                MailboxSelection::Message(entry, f) => {
+                    if entry.snapshot != snapshot {
+                        return Err(Error::Unsupported(
+                            "mailbox entry belongs to another dialog",
+                        ));
+                    }
+                    let m = &entry.entry;
+                    if f.is_some_and(|t| {
+                        !formats
+                            || !offered
+                                .iter()
+                                .any(|entry| entry.split(';').next() == Some(t))
+                            || !m.formatinformation.iter().any(|a| a.formattyp == t)
+                    }) {
+                        return Err(Error::Unsupported("mailbox format unavailable"));
+                    }
+                    (Some(m.dokumentid.clone()), f.map(str::to_owned), None)
+                }
+                MailboxSelection::ById(id) => {
+                    if id.snapshot != snapshot {
+                        return Err(Error::Unsupported("mailbox ID belongs to another dialog"));
+                    }
+                    (Some(id.id.clone()), None, None)
+                }
+                MailboxSelection::All | MailboxSelection::Current if bulk && !receipt => (
+                    None,
+                    None,
+                    Some(
+                        if matches!(selection, MailboxSelection::All) {
+                            "1"
+                        } else {
+                            "2"
+                        }
+                        .to_owned(),
+                    ),
+                ),
+                _ => {
                     return Err(Error::Unsupported(
-                        "mailbox entry belongs to another dialog",
+                        "bulk mailbox retrieval unavailable or may need individual receipts",
                     ));
                 }
-                let m = &entry.entry;
-                if f.is_some_and(|t| {
-                    !formats
-                        || !offered
-                            .iter()
-                            .any(|entry| entry.split(';').next() == Some(t))
-                        || !m.formatinformation.iter().any(|a| a.formattyp == t)
-                }) {
-                    return Err(Error::Unsupported("mailbox format unavailable"));
-                }
-                (Some(m.dokumentid.clone()), f.map(str::to_owned), None)
-            }
-            MailboxSelection::ById(id) => {
-                if id.snapshot != snapshot {
-                    return Err(Error::Unsupported("mailbox ID belongs to another dialog"));
-                }
-                (Some(id.id.clone()), None, None)
-            }
-            MailboxSelection::All | MailboxSelection::Current if bulk && !receipt => (
-                None,
-                None,
-                Some(
-                    if matches!(selection, MailboxSelection::All) {
-                        "1"
-                    } else {
-                        "2"
-                    }
-                    .to_owned(),
-                ),
-            ),
-            _ => {
-                return Err(Error::Unsupported(
-                    "bulk mailbox retrieval unavailable or may need individual receipts",
-                ));
-            }
-        };
-        if receipt {
-            self.mailbox_version("HKQTG", &[1])?;
-        }
-        let mut seen = HashSet::new();
-        let mut cursor = None;
-        loop {
-            let (page, docs) = if v == 1 {
-                let page = self
-                    .exchange(hk::Hkkaa1 {
-                        dokumentid: id.clone(),
-                        formattyp: format.clone(),
-                        alle_dokumente: all.clone(),
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: cursor,
-                    })
-                    .await?;
-                let docs: Vec<_> = mailbox_records::<hi::Hikaa1>(&page)?
-                    .into_iter()
-                    .map(MailboxContents::Document)
-                    .collect();
-                (page, docs)
-            } else {
-                let page = self
-                    .exchange(hk::Hkkaa2 {
-                        dokumentid: id.clone(),
-                        formattyp: format.clone(),
-                        alle_dokumente: all.clone(),
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: cursor,
-                    })
-                    .await?;
-                let docs = mailbox_records::<hi::Hikaa2>(&page)?
-                    .into_iter()
-                    .map(MailboxContents::WithConversation)
-                    .collect();
-                (page, docs)
             };
-            cursor = next_page(&page, &mut seen)?;
-            if let Some(code) = deliver_mailbox_page(
-                docs,
-                id.as_deref(),
-                format.as_deref(),
-                receipt,
-                cursor.is_some(),
-                &mut |contents| store(MailboxDocument { contents, snapshot }),
-            )? {
-                self.mailbox_receipt(Some(code)).await?;
+            if receipt {
+                self.mailbox_version("HKQTG", &[1])?;
             }
-            if cursor.is_none() {
-                return Ok(());
+            let mut seen = HashSet::new();
+            let mut cursor = None;
+            loop {
+                let (page, docs) = if v == 1 {
+                    let page = self
+                        .exchange(hk::Hkkaa1 {
+                            dokumentid: id.clone(),
+                            formattyp: format.clone(),
+                            alle_dokumente: all.clone(),
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: cursor,
+                        })
+                        .await?;
+                    let docs: Vec<_> = mailbox_records::<hi::Hikaa1>(&page)?
+                        .into_iter()
+                        .map(MailboxContents::Document)
+                        .collect();
+                    (page, docs)
+                } else {
+                    let page = self
+                        .exchange(hk::Hkkaa2 {
+                            dokumentid: id.clone(),
+                            formattyp: format.clone(),
+                            alle_dokumente: all.clone(),
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: cursor,
+                        })
+                        .await?;
+                    let docs = mailbox_records::<hi::Hikaa2>(&page)?
+                        .into_iter()
+                        .map(MailboxContents::WithConversation)
+                        .collect();
+                    (page, docs)
+                };
+                cursor = next_page(&page, &mut seen)?;
+                if let Some(code) = deliver_mailbox_page(
+                    docs,
+                    id.as_deref(),
+                    format.as_deref(),
+                    receipt,
+                    cursor.is_some(),
+                    &mut |contents| store(MailboxDocument { contents, snapshot }),
+                )? {
+                    self.mailbox_receipt(Some(code)).await?;
+                }
+                if cursor.is_none() {
+                    return Ok(());
+                }
             }
-        }
+        })
     }
 
     /// Starts a conversation or replies to an open, downloaded conversation.
-    pub async fn send_mailbox_conversation(
+    pub fn send_mailbox_conversation(
         &mut self,
         subject: String,
         text: String,
         previous: Option<&MailboxDocument>,
         contact_indices: &[u8],
         subject_index: Option<u8>,
-    ) -> Result<hi::Hipks1, Error> {
-        self.mailbox_version("HKPKS", &[1])?;
-        let p = self.mailbox_parameter::<hi::Hipkss1>()?;
-        if subject_index.is_some_and(|i| {
-            previous.is_some()
-                || !p.permits_subject_area
-                || !p.subject_areas.iter().any(|a| a.index == i)
-        }) || contact_indices
-            .iter()
-            .any(|i| !p.permits_contact_method || !p.contact_methods.iter().any(|a| a.index == *i))
-        {
-            return Err(Error::Unsupported("mailbox routing not offered"));
-        }
-        let previous = match previous {
-            Some(MailboxDocument {
-                snapshot,
-                contents: MailboxContents::WithConversation(prev),
-            }) if *snapshot == self.capabilities().snapshot_id() => Some(prev),
-            Some(_) => return Err(Error::Unsupported("not a conversation in this dialog")),
-            None => None,
-        };
-        let history = if let Some(prev) = previous {
-            if prev.formattyp != "8" || prev.konversationsmodus != Some(true) {
-                return Err(Error::Unsupported(
-                    "mailbox conversation is not open for reply",
-                ));
+    ) -> Operation<impl Future<Output = Result<hi::Hipks1, Error>>> {
+        self.steps.clone().run(async move {
+            self.mailbox_version("HKPKS", &[1])?;
+            let p = self.mailbox_parameter::<hi::Hipkss1>()?;
+            if subject_index.is_some_and(|i| {
+                previous.is_some()
+                    || !p.permits_subject_area
+                    || !p.subject_areas.iter().any(|a| a.index == i)
+            }) || contact_indices.iter().any(|i| {
+                !p.permits_contact_method || !p.contact_methods.iter().any(|a| a.index == *i)
+            }) {
+                return Err(Error::Unsupported("mailbox routing not offered"));
             }
-            let prev = prev
-                .konversation
-                .as_ref()
-                .ok_or(Error::Protocol("missing mailbox conversation"))?;
-            let history = [
-                prev.kundenberater.as_deref(),
-                prev.telefon.as_deref(),
-                prev.telefaxnummer.as_deref(),
-                prev.emailadresse.as_deref(),
-                prev.konversationsantwort.as_deref(),
-                prev.konversationstext.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
-            (!history.is_empty()).then_some(history)
-        } else {
-            None
-        };
-        let reply = self
-            .exchange(hk::Hkpks1 {
-                sachgebietsindex: subject_index.map(u64::from),
-                dokumentid: previous.map(|p| p.dokumentid.clone()),
-                betrefftext: subject,
-                konversation: KonversationV1 {
-                    kundenberater: None,
-                    telefon: None,
-                    telefaxnummer: None,
-                    emailadresse: None,
-                    konversationsantwort: history,
-                    konversationstext: Some(text),
+            let previous = match previous {
+                Some(MailboxDocument {
+                    snapshot,
+                    contents: MailboxContents::WithConversation(prev),
+                }) if *snapshot == self.capabilities().snapshot_id() => Some(prev),
+                Some(_) => return Err(Error::Unsupported("not a conversation in this dialog")),
+                None => None,
+            };
+            let history = if let Some(prev) = previous {
+                if prev.formattyp != "8" || prev.konversationsmodus != Some(true) {
+                    return Err(Error::Unsupported(
+                        "mailbox conversation is not open for reply",
+                    ));
+                }
+                let prev = prev
+                    .konversation
+                    .as_ref()
+                    .ok_or(Error::Protocol("missing mailbox conversation"))?;
+                let history = [
+                    prev.kundenberater.as_deref(),
+                    prev.telefon.as_deref(),
+                    prev.telefaxnummer.as_deref(),
+                    prev.emailadresse.as_deref(),
+                    prev.konversationsantwort.as_deref(),
+                    prev.konversationstext.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+                (!history.is_empty()).then_some(history)
+            } else {
+                None
+            };
+            let reply = self
+                .exchange(hk::Hkpks1 {
+                    sachgebietsindex: subject_index.map(u64::from),
+                    dokumentid: previous.map(|p| p.dokumentid.clone()),
+                    betrefftext: subject,
+                    konversation: KonversationV1 {
+                        kundenberater: None,
+                        telefon: None,
+                        telefaxnummer: None,
+                        emailadresse: None,
+                        konversationsantwort: history,
+                        konversationstext: Some(text),
+                        dateiname: None,
+                    },
+                    kontaktartindex: contact_indices.iter().copied().map(u64::from).collect(),
                     dateiname: None,
-                },
-                kontaktartindex: contact_indices.iter().copied().map(u64::from).collect(),
-                dateiname: None,
-            })
-            .await?;
-        check_unpaged(&reply)?;
-        single_record(&reply)
-    }
-
-    /// Submits the customer's decision about the immediately preceding reply.
-    pub(crate) async fn mailbox_declaration(
-        &mut self,
-        text: String,
-        code: Option<Vec<u8>>,
-        reference: Option<String>,
-        decide: impl FnOnce(&str) -> CustomerDecision,
-    ) -> Result<CustomerDecision, Error> {
-        self.mailbox_version("HKWEK", &[1])?;
-        let decision = decide(&text);
-        self.service_declaration(text, code, reference, decision)
-            .await?;
-        Ok(decision)
+                })
+                .await?;
+            check_unpaged(&reply)?;
+            single_record(&reply)
+        })
     }
 
     /// Acknowledges the immediately preceding response in this dialog.
@@ -609,12 +648,181 @@ impl<T: Transport> Client<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, MailboxContents, deliver_mailbox_page, mailbox_records};
+    use std::{
+        convert::Infallible,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    use sec::Secret;
+
+    use super::{Error, MailboxContents, Outcome, Pending, deliver_mailbox_page, mailbox_records};
     use crate::{
-        dialog::request::{ResponseCode, ResponseSegments},
+        client::{Client, login::LoginStep, services::flow_tests::reply},
+        dialog::{
+            DialogConfig,
+            request::{ResponseCode, ResponseSegments},
+        },
+        field::schema::codes::CustomerDecision,
         parse_message,
         segments::hi::Hipna1,
+        transport::Transport,
     };
+
+    /// Offers one subscription and checks the exact declaration, if required.
+    struct MailboxBank {
+        /// Exchanges including login.
+        count: AtomicUsize,
+        /// Whether selection requires a customer decision.
+        required: bool,
+        /// Feedback for the declaration.
+        feedback: &'static str,
+    }
+
+    impl Transport for MailboxBank {
+        type Error = Infallible;
+
+        async fn exchange(&self, bytes: &[u8]) -> Result<Vec<u8>, Self::Error> {
+            let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+            let (order, response): (&str, &str) = match n {
+                1 => (
+                    "HKVVB:",
+                    &format!(
+                        concat!(
+                            "HIRMG:2:2+0010::OK'HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
+                            "HIPNAS:4:1:4+1+1+1+N'HIAPNS:5:1:4+1+1+1+J:{}'HIWEKS:6:1:4+1+1+1+N'",
+                            "HIPINS:7:1:4+1+1+0+:::::HKPNA:N:HKAPN:N:HKWEK:N'HIUPA:8:4:4+12345+4+0'",
+                            "HIUPD:9:6:4+++12345+++Holder++++HKPNA:1+HKAPN:1+HKWEK:1'"
+                        ),
+                        if self.required { "J" } else { "N" }
+                    ),
+                ),
+                2 => ("HKPNA:3:1'", "HIRMG:2:2+0010::OK'HIPNA:3:1:3+001:Letters'"),
+                3 => (
+                    "HKAPN:3:1+001'",
+                    "HIRMG:2:2+0010::OK'HIAPN:3:1:3+Read?+this++ref'",
+                ),
+                4 if self.required => ("HKWEK:3:1+3+Read?+this++ref'", self.feedback),
+                _ => panic!("unexpected order or replay"),
+            };
+            let outer = parse_message(bytes).expect("test envelope");
+            let inner = outer[2].de(0, 0).expect("signed payload");
+            assert!(
+                inner.windows(order.len()).any(|w| w == order.as_bytes()),
+                "unexpected request at {n}"
+            );
+            Ok(reply(n, response))
+        }
+    }
+
+    /// Opens a synthetic dialog with the selected declaration policy.
+    async fn mailbox_client(required: bool, feedback: &'static str) -> Client<MailboxBank> {
+        let mut client = Client::new(
+            MailboxBank {
+                count: AtomicUsize::new(0),
+                required,
+                feedback,
+            },
+            DialogConfig {
+                bank_code: "10020030".into(),
+                user_id: "12345".into(),
+                pin: Secret::new("test".into()),
+                system_id: Some("2".into()),
+            },
+        );
+        assert!(matches!(
+            client.login().await.expect("test login"),
+            LoginStep::Ready
+        ));
+        client
+    }
+
+    /// Submits the selection but stops before its declaration.
+    async fn review(client: &mut Client<MailboxBank>) -> Pending<'_, MailboxBank> {
+        let Outcome::Review(pending) = client
+            .select_mailbox_message_types(&["001".into()])
+            .await
+            .expect("selection")
+        else {
+            panic!("missing review")
+        };
+        pending
+    }
+
+    /// Sends an explicit cancellation decision with the original text and reference.
+    #[tokio::test]
+    async fn declare_mailbox_decision() {
+        let mut client =
+            mailbox_client(true, "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded'").await;
+        let pending = review(&mut client).await;
+        assert_eq!(pending.terms().text, "Read+this");
+        assert!(pending.terms().structured);
+        let result = pending
+            .decide(CustomerDecision::Cancelled)
+            .await
+            .expect("declaration");
+        assert_eq!(result.terms.text, "Read+this");
+        assert!(result.terms.structured);
+        assert_eq!(result.decision, Some(CustomerDecision::Cancelled));
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
+        client.ensure_active().expect("dialog resumed");
+    }
+
+    /// Returns informational terms without a follow-up when none is required.
+    #[tokio::test]
+    async fn mailbox_selection_without_review() {
+        let mut client = mailbox_client(false, "").await;
+        let Outcome::Complete(result) = client
+            .select_mailbox_message_types(&["001".into()])
+            .await
+            .expect("selection")
+        else {
+            panic!("unexpected declaration")
+        };
+        assert_eq!(result.terms.text, "Read+this");
+        assert!(result.terms.structured);
+        assert_eq!(result.decision, None);
+        client.ensure_active().expect("dialog remains usable");
+    }
+
+    /// Abandoning a review or an unpolled decision never contacts the bank.
+    #[tokio::test]
+    async fn abandon_mailbox_review_locally() {
+        let mut client = mailbox_client(true, "").await;
+        review(&mut client).await.cancel();
+        assert!(matches!(
+            client.mailbox_message_types().await,
+            Err(Error::State)
+        ));
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 3);
+
+        let mut client = mailbox_client(true, "").await;
+        drop(review(&mut client).await.decide(CustomerDecision::Accepted));
+        assert!(matches!(
+            client.mailbox_message_types().await,
+            Err(Error::State)
+        ));
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 3);
+    }
+
+    /// A partial reply cannot confirm a declaration, even with a positive code.
+    #[tokio::test]
+    async fn unconfirmed_mailbox_decision_is_not_replayed() {
+        let mut client = mailbox_client(
+            true,
+            "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded+3040::More:cursor'",
+        )
+        .await;
+        let result = review(&mut client)
+            .await
+            .decide(CustomerDecision::Cancelled)
+            .await;
+        assert!(matches!(result, Err(Error::Protocol(_))));
+        assert!(matches!(
+            client.mailbox_message_types().await,
+            Err(Error::State)
+        ));
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
+    }
 
     /// Acknowledgement is available only after successful delivery to storage.
     #[test]

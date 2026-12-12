@@ -5,6 +5,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
+        operation::Operation,
         payments::{inventory::ScheduledDetails, verification::guard},
     },
     dialog::request::{ResponseCode, ResponseSegments},
@@ -201,8 +202,8 @@ fn receipt(
 /// Defines a flat operation with a fixed request identity and no raw job selector.
 macro_rules! transfer {
     ($(#[$attr:meta])* $name:ident,$job:literal,$param:literal $(,$id:ident)?)=>{
-        $(#[$attr])* pub async fn $name(&mut self,account:&AccountId,$($id:&str,)? document:TransferDocument<'_>)->Result<TransferReceipt,Error>{
-            self.submit_credit(account,$job,$param,document,transfer!(@id $($id)?)).await
+        $(#[$attr])* pub fn $name(&mut self,account:&AccountId,$($id:&str,)? document:TransferDocument<'_>)->Operation<impl Future<Output=Result<TransferReceipt,Error>>>{
+            self.steps.clone().run(self.submit_credit(account,$job,$param,document,transfer!(@id $($id)?)))
         }
     };
     (@id)=>{None}; (@id $id:ident)=>{Some($id)};

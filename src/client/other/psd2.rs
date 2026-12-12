@@ -10,6 +10,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{
@@ -278,297 +279,312 @@ fn settings_record<R: SegmentPayload>(page: &ResponseSegments) -> Result<R, Erro
 
 impl<T: Transport> Client<T> {
     /// Reads the user's SCA configuration in its negotiated version.
-    pub async fn psd2_settings(
+    pub fn psd2_settings(
         &mut self,
         who: Option<&Psd2Account>,
-    ) -> Result<Psd2Settings, Error> {
-        let caps = self.capabilities();
-        let version = negotiate(caps, who, "HKPKB", "HIPKBS", &[1, 2])?;
-        let required = if version == 1 {
-            bpd::<hi::Hipkbs1>(caps)?.eigene_kontoverbindung_erforderlich
-        } else {
-            bpd::<hi::Hipkbs2>(caps)?.eigene_kontoverbindung_erforderlich
-        };
-        let own = who.map(|w| account(caps, w)).transpose()?;
-        if required && own.is_none() {
-            return Err(Error::Unsupported("settings lookup requires an account"));
-        }
-        if version == 1 {
-            settings_record(
-                &self
-                    .exchange(hk::Hkpkb1 {
-                        kontoverbindung_international: own,
-                    })
-                    .await?,
-            )
-            .map(Psd2Settings::V1)
-        } else {
-            settings_record(
-                &self
-                    .exchange(hk::Hkpkb2 {
-                        kontoverbindung_international: own,
-                    })
-                    .await?,
-            )
-            .map(Psd2Settings::V2)
-        }
+    ) -> Operation<impl Future<Output = Result<Psd2Settings, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let version = negotiate(caps, who, "HKPKB", "HIPKBS", &[1, 2])?;
+            let required = if version == 1 {
+                bpd::<hi::Hipkbs1>(caps)?.eigene_kontoverbindung_erforderlich
+            } else {
+                bpd::<hi::Hipkbs2>(caps)?.eigene_kontoverbindung_erforderlich
+            };
+            let own = who.map(|w| account(caps, w)).transpose()?;
+            if required && own.is_none() {
+                return Err(Error::Unsupported("settings lookup requires an account"));
+            }
+            if version == 1 {
+                settings_record(
+                    &self
+                        .exchange(hk::Hkpkb1 {
+                            kontoverbindung_international: own,
+                        })
+                        .await?,
+                )
+                .map(Psd2Settings::V1)
+            } else {
+                settings_record(
+                    &self
+                        .exchange(hk::Hkpkb2 {
+                            kontoverbindung_international: own,
+                        })
+                        .await?,
+                )
+                .map(Psd2Settings::V2)
+            }
+        })
     }
 
     /// Replaces the user's configurable settings. Acceptance is not execution.
-    pub async fn change_psd2_settings(
+    pub fn change_psd2_settings(
         &mut self,
         who: Option<&Psd2Account>,
         changes: &Psd2SettingsChange,
-    ) -> Result<Psd2OrderStatus, Error> {
-        let caps = self.capabilities();
-        let v = match changes {
-            Psd2SettingsChange::V1(_) => 1,
-            Psd2SettingsChange::V2(_) => 2,
-        };
-        negotiate(caps, who, "HKPKA", "HIPKAS", &[v])?;
-        let own = who.map(|w| account(caps, w)).transpose()?;
-        let response = match changes {
-            Psd2SettingsChange::V1(values) => {
-                let p = bpd::<hi::Hipkas1>(caps)?;
-                if own.is_none() && p.eigene_kontoverbindung_erforderlich {
-                    return Err(Error::Unsupported("settings change requires an account"));
+    ) -> Operation<impl Future<Output = Result<Psd2OrderStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let v = match changes {
+                Psd2SettingsChange::V1(_) => 1,
+                Psd2SettingsChange::V2(_) => 2,
+            };
+            negotiate(caps, who, "HKPKA", "HIPKAS", &[v])?;
+            let own = who.map(|w| account(caps, w)).transpose()?;
+            let response = match changes {
+                Psd2SettingsChange::V1(values) => {
+                    let p = bpd::<hi::Hipkas1>(caps)?;
+                    if own.is_none() && p.eigene_kontoverbindung_erforderlich {
+                        return Err(Error::Unsupported("settings change requires an account"));
+                    }
+                    self.exchange(
+                        values
+                            .build(p, own)
+                            .ok_or(Error::Unsupported("settings do not match HIPKAS"))?,
+                    )
+                    .await?
                 }
-                self.exchange(
-                    values
-                        .build(p, own)
-                        .ok_or(Error::Unsupported("settings do not match HIPKAS"))?,
-                )
-                .await?
-            }
-            Psd2SettingsChange::V2(values) => {
-                let p = bpd::<hi::Hipkas2>(caps)?;
-                if own.is_none() && p.eigene_kontoverbindung_erforderlich {
-                    return Err(Error::Unsupported("settings change requires an account"));
+                Psd2SettingsChange::V2(values) => {
+                    let p = bpd::<hi::Hipkas2>(caps)?;
+                    if own.is_none() && p.eigene_kontoverbindung_erforderlich {
+                        return Err(Error::Unsupported("settings change requires an account"));
+                    }
+                    self.exchange(
+                        values
+                            .build(p, own)
+                            .ok_or(Error::Unsupported("settings do not match HIPKAS"))?,
+                    )
+                    .await?
                 }
-                self.exchange(
-                    values
-                        .build(p, own)
-                        .ok_or(Error::Unsupported("settings do not match HIPKAS"))?,
-                )
-                .await?
-            }
-        };
-        status(&response)
+            };
+            status(&response)
+        })
     }
 
     /// Lists registered FinTS products across all referenced pages.
-    pub async fn registered_products(
+    pub fn registered_products(
         &mut self,
         scope: &RegistrationScope,
-    ) -> Result<Vec<RegisteredProduct>, Error> {
-        let caps = self.capabilities();
-        let (version, own) = scope.resolve(caps, "HKFPB", "HIFPBS", &[1, 2])?;
-        let all = scope.flag(if version == 1 {
-            let p = bpd::<hi::Hifpbs1>(caps)?.parameter_registrierte_fintskundenprodukte_anzeigen;
-            (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
-        } else {
-            let p = bpd::<hi::Hifpbs2>(caps)?;
-            (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
-        })?;
-        let mut token = None;
-        let mut seen = HashSet::new();
-        let mut products = Vec::new();
-        loop {
-            let page = if version == 1 {
-                self.exchange(hk::Hkfpb1 {
-                    kontoverbindung_international: own.as_ref().map(copy_account),
-                    alle_konten: all,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                })
-                .await?
+    ) -> Operation<impl Future<Output = Result<Vec<RegisteredProduct>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let (version, own) = scope.resolve(caps, "HKFPB", "HIFPBS", &[1, 2])?;
+            let all = scope.flag(if version == 1 {
+                let p =
+                    bpd::<hi::Hifpbs1>(caps)?.parameter_registrierte_fintskundenprodukte_anzeigen;
+                (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
             } else {
-                self.exchange(hk::Hkfpb2 {
-                    kontoverbindung_international: own.as_ref().map(copy_account),
-                    alle_konten: all,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                })
-                .await?
-            };
-            token = product_page(page, version, &mut seen, &mut products)?;
-            if token.is_none() {
-                return Ok(products);
+                let p = bpd::<hi::Hifpbs2>(caps)?;
+                (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
+            })?;
+            let mut token = None;
+            let mut seen = HashSet::new();
+            let mut products = Vec::new();
+            loop {
+                let page = if version == 1 {
+                    self.exchange(hk::Hkfpb1 {
+                        kontoverbindung_international: own.as_ref().map(copy_account),
+                        alle_konten: all,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    })
+                    .await?
+                } else {
+                    self.exchange(hk::Hkfpb2 {
+                        kontoverbindung_international: own.as_ref().map(copy_account),
+                        alle_konten: all,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    })
+                    .await?
+                };
+                token = product_page(page, version, &mut seen, &mut products)?;
+                if token.is_none() {
+                    return Ok(products);
+                }
             }
-        }
+        })
     }
 
     /// Lists third-party registrations; a role filter is never silently dropped.
-    pub async fn registered_providers(
+    pub fn registered_providers(
         &mut self,
         scope: &RegistrationScope,
         role: Option<ThirdPartyRole>,
-    ) -> Result<Vec<RegisteredProvider>, Error> {
-        let caps = self.capabilities();
-        let (version, own) = scope.resolve(
-            caps,
-            "HKPVB",
-            "HIPVBS",
-            if role.is_some() { &[2] } else { &[1, 2] },
-        )?;
-        let all = scope.flag(if version == 1 {
-            let p = bpd::<hi::Hipvbs1>(caps)?.parameter_registrierte_drittdienstleister_anzeigen;
-            (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
-        } else {
-            let p = bpd::<hi::Hipvbs2>(caps)?.parameter_registrierte_drittdienstleister_anzeigen;
-            if role.is_some() && !p.tpprolle_erlaubt {
-                return Err(Error::Unsupported("provider role filter not allowed"));
-            }
-            (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
-        })?;
-        let mut token = None;
-        let mut seen = HashSet::new();
-        let mut providers = Vec::new();
-        loop {
-            let page = if version == 1 {
-                self.exchange(hk::Hkpvb1 {
-                    kontoverbindung_international: own.as_ref().map(copy_account),
-                    alle_konten: all,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                })
-                .await?
+    ) -> Operation<impl Future<Output = Result<Vec<RegisteredProvider>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let (version, own) = scope.resolve(
+                caps,
+                "HKPVB",
+                "HIPVBS",
+                if role.is_some() { &[2] } else { &[1, 2] },
+            )?;
+            let all = scope.flag(if version == 1 {
+                let p =
+                    bpd::<hi::Hipvbs1>(caps)?.parameter_registrierte_drittdienstleister_anzeigen;
+                (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
             } else {
-                self.exchange(hk::Hkpvb2 {
-                    kontoverbindung_international: own.as_ref().map(copy_account),
-                    alle_konten: all,
-                    tpprolle: role,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                })
-                .await?
-            };
-            token = cursor(&page, &mut seen)?;
-            let mut retain = |details| {
-                providers.push(RegisteredProvider {
-                    scope: scope.clone(),
-                    details,
-                })
-            };
-            if version == 1 {
-                for r in records::<hi::Hipvb1>(&page)? {
-                    if (r.tpprolle == ThirdPartyRole::AccountInformation
-                        && r.aispabonnement_vorhanden == Some(true)
-                        && r.aispabonnement.is_none())
-                        || (r.tpprolle == ThirdPartyRole::CardIssuing
-                            && r.piispkartennummer.is_none())
-                    {
-                        return Err(Error::Protocol("missing provider details"));
-                    }
-                    retain(ProviderDetails::V1(r));
+                let p =
+                    bpd::<hi::Hipvbs2>(caps)?.parameter_registrierte_drittdienstleister_anzeigen;
+                if role.is_some() && !p.tpprolle_erlaubt {
+                    return Err(Error::Unsupported("provider role filter not allowed"));
                 }
-            } else {
-                for r in records::<hi::Hipvb2>(&page)? {
-                    if role.is_some_and(|expected| r.tpprolle != expected)
-                        || (r.tpprolle == ThirdPartyRole::PaymentInitiation)
-                            != r.informationen_pisp.is_some()
-                        || (r.tpprolle == ThirdPartyRole::CardIssuing)
-                            != r.informationen_piisp.is_some()
-                        || (r.tpprolle == ThirdPartyRole::AccountInformation)
-                            == r.information_aisp.is_empty()
-                    {
-                        return Err(Error::Protocol("inconsistent provider role or details"));
+                (p.alle_konten_erlaubt, p.eigene_kontoverbindung_erforderlich)
+            })?;
+            let mut token = None;
+            let mut seen = HashSet::new();
+            let mut providers = Vec::new();
+            loop {
+                let page = if version == 1 {
+                    self.exchange(hk::Hkpvb1 {
+                        kontoverbindung_international: own.as_ref().map(copy_account),
+                        alle_konten: all,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    })
+                    .await?
+                } else {
+                    self.exchange(hk::Hkpvb2 {
+                        kontoverbindung_international: own.as_ref().map(copy_account),
+                        alle_konten: all,
+                        tpprolle: role,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    })
+                    .await?
+                };
+                token = cursor(&page, &mut seen)?;
+                let mut retain = |details| {
+                    providers.push(RegisteredProvider {
+                        scope: scope.clone(),
+                        details,
+                    })
+                };
+                if version == 1 {
+                    for r in records::<hi::Hipvb1>(&page)? {
+                        if (r.tpprolle == ThirdPartyRole::AccountInformation
+                            && r.aispabonnement_vorhanden == Some(true)
+                            && r.aispabonnement.is_none())
+                            || (r.tpprolle == ThirdPartyRole::CardIssuing
+                                && r.piispkartennummer.is_none())
+                        {
+                            return Err(Error::Protocol("missing provider details"));
+                        }
+                        retain(ProviderDetails::V1(r));
                     }
-                    retain(ProviderDetails::V2(r));
+                } else {
+                    for r in records::<hi::Hipvb2>(&page)? {
+                        if role.is_some_and(|expected| r.tpprolle != expected)
+                            || (r.tpprolle == ThirdPartyRole::PaymentInitiation)
+                                != r.informationen_pisp.is_some()
+                            || (r.tpprolle == ThirdPartyRole::CardIssuing)
+                                != r.informationen_piisp.is_some()
+                            || (r.tpprolle == ThirdPartyRole::AccountInformation)
+                                == r.information_aisp.is_empty()
+                        {
+                            return Err(Error::Protocol("inconsistent provider role or details"));
+                        }
+                        retain(ProviderDetails::V2(r));
+                    }
+                }
+                if token.is_none() {
+                    return Ok(providers);
                 }
             }
-            if token.is_none() {
-                return Ok(providers);
-            }
-        }
+        })
     }
 
     /// Revokes an account-scoped listing, without repeating the mutation.
-    pub async fn revoke_provider(
+    pub fn revoke_provider(
         &mut self,
         listing: &RegisteredProvider,
         scope: RevocationScope,
-    ) -> Result<Psd2OrderStatus, Error> {
-        let RegistrationScope::Account(who) = &listing.scope else {
-            return Err(Error::Unsupported(
-                "re-list the provider for a single account before revocation",
-            ));
-        };
-        let caps = self.capabilities();
-        let version = match &listing.details {
-            ProviderDetails::V1(_) => 1,
-            ProviderDetails::V2(_) => 2,
-        };
-        caps.negotiate(&who.id, "HKPVL", "HIPVLS", &[version])?;
-        let own = account(caps, who)?;
-        let response = match &listing.details {
-            ProviderDetails::V1(entry) => {
-                let p = bpd::<hi::Hipvls1>(caps)?
-                    .parameter_eintrag_eines_registrierten_dienstleisters_widerrufen;
-                self.exchange(legacy_revocation(
-                    entry,
-                    own,
-                    scope,
-                    p.nur_abonnement_widerrufen_erlaubt,
-                )?)
-                .await?
-            }
-            ProviderDetails::V2(entry) => {
-                let p = bpd::<hi::Hipvls2>(caps)?;
-                self.exchange(revocation(
-                    entry,
-                    own,
-                    scope,
-                    p.senden_der_tpp_informationen_erforderlich,
-                )?)
-                .await?
-            }
-        };
-        status(&response)
+    ) -> Operation<impl Future<Output = Result<Psd2OrderStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let RegistrationScope::Account(who) = &listing.scope else {
+                return Err(Error::Unsupported(
+                    "re-list the provider for a single account before revocation",
+                ));
+            };
+            let caps = self.capabilities();
+            let version = match &listing.details {
+                ProviderDetails::V1(_) => 1,
+                ProviderDetails::V2(_) => 2,
+            };
+            caps.negotiate(&who.id, "HKPVL", "HIPVLS", &[version])?;
+            let own = account(caps, who)?;
+            let response = match &listing.details {
+                ProviderDetails::V1(entry) => {
+                    let p = bpd::<hi::Hipvls1>(caps)?
+                        .parameter_eintrag_eines_registrierten_dienstleisters_widerrufen;
+                    self.exchange(legacy_revocation(
+                        entry,
+                        own,
+                        scope,
+                        p.nur_abonnement_widerrufen_erlaubt,
+                    )?)
+                    .await?
+                }
+                ProviderDetails::V2(entry) => {
+                    let p = bpd::<hi::Hipvls2>(caps)?;
+                    self.exchange(revocation(
+                        entry,
+                        own,
+                        scope,
+                        p.senden_der_tpp_informationen_erforderlich,
+                    )?)
+                    .await?
+                }
+            };
+            status(&response)
+        })
     }
 
     /// Registers a card issuer's payment instrument; does not check funds.
-    pub async fn register_payment_instrument(
+    pub fn register_payment_instrument(
         &mut self,
         who: &Psd2Account,
         instrument: PaymentInstrument,
-    ) -> Result<Psd2OrderStatus, Error> {
-        let caps = self.capabilities();
-        let version = caps.negotiate(
-            &who.id,
-            "HKPCR",
-            "HIPCRS",
-            if instrument.card_number.is_some() {
-                &[1, 2]
+    ) -> Operation<impl Future<Output = Result<Psd2OrderStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let version = caps.negotiate(
+                &who.id,
+                "HKPCR",
+                "HIPCRS",
+                if instrument.card_number.is_some() {
+                    &[1, 2]
+                } else {
+                    &[2]
+                },
+            )?;
+            let own = account(caps, who)?;
+            let response = if version == 1 {
+                bpd::<hi::Hipcrs1>(caps)?;
+                self.exchange(hk::Hkpcr1 {
+                    kontoverbindung_international: own,
+                    tpp_name: instrument.provider_name,
+                    eidasregistrierung: instrument.registration,
+                    piispkartennummer: instrument
+                        .card_number
+                        .ok_or(Error::Unsupported("version one requires the card number"))?,
+                    piispkartenproduktbezeichnung: instrument.product_name,
+                })
+                .await?
             } else {
-                &[2]
-            },
-        )?;
-        let own = account(caps, who)?;
-        let response = if version == 1 {
-            bpd::<hi::Hipcrs1>(caps)?;
-            self.exchange(hk::Hkpcr1 {
-                kontoverbindung_international: own,
-                tpp_name: instrument.provider_name,
-                eidasregistrierung: instrument.registration,
-                piispkartennummer: instrument
-                    .card_number
-                    .ok_or(Error::Unsupported("version one requires the card number"))?,
-                piispkartenproduktbezeichnung: instrument.product_name,
-            })
-            .await?
-        } else {
-            bpd::<hi::Hipcrs2>(caps)?;
-            self.exchange(hk::Hkpcr2 {
-                kontoverbindung_international: own,
-                tpp_name: instrument.provider_name,
-                eidasregistrierung: instrument.registration,
-                piispkartennummer: instrument.card_number,
-                piispkartenproduktbezeichnung: instrument.product_name,
-            })
-            .await?
-        };
-        status(&response)
+                bpd::<hi::Hipcrs2>(caps)?;
+                self.exchange(hk::Hkpcr2 {
+                    kontoverbindung_international: own,
+                    tpp_name: instrument.provider_name,
+                    eidasregistrierung: instrument.registration,
+                    piispkartennummer: instrument.card_number,
+                    piispkartenproduktbezeichnung: instrument.product_name,
+                })
+                .await?
+            };
+            status(&response)
+        })
     }
 }
 

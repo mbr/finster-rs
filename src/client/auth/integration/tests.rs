@@ -8,11 +8,15 @@ use std::{
 
 use sec::Secret;
 
-use super::{Authorization, ChallengeAnswer, ChallengeHandler};
+use super::Authorization;
 use crate::{
-    client::{Client, Error, auth::AuthError, capabilities::Capabilities},
-    dialog::DialogConfig,
-    field::security::tan::ChallengeDetails,
+    client::{
+        Client, Error,
+        auth::AuthError,
+        capabilities::Capabilities,
+        operation::{Operation, Step},
+    },
+    dialog::{DialogConfig, request::ResponseSegments},
     parse_message,
     segments::hk::Hkccs1,
     transport::Transport,
@@ -61,6 +65,7 @@ struct Peer {
 impl Transport for Peer {
     type Error = Infallible;
     async fn exchange(&self, wire: &[u8]) -> Result<Vec<u8>, Self::Error> {
+        tokio::task::yield_now().await;
         let n = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
         let outer = parse_message(wire).expect("message");
         let signed = parse_message(outer[2].de(0, 0).expect("container")).expect("signed payload");
@@ -79,6 +84,16 @@ impl Transport for Peer {
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0030::Authorization required'HITAN:4:7:4+4++ref+Check amount'"
                 }
             }
+            (2 | 3, [hktan]) if self.decoupled => {
+                assert_eq!(hktan.seg_type(), "HKTAN");
+                assert_eq!(hktan.de(0, 0), Some(&b"S"[..]));
+                assert_eq!(trailer.de(2, 1), None);
+                if n == 2 {
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3956::Pending'HITAN:4:7:3+S++ref+nochallenge'"
+                } else {
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++ref'"
+                }
+            }
             (2, [hktan]) => {
                 assert_eq!(hktan.seg_type(), "HKTAN");
                 assert_eq!(hktan.de(0, 0), Some(&b"2"[..]));
@@ -95,98 +110,172 @@ impl Transport for Peer {
     }
 }
 
-/// Simulates an application approving or cancelling the displayed challenge.
-struct Prompt(bool);
-
-impl ChallengeHandler for Prompt {
-    fn challenge<'a>(
-        &'a mut self,
-        details: &'a ChallengeDetails,
-        decoupled: bool,
-    ) -> ChallengeAnswer<'a> {
-        if decoupled {
-            return Box::pin(async { Ok(None) });
-        }
-        assert_eq!(
-            details.challenge.as_ref().expect("challenge").reveal(),
-            "Check amount"
-        );
-        Box::pin(async {
-            if self.0 {
-                Ok(Some(Secret::new("123456".into())))
-            } else {
-                Err(AuthError::Cancelled)
-            }
-        })
-    }
+/// Opens a synthetic business dialog with either interactive or app approval.
+fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
+    let decoupled = app.is_some();
+    let mut client = Client::new(
+        Peer {
+            decoupled,
+            ..Default::default()
+        },
+        DialogConfig {
+            user_id: "12345".into(),
+            bank_code: "10020030".into(),
+            pin: Secret::new("test".into()),
+            system_id: Some("2".into()),
+        },
+    );
+    client
+        .set_authorization(
+            Authorization::two_step(900)
+                .expect("function")
+                .with_poll_timeout(timeout),
+        )
+        .expect("new client");
+    let parameters = if let Some(delays) = app {
+        PARAMETERS.replace(
+            "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+            &format!("APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:{delays}'"),
+        )
+    } else {
+        PARAMETERS.to_owned()
+    };
+    client.capabilities =
+        Capabilities::from_init(&parse_message(parameters.as_bytes()).expect("parameters"))
+            .expect("capabilities");
+    client
+        .auth
+        .ingest(&client.capabilities)
+        .expect("permitted method");
+    client.activate();
+    client
 }
 
-/// Only an approved continuation yields a business receipt; cancellation must
-/// disable the client rather than retrying the original transfer.
+/// Drives the same signed order through the shared business exchange.
+fn payment(
+    client: &mut Client<Peer>,
+) -> Operation<impl Future<Output = Result<ResponseSegments, Error>>> {
+    let request = parse_message(b"HKCCS:3:1+I:B+desc+@1@x'").expect("order")[0]
+        .decode_as::<Hkccs1>()
+        .expect("transfer");
+    client
+        .steps
+        .clone()
+        .run(client.authorized_exchange(request))
+}
+
+/// Only a valid TAN yields a receipt; abandoning the step disables the dialog.
 #[tokio::test]
 async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() {
-    for (approve, decoupled) in [(true, false), (false, false), (true, true)] {
-        let mut client = Client::new(
-            Peer {
-                decoupled,
-                ..Default::default()
-            },
-            DialogConfig {
-                user_id: "12345".into(),
-                bank_code: "10020030".into(),
-                pin: Secret::new("test".into()),
-                system_id: Some("2".into()),
-            },
-        );
-        client
-            .set_authorization(
-                Authorization::two_step(900)
-                    .expect("function")
-                    .with_handler(Box::new(Prompt(approve)))
-                    .with_poll_timeout(Duration::from_millis(5)),
-            )
-            .expect("new client");
-        let parameters = if decoupled {
-            PARAMETERS.replace(
-                "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
-                "APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:15:3::J'",
-            )
-        } else {
-            PARAMETERS.to_owned()
+    for approve in [true, false] {
+        let mut client = ready(None, Duration::from_secs(5));
+        let Step::EnterTan(step) = payment(&mut client).start().await.expect("payment") else {
+            panic!("expected a TAN challenge");
         };
-        client.capabilities =
-            Capabilities::from_init(&parse_message(parameters.as_bytes()).expect("parameters"))
-                .expect("capabilities");
-        client
-            .auth
-            .ingest(&client.capabilities)
-            .expect("permitted method");
-        client.activate();
-        let request = parse_message(b"HKCCS:3:1+I:B+desc+@1@x'").expect("order")[0]
-            .decode_as::<Hkccs1>()
-            .expect("transfer");
-        let result = client.authorized_exchange(request).await;
-        if decoupled {
-            assert!(matches!(
-                result,
-                Err(Error::Authorization(AuthError::PollTimeout))
-            ));
-            assert!(client.ensure_active().is_err());
-        } else if approve {
-            let receipt = result.expect("payment completed");
+        assert_eq!(
+            step.details().challenge.as_ref().expect("text").reveal(),
+            "Check amount"
+        );
+        if approve {
+            let Step::Complete(receipt) = step
+                .submit(Secret::new("123456".into()))
+                .await
+                .expect("approved")
+            else {
+                panic!("unexpected second challenge");
+            };
             assert!(receipt.data.is_empty());
             assert_eq!(receipt.codes[0].message.code(), "0020");
             assert!(client.ensure_active().is_ok());
         } else {
-            assert!(matches!(
-                result,
-                Err(Error::Authorization(AuthError::Cancelled))
-            ));
+            step.cancel();
             assert!(client.ensure_active().is_err());
         }
         assert_eq!(
             client.transport.sent.load(Ordering::Relaxed),
-            if approve && !decoupled { 2 } else { 1 }
+            if approve { 2 } else { 1 }
         );
+    }
+}
+
+/// A nested operation yields to the outer driver without restarting either call.
+#[tokio::test]
+async fn nested_challenge_preserves_the_outer_result() {
+    let mut client = ready(None, Duration::from_secs(5));
+    let previous = String::from("earlier page");
+    let operation = client.steps.clone().run(async {
+        let receipt = payment(&mut client).await?;
+        Ok((previous, receipt.codes))
+    });
+    let Step::EnterTan(request) = operation.start().await.expect("nested challenge") else {
+        panic!("expected a TAN challenge");
+    };
+    let Step::Complete((first, codes)) = request
+        .submit(Secret::new("123456".into()))
+        .await
+        .expect("approval")
+    else {
+        panic!("unexpected further challenge");
+    };
+    assert_eq!(first, "earlier page");
+    assert_eq!(codes[0].message.code(), "0020");
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
+}
+
+/// Dropping an unpolled answer cannot authorize the order or free the dialog.
+#[tokio::test]
+async fn abandoning_a_status_check_sends_nothing() {
+    let mut client = ready(Some("0:0::N"), Duration::from_secs(5));
+    let Step::ConfirmOnDevice(step) = payment(&mut client).start().await.expect("order") else {
+        panic!("expected app challenge");
+    };
+    assert!(step.manual());
+    drop(step.poll());
+    assert!(client.ensure_active().is_err());
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 1);
+}
+
+/// Each status check requires its own continuation, even on a textless retry.
+#[tokio::test]
+async fn status_is_polled_only_when_the_caller_advances() {
+    for (params, manual) in [("0:0::J", false), ("0:0::N", true)] {
+        let mut client = ready(Some(params), Duration::from_secs(5));
+        let Step::ConfirmOnDevice(first) = payment(&mut client).start().await.expect("order")
+        else {
+            panic!("expected app challenge");
+        };
+        assert_eq!(first.manual(), manual);
+        assert!(first.details().challenge.is_some());
+        let Step::ConfirmOnDevice(second) = first.poll().await.expect("pending") else {
+            panic!("expected another status check");
+        };
+        assert_eq!(second.manual(), manual);
+        assert!(second.details().challenge.is_none());
+        let Step::Complete(receipt) = second.poll().await.expect("confirmed") else {
+            panic!("unexpected further poll");
+        };
+        assert_eq!(receipt.codes[0].message.code(), "0020");
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
+    }
+}
+
+/// Both caller time and the bank's minimum delay count against the same budget.
+#[tokio::test]
+async fn expired_approvals_do_not_send_a_status_query() {
+    for delay in [0, 15] {
+        let mut client = ready(Some(&format!("{delay}:3::J")), Duration::from_millis(5));
+        let Step::ConfirmOnDevice(step) = payment(&mut client).start().await.expect("order") else {
+            panic!("expected app challenge");
+        };
+        assert_eq!(step.delay(), Duration::from_secs(delay));
+        if delay == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(matches!(
+            step.poll().await,
+            Err(Error::Authorization(AuthError::PollTimeout))
+        ));
+        assert!(client.ensure_active().is_err());
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 1);
     }
 }

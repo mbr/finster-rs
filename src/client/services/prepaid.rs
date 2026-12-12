@@ -9,6 +9,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{
@@ -110,96 +111,102 @@ fn same_account(a: &KontoverbindungInternationalV1, b: &KontoverbindungInternati
 
 impl<T: Transport> Client<T> {
     /// Funds a mobile number once. Verify an uncertain result before submitting again.
-    pub async fn top_up(
+    pub fn top_up(
         &mut self,
         account: &AccountId,
         top_up: PrepaidTopUp,
-    ) -> Result<TopUpStatus, Error> {
-        let caps = self.capabilities();
-        let versions: &[u16] = if caps.account(account)?.account.is_some() {
-            &[1, 2]
-        } else {
-            &[2]
-        };
-        let version = caps.negotiate(account, "HKPPD", "HIPPDS", versions)?;
-        let policy = match version {
-            1 => parameters::<Hippds1>(caps)?.parameter_prepaidkarte_laden,
-            2 => parameters::<Hippds2>(caps)?.parameter_prepaidkarte_laden,
-            _ => return Err(Error::Unsupported("HKPPD version")),
-        };
-        if !offered(&top_up, &policy.providermerkmale)
-            || !within_limit(caps.account(account)?, "HKPPD", top_up.amount)
-        {
-            return Err(Error::Unsupported("invalid or unadvertised top-up"));
-        }
-        let reply = if version == 1 {
-            let national = caps
-                .account(account)?
-                .account
-                .clone()
-                .ok_or(Error::Unsupported("missing national debit account"))?;
-            self.exchange(Hkppd1 {
-                kontoverbindung_auftraggeber: national,
-                mobilfunkprovider: top_up.provider,
-                mobilfunknummer: top_up.number,
-                ladebetrag_prepaid: top_up.amount,
-            })
-            .await?
-        } else {
-            let kti = self.account_identifiers(account).await?;
-            self.exchange(Hkppd2 {
-                kontoverbindung_international: kti,
-                mobilfunkprovider: top_up.provider,
-                mobilfunknummer: top_up.number,
-                ladebetrag_prepaid: top_up.amount,
-            })
-            .await?
-        };
-        confirmation(&reply)
+    ) -> Operation<impl Future<Output = Result<TopUpStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let versions: &[u16] = if caps.account(account)?.account.is_some() {
+                &[1, 2]
+            } else {
+                &[2]
+            };
+            let version = caps.negotiate(account, "HKPPD", "HIPPDS", versions)?;
+            let policy = match version {
+                1 => parameters::<Hippds1>(caps)?.parameter_prepaidkarte_laden,
+                2 => parameters::<Hippds2>(caps)?.parameter_prepaidkarte_laden,
+                _ => return Err(Error::Unsupported("HKPPD version")),
+            };
+            if !offered(&top_up, &policy.providermerkmale)
+                || !within_limit(caps.account(account)?, "HKPPD", top_up.amount)
+            {
+                return Err(Error::Unsupported("invalid or unadvertised top-up"));
+            }
+            let reply = if version == 1 {
+                let national = caps
+                    .account(account)?
+                    .account
+                    .clone()
+                    .ok_or(Error::Unsupported("missing national debit account"))?;
+                self.exchange(Hkppd1 {
+                    kontoverbindung_auftraggeber: national,
+                    mobilfunkprovider: top_up.provider,
+                    mobilfunknummer: top_up.number,
+                    ladebetrag_prepaid: top_up.amount,
+                })
+                .await?
+            } else {
+                let kti = self.account_identifiers(account).await?;
+                self.exchange(Hkppd2 {
+                    kontoverbindung_international: kti,
+                    mobilfunkprovider: top_up.provider,
+                    mobilfunknummer: top_up.number,
+                    ladebetrag_prepaid: top_up.amount,
+                })
+                .await?
+            };
+            confirmation(&reply)
+        })
     }
 
     /// Creates a bank-managed recurring top-up, retaining the bank's optional ID.
-    pub async fn schedule_top_up(
+    pub fn schedule_top_up(
         &mut self,
         account: &AccountId,
         top_up: PrepaidTopUp,
         schedule: DauerauftragdetailsV3,
-    ) -> Result<(TopUpStatus, Option<String>), Error> {
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKPPE", "HIPPES", &[1])?;
-        let policy =
-            parameters::<Hippes1>(caps)?.parameter_dauerauftrag_prepaidkarte_laden_einrichten;
-        if !offered(&top_up, &policy.providermerkmale)
-            || !within_limit(caps.account(account)?, "HKPPE", top_up.amount)
-            || !schedule_allowed(&schedule, &policy, crate::client::banking_now()?.date())
-        {
-            return Err(Error::Unsupported(
-                "invalid or unadvertised recurring top-up",
-            ));
-        }
-        let kti = self.account_identifiers(account).await?;
-        let reply = self
-            .exchange(Hkppe1 {
-                kontoverbindung_international: kti,
-                mobilfunkprovider: top_up.provider,
-                mobilfunknummer: top_up.number,
-                ladebetrag_prepaid: top_up.amount,
-                dauerauftragdetails: schedule,
-            })
-            .await?;
-        Ok((
-            confirmation(&reply)?,
-            optional_record::<Hippe1>(&reply)?.and_then(|r| r.0.order_id),
-        ))
+    ) -> Operation<impl Future<Output = Result<(TopUpStatus, Option<String>), Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKPPE", "HIPPES", &[1])?;
+            let policy =
+                parameters::<Hippes1>(caps)?.parameter_dauerauftrag_prepaidkarte_laden_einrichten;
+            if !offered(&top_up, &policy.providermerkmale)
+                || !within_limit(caps.account(account)?, "HKPPE", top_up.amount)
+                || !schedule_allowed(&schedule, &policy, crate::client::banking_now()?.date())
+            {
+                return Err(Error::Unsupported(
+                    "invalid or unadvertised recurring top-up",
+                ));
+            }
+            let kti = self.account_identifiers(account).await?;
+            let reply = self
+                .exchange(Hkppe1 {
+                    kontoverbindung_international: kti,
+                    mobilfunkprovider: top_up.provider,
+                    mobilfunknummer: top_up.number,
+                    ladebetrag_prepaid: top_up.amount,
+                    dauerauftragdetails: schedule,
+                })
+                .await?;
+            Ok((
+                confirmation(&reply)?,
+                optional_record::<Hippe1>(&reply)?.and_then(|r| r.0.order_id),
+            ))
+        })
     }
 
     /// Retrieves every page of recurring top-ups, optionally selecting a bank order ID.
-    pub async fn scheduled_top_ups(
+    pub fn scheduled_top_ups(
         &mut self,
         account: &AccountId,
         order_id: Option<&str>,
-    ) -> Result<Vec<Hippb1>, Error> {
-        Ok(self.prepaid_inventory(account, order_id).await?.1)
+    ) -> Operation<impl Future<Output = Result<Vec<Hippb1>, Error>>> {
+        self.steps
+            .clone()
+            .run(async move { Ok(self.prepaid_inventory(account, order_id).await?.1) })
     }
 
     /// Preserves the verified debit account alongside the refreshed inventory.
@@ -262,45 +269,47 @@ impl<T: Transport> Client<T> {
     }
 
     /// Refreshes the selected order, then cancels it immediately or on a due date.
-    pub async fn cancel_scheduled_top_up(
+    pub fn cancel_scheduled_top_up(
         &mut self,
         account: &AccountId,
         order_id: &str,
         execution: Option<Date>,
-    ) -> Result<TopUpStatus, Error> {
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKPPL", "HIPPLS", &[1])?;
-        let policy = parameters::<Hippls1>(caps)?.0.group;
-        if let Some(date) = execution
-            && (!policy.permits_scheduled_deletion
-                || !timely(
-                    crate::client::banking_now()?.date(),
-                    date,
-                    policy.lead_time.minimum_days.into(),
-                    policy.lead_time.maximum_days.into(),
-                ))
-        {
-            return Err(Error::Unsupported("scheduled prepaid cancellation date"));
-        }
-        let (kti, mut matches) = self.prepaid_inventory(account, Some(order_id)).await?;
-        let order = matches
-            .pop()
-            .ok_or(Error::Unsupported("prepaid order not found"))?;
-        if order.auftrag_loeschbar == Some(false)
-            || execution.is_some_and(|date| !occurrence(&order.dauerauftragdetails, date))
-        {
-            return Err(Error::Unsupported(
-                "prepaid order is not cancellable as requested",
-            ));
-        }
-        let reply = self
-            .exchange(Hkppl1 {
-                kontoverbindung_international: kti,
-                ausfuehrungsdatum: execution,
-                auftragsidentifikation: Some(order.auftragsidentifikation),
-            })
-            .await?;
-        confirmation(&reply)
+    ) -> Operation<impl Future<Output = Result<TopUpStatus, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKPPL", "HIPPLS", &[1])?;
+            let policy = parameters::<Hippls1>(caps)?.0.group;
+            if let Some(date) = execution
+                && (!policy.permits_scheduled_deletion
+                    || !timely(
+                        crate::client::banking_now()?.date(),
+                        date,
+                        policy.lead_time.minimum_days.into(),
+                        policy.lead_time.maximum_days.into(),
+                    ))
+            {
+                return Err(Error::Unsupported("scheduled prepaid cancellation date"));
+            }
+            let (kti, mut matches) = self.prepaid_inventory(account, Some(order_id)).await?;
+            let order = matches
+                .pop()
+                .ok_or(Error::Unsupported("prepaid order not found"))?;
+            if order.auftrag_loeschbar == Some(false)
+                || execution.is_some_and(|date| !occurrence(&order.dauerauftragdetails, date))
+            {
+                return Err(Error::Unsupported(
+                    "prepaid order is not cancellable as requested",
+                ));
+            }
+            let reply = self
+                .exchange(Hkppl1 {
+                    kontoverbindung_international: kti,
+                    ausfuehrungsdatum: execution,
+                    auftragsidentifikation: Some(order.auftragsidentifikation),
+                })
+                .await?;
+            confirmation(&reply)
+        })
     }
 }
 

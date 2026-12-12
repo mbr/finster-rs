@@ -6,6 +6,7 @@ use super::{
     ScheduledDetails, ScheduledTransfer, SegmentPayload, Transport, account_matches, check_delay,
     check_descriptor, has_code, hi, hk, kti, rows,
 };
+use crate::client::operation::Operation;
 
 /// Sets the complete set of negotiated payment descriptors on every page.
 fn pain(formats: &[String]) -> PainFormats {
@@ -66,255 +67,271 @@ fn batch_status(response: ResponseSegments) -> Result<InstantStatus<hi::Hiiss1>,
 
 impl<T: Transport> Client<T> {
     /// Lists prepared single payments with their original bank-issued skeletons.
-    pub async fn prepared_transfers(
+    pub fn prepared_transfers(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<PreparedTransfer>, Error> {
-        let (account, _) = self.inventory_account(id, "HKCVB", "HICVBS", &[1]).await?;
-        self.inventory_parameter::<hi::Hicvbs1>()?;
-        let formats = self.inventory_formats(Vec::new(), &["pain.001."])?;
-        let rows: Vec<hi::Hicvb1> = self
-            .inventory_pages(
-                |token| hk::Hkcvb1 {
-                    kontoverbindung_international: kti(&account),
-                    unterstuetzte_sepa_pain_messages: pain(&formats),
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                },
-                false,
-                |r: &hi::Hicvb1| {
-                    account_matches(&r.kontoverbindung_international, &account)?;
-                    check_descriptor(&formats, &r.sepa_descriptor)
-                },
-            )
-            .await?;
-        Ok(rows.into_iter().map(|r| PreparedTransfer(r, *id)).collect())
+    ) -> Operation<impl Future<Output = Result<Vec<PreparedTransfer>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKCVB", "HICVBS", &[1]).await?;
+            self.inventory_parameter::<hi::Hicvbs1>()?;
+            let formats = self.inventory_formats(Vec::new(), &["pain.001."])?;
+            let rows: Vec<hi::Hicvb1> = self
+                .inventory_pages(
+                    |token| hk::Hkcvb1 {
+                        kontoverbindung_international: kti(&account),
+                        unterstuetzte_sepa_pain_messages: pain(&formats),
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    },
+                    false,
+                    |r: &hi::Hicvb1| {
+                        account_matches(&r.kontoverbindung_international, &account)?;
+                        check_descriptor(&formats, &r.sepa_descriptor)
+                    },
+                )
+                .await?;
+            Ok(rows.into_iter().map(|r| PreparedTransfer(r, *id)).collect())
+        })
     }
 
     /// Lists scheduled single payments with their original order data and permissions.
-    pub async fn scheduled_transfers(
+    pub fn scheduled_transfers(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<ScheduledTransfer>, Error> {
-        let (account, version) = self
-            .inventory_account(id, "HKCSB", "HICSBS", &[1, 2])
-            .await?;
-        let local = if version == 2 {
-            self.inventory_parameter::<hi::Hicsbs2>()?
-                .parameter_bestand_terminierter_sepaueberweisungen
-                .unterstuetzte_sepadatenformate
-        } else {
-            self.inventory_parameter::<hi::Hicsbs1>()?;
-            Vec::new()
-        };
-        let formats = self.inventory_formats(local, &["pain.001."])?;
-        macro_rules! read {
-            ($request:ident,$answer:ident,$variant:ident) => {{
-                let rows: Vec<hi::$answer> = self
-                    .inventory_pages(
-                        |token| hk::$request {
-                            kontoverbindung_international: kti(&account),
-                            unterstuetzte_sepa_pain_messages: pain(&formats),
-                            von_datum: None,
-                            bis_datum: None,
-                            maximale_anzahl_eintraege: None,
-                            aufsetzpunkt: token,
-                        },
-                        false,
-                        |r: &hi::$answer| {
-                            account_matches(&r.kontoverbindung_international, &account)?;
-                            check_descriptor(&formats, &r.sepa_descriptor)
-                        },
-                    )
-                    .await?;
-                Ok(rows
-                    .into_iter()
-                    .map(|r| ScheduledTransfer(ScheduledDetails::$variant(r), *id))
-                    .collect())
-            }};
-        }
-        if version == 2 {
-            read!(Hkcsb2, Hicsb2, Status)
-        } else {
-            read!(Hkcsb1, Hicsb1, Flags)
-        }
+    ) -> Operation<impl Future<Output = Result<Vec<ScheduledTransfer>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, version) = self
+                .inventory_account(id, "HKCSB", "HICSBS", &[1, 2])
+                .await?;
+            let local = if version == 2 {
+                self.inventory_parameter::<hi::Hicsbs2>()?
+                    .parameter_bestand_terminierter_sepaueberweisungen
+                    .unterstuetzte_sepadatenformate
+            } else {
+                self.inventory_parameter::<hi::Hicsbs1>()?;
+                Vec::new()
+            };
+            let formats = self.inventory_formats(local, &["pain.001."])?;
+            macro_rules! read {
+                ($request:ident,$answer:ident,$variant:ident) => {{
+                    let rows: Vec<hi::$answer> = self
+                        .inventory_pages(
+                            |token| hk::$request {
+                                kontoverbindung_international: kti(&account),
+                                unterstuetzte_sepa_pain_messages: pain(&formats),
+                                von_datum: None,
+                                bis_datum: None,
+                                maximale_anzahl_eintraege: None,
+                                aufsetzpunkt: token,
+                            },
+                            false,
+                            |r: &hi::$answer| {
+                                account_matches(&r.kontoverbindung_international, &account)?;
+                                check_descriptor(&formats, &r.sepa_descriptor)
+                            },
+                        )
+                        .await?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|r| ScheduledTransfer(ScheduledDetails::$variant(r), *id))
+                        .collect())
+                }};
+            }
+            if version == 2 {
+                read!(Hkcsb2, Hicsb2, Status)
+            } else {
+                read!(Hkcsb1, Hicsb1, Flags)
+            }
+        })
     }
 
     /// Lists scheduled batch summaries; individual transfers are not part of this inventory.
-    pub async fn scheduled_transfer_batches(
+    pub fn scheduled_transfer_batches(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<ScheduledBatch>, Error> {
-        let (account, _) = self.inventory_account(id, "HKCMB", "HICMBS", &[1]).await?;
-        self.inventory_parameter::<hi::Hicmbs1>()?;
-        let rows: Vec<hi::Hicmb1> = self
-            .inventory_pages(
-                |token| hk::Hkcmb1 {
-                    kontoverbindung_international: kti(&account),
-                    von_datum: None,
-                    bis_datum: None,
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                },
-                false,
-                |r: &hi::Hicmb1| account_matches(&r.kontoverbindung_international, &account),
-            )
-            .await?;
-        Ok(rows.into_iter().map(|r| ScheduledBatch(r, *id)).collect())
+    ) -> Operation<impl Future<Output = Result<Vec<ScheduledBatch>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKCMB", "HICMBS", &[1]).await?;
+            self.inventory_parameter::<hi::Hicmbs1>()?;
+            let rows: Vec<hi::Hicmb1> = self
+                .inventory_pages(
+                    |token| hk::Hkcmb1 {
+                        kontoverbindung_international: kti(&account),
+                        von_datum: None,
+                        bis_datum: None,
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    },
+                    false,
+                    |r: &hi::Hicmb1| account_matches(&r.kontoverbindung_international, &account),
+                )
+                .await?;
+            Ok(rows.into_iter().map(|r| ScheduledBatch(r, *id)).collect())
+        })
     }
 
     /// Lists the bank's permitted recipient accounts for this ordering account.
-    pub async fn transfer_recipients(
+    pub fn transfer_recipients(
         &mut self,
         id: &AccountId,
-    ) -> Result<Vec<AngabenZuEmpfaengerkontenV1>, Error> {
-        let (account, _) = self.inventory_account(id, "HKCUB", "HICUBS", &[1]).await?;
-        self.inventory_parameter::<hi::Hicubs1>()?;
-        let rows: Vec<hi::Hicub1> = self
-            .inventory_pages(
-                |token| hk::Hkcub1 {
-                    kontoverbindung_international: kti(&account),
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                },
-                true,
-                |r: &hi::Hicub1| account_matches(&r.kontoverbindung_international, &account),
-            )
-            .await?;
-        Ok(rows
-            .into_iter()
-            .flat_map(|r| r.angaben_zu_empfaengerkonten)
-            .collect())
+    ) -> Operation<impl Future<Output = Result<Vec<AngabenZuEmpfaengerkontenV1>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKCUB", "HICUBS", &[1]).await?;
+            self.inventory_parameter::<hi::Hicubs1>()?;
+            let rows: Vec<hi::Hicub1> = self
+                .inventory_pages(
+                    |token| hk::Hkcub1 {
+                        kontoverbindung_international: kti(&account),
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    },
+                    true,
+                    |r: &hi::Hicub1| account_matches(&r.kontoverbindung_international, &account),
+                )
+                .await?;
+            Ok(rows
+                .into_iter()
+                .flat_map(|r| r.angaben_zu_empfaengerkonten)
+                .collect())
+        })
     }
 
     /// Retrieves original batch data and cancellation references without initiating a recall.
-    pub async fn recall_details(
+    pub fn recall_details(
         &mut self,
         id: &AccountId,
         order_id: &str,
-    ) -> Result<RecallDetails, Error> {
-        let (account, _) = self.inventory_account(id, "HKCTD", "HICTDS", &[1]).await?;
-        let formats = self.inventory_formats(
-            self.inventory_parameter::<hi::Hictds1>()?
-                .parameter_auftragsdetails_fuer_ctransaktionen
-                .unterstuetzte_sepadatenformate,
-            &["pain.001.", "pain.008."],
-        )?;
-        let pages: Vec<hi::Hictd1> = self
-            .inventory_pages(
-                |token| hk::Hkctd1 {
-                    auftragsidentifikation: order_id.to_owned(),
-                    kontoverbindung_international: kti(&account),
-                    unterstuetzte_sepa_pain_messages: pain(&formats),
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: token,
-                },
-                true,
-                |r: &hi::Hictd1| {
-                    account_matches(&r.kontoverbindung_international, &account)?;
-                    check_descriptor(&formats, &r.sepa_descriptor)?;
-                    if r.auftragsidentifikation != order_id {
-                        return Err(Error::Protocol("batch detail order ID mismatch"));
-                    }
-                    Ok(())
-                },
-            )
-            .await?;
-        if pages.is_empty() {
-            return Err(Error::Protocol("no recallable order details"));
-        }
-        Ok(RecallDetails {
-            id: *id,
-            iban: account.iban,
-            order_id: order_id.to_owned(),
-            pages,
+    ) -> Operation<impl Future<Output = Result<RecallDetails, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKCTD", "HICTDS", &[1]).await?;
+            let formats = self.inventory_formats(
+                self.inventory_parameter::<hi::Hictds1>()?
+                    .parameter_auftragsdetails_fuer_ctransaktionen
+                    .unterstuetzte_sepadatenformate,
+                &["pain.001.", "pain.008."],
+            )?;
+            let pages: Vec<hi::Hictd1> = self
+                .inventory_pages(
+                    |token| hk::Hkctd1 {
+                        auftragsidentifikation: order_id.to_owned(),
+                        kontoverbindung_international: kti(&account),
+                        unterstuetzte_sepa_pain_messages: pain(&formats),
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: token,
+                    },
+                    true,
+                    |r: &hi::Hictd1| {
+                        account_matches(&r.kontoverbindung_international, &account)?;
+                        check_descriptor(&formats, &r.sepa_descriptor)?;
+                        if r.auftragsidentifikation != order_id {
+                            return Err(Error::Protocol("batch detail order ID mismatch"));
+                        }
+                        Ok(())
+                    },
+                )
+                .await?;
+            if pages.is_empty() {
+                return Err(Error::Protocol("no recallable order details"));
+            }
+            Ok(RecallDetails {
+                id: *id,
+                iban: account.iban,
+                order_id: order_id.to_owned(),
+                pages,
+            })
         })
     }
 
     /// Queries one instant transfer, observing the wait since submission or the preceding inquiry.
-    pub async fn instant_transfer_status(
+    pub fn instant_transfer_status(
         &mut self,
         id: &AccountId,
         order_id: &str,
         since: Instant,
-    ) -> Result<InstantStatus<hi::Hiips1>, Error> {
-        let (account, _) = self.inventory_account(id, "HKIPS", "HIIPSS", &[1]).await?;
-        let p = self
-            .inventory_parameter::<hi::Hiipss1>()?
-            .parameter_sepainstant_payment_status;
-        check_delay(since, Duration::from_secs(p.mindestwartezeit))?;
-        let formats = self.inventory_formats(p.unterstuetzte_sepadatenformate, &["pain.001."])?;
-        let response = self
-            .exchange(hk::Hkips1 {
-                kontoverbindung_international: kti(&account),
-                unterstuetzte_sepa_pain_messages: pain(&formats),
-                auftragsidentifikation: order_id.to_owned(),
-            })
-            .await?;
-        if has_code(&response, "3010") && !response.data.is_empty() {
-            return Err(Error::Protocol("contradictory instant status"));
-        }
-        let result = status::<hi::Hiips1>(response, &["3010", "3045", "3070"])?;
-        if let Some(r) = &result.details {
-            account_matches(&r.kontoverbindung_international, &account)?;
-            if r.auftragsidentifikation != order_id {
-                return Err(Error::Protocol("instant order ID mismatch"));
+    ) -> Operation<impl Future<Output = Result<InstantStatus<hi::Hiips1>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKIPS", "HIIPSS", &[1]).await?;
+            let p = self
+                .inventory_parameter::<hi::Hiipss1>()?
+                .parameter_sepainstant_payment_status;
+            check_delay(since, Duration::from_secs(p.mindestwartezeit))?;
+            let formats =
+                self.inventory_formats(p.unterstuetzte_sepadatenformate, &["pain.001."])?;
+            let response = self
+                .exchange(hk::Hkips1 {
+                    kontoverbindung_international: kti(&account),
+                    unterstuetzte_sepa_pain_messages: pain(&formats),
+                    auftragsidentifikation: order_id.to_owned(),
+                })
+                .await?;
+            if has_code(&response, "3010") && !response.data.is_empty() {
+                return Err(Error::Protocol("contradictory instant status"));
             }
-            optional_file(
-                &formats,
-                r.sepa_descriptor.as_deref(),
-                r.sepa_pain_message.as_deref(),
-            )?;
-        }
-        Ok(result)
+            let result = status::<hi::Hiips1>(response, &["3010", "3045", "3070"])?;
+            if let Some(r) = &result.details {
+                account_matches(&r.kontoverbindung_international, &account)?;
+                if r.auftragsidentifikation != order_id {
+                    return Err(Error::Protocol("instant order ID mismatch"));
+                }
+                optional_file(
+                    &formats,
+                    r.sepa_descriptor.as_deref(),
+                    r.sepa_pain_message.as_deref(),
+                )?;
+            }
+            Ok(result)
+        })
     }
 
     /// Queries one instant batch, observing the wait since submission or the preceding inquiry.
     /// For a future-dated batch the caller must also observe the execution date in bank feedback.
-    pub async fn instant_batch_status(
+    pub fn instant_batch_status(
         &mut self,
         id: &AccountId,
         order_id: &str,
         since: Instant,
-    ) -> Result<InstantStatus<hi::Hiiss1>, Error> {
-        let (account, _) = self.inventory_account(id, "HKISS", "HIISSS", &[1]).await?;
-        let p = self
-            .inventory_parameter::<hi::Hiisss1>()?
-            .parameter_sepainstant_payment_sammelzahlung_status;
-        check_delay(
-            since,
-            Duration::from_secs(60 * p.mindestwartezeit_sammelzahlung),
-        )?;
-        let formats = self.inventory_formats(p.unterstuetzte_sepadatenformate, &["pain.001."])?;
-        let reports = select_reports(&p.unterstuetze_payment_status_report_datenformate)?;
-        let response = self
-            .exchange(hk::Hkiss1 {
-                kontoverbindung_international: kti(&account),
-                unterstuetze_payment_status_reports: ReportFormats {
-                    payment_status_report_descriptor: reports.clone(),
-                },
-                unterstuetzte_sepa_pain_messages: pain(&formats),
-                auftragsidentifikation: order_id.to_owned(),
-            })
-            .await?;
-        let result = batch_status(response)?;
-        if let Some(r) = &result.details {
-            account_matches(&r.kontoverbindung_international, &account)?;
-            if r.auftragsidentifikation != order_id {
-                return Err(Error::Protocol("instant batch ID mismatch"));
+    ) -> Operation<impl Future<Output = Result<InstantStatus<hi::Hiiss1>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.inventory_account(id, "HKISS", "HIISSS", &[1]).await?;
+            let p = self
+                .inventory_parameter::<hi::Hiisss1>()?
+                .parameter_sepainstant_payment_sammelzahlung_status;
+            check_delay(
+                since,
+                Duration::from_secs(60 * p.mindestwartezeit_sammelzahlung),
+            )?;
+            let formats =
+                self.inventory_formats(p.unterstuetzte_sepadatenformate, &["pain.001."])?;
+            let reports = select_reports(&p.unterstuetze_payment_status_report_datenformate)?;
+            let response = self
+                .exchange(hk::Hkiss1 {
+                    kontoverbindung_international: kti(&account),
+                    unterstuetze_payment_status_reports: ReportFormats {
+                        payment_status_report_descriptor: reports.clone(),
+                    },
+                    unterstuetzte_sepa_pain_messages: pain(&formats),
+                    auftragsidentifikation: order_id.to_owned(),
+                })
+                .await?;
+            let result = batch_status(response)?;
+            if let Some(r) = &result.details {
+                account_matches(&r.kontoverbindung_international, &account)?;
+                if r.auftragsidentifikation != order_id {
+                    return Err(Error::Protocol("instant batch ID mismatch"));
+                }
+                optional_file(
+                    &formats,
+                    r.sepa_descriptor.as_deref(),
+                    r.sepa_pain_message.as_deref(),
+                )?;
+                optional_file(
+                    &reports,
+                    r.payment_status_report_descriptor.as_deref(),
+                    r.payment_status_report.as_deref(),
+                )?;
             }
-            optional_file(
-                &formats,
-                r.sepa_descriptor.as_deref(),
-                r.sepa_pain_message.as_deref(),
-            )?;
-            optional_file(
-                &reports,
-                r.payment_status_report_descriptor.as_deref(),
-                r.payment_status_report.as_deref(),
-            )?;
-        }
-        Ok(result)
+            Ok(result)
+        })
     }
 }
 

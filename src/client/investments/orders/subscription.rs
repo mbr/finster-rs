@@ -26,6 +26,7 @@ use crate::{
             order_reads::OrderState,
             records,
         },
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -129,17 +130,21 @@ pub struct BuyRecord {
 }
 
 /// Result of exactly one exchange; inspect feedback for partial replies.
-pub struct BuyReceipt {
+#[must_use = "inspect the purchase status and any request for confirmation"]
+pub struct BuyReceipt<'a, T: Transport> {
     /// Every returned record in bank order.
     pub records: Vec<BuyRecord>,
     /// All referenced feedback, including pagination parameters.
     pub feedback: Vec<ResponseCode>,
     /// Available only for an unambiguous bank-requested resubmission.
-    pub confirmation: Option<BuyConfirmation>,
+    pub confirmation: Option<BuyConfirmation<'a, T>>,
 }
 
 /// Single-use confirmation bound to the original order and account snapshot.
-pub struct BuyConfirmation {
+#[must_use = "review the purchase or cancel it locally"]
+pub struct BuyConfirmation<'a, T: Transport> {
+    /// Original dialog awaiting the customer's review.
+    client: &'a mut Client<T>,
     /// Frozen original order with the unmodified MT payload.
     order: Prepared,
     /// Identifiers supplied by the bank, not by the caller.
@@ -424,7 +429,7 @@ struct Prepared {
 impl<T: Transport> Client<T> {
     /// Submits one new issue subscription. Supply all held notice revisions
     /// when required. An empty slice declares there are none.
-    pub async fn subscribe_issue(
+    pub fn subscribe_issue(
         &mut self,
         depot: &AccountId,
         issue: &NewIssue,
@@ -432,32 +437,34 @@ impl<T: Transport> Client<T> {
         subscription: Subscription,
         details: OrderDetails,
         notices: &[NoticeVersion],
-    ) -> Result<BuyReceipt, Error> {
-        listing(order, issue.instrument.as_ref(), issue.quotation_unit)?;
-        issue_terms(issue, order.quantity, subscription.limit)?;
-        if !issue.can_subscribe
-            || issue.status.is_some_and(|s| s != IssueStatus::Open)
-            || subscription.incentive.is_some() && !issue.allows_incentive
-        {
-            return Err(Error::Unsupported("issue not subscribable on these terms"));
-        }
-        self.place_buy(
-            depot,
-            order,
-            Kind::Issue(subscription.beneficiary.map(Box::new), issue.closes),
-            Profile::Subscription {
-                limit: subscription.limit,
-                incentive: subscription.incentive,
-            },
-            details,
-            notices,
-        )
-        .await
+    ) -> Operation<impl Future<Output = Result<BuyReceipt<'_, T>, Error>>> {
+        self.steps.clone().run(async move {
+            listing(order, issue.instrument.as_ref(), issue.quotation_unit)?;
+            issue_terms(issue, order.quantity, subscription.limit)?;
+            if !issue.can_subscribe
+                || issue.status.is_some_and(|s| s != IssueStatus::Open)
+                || subscription.incentive.is_some() && !issue.allows_incentive
+            {
+                return Err(Error::Unsupported("issue not subscribable on these terms"));
+            }
+            self.place_buy(
+                depot,
+                order,
+                Kind::Issue(subscription.beneficiary.map(Box::new), issue.closes),
+                Profile::Subscription {
+                    limit: subscription.limit,
+                    incentive: subscription.incentive,
+                },
+                details,
+                notices,
+            )
+            .await
+        })
     }
 
     /// Purchases at the listed price, using matching instrument master data
     /// for the settlement currency and mandatory disclosure references.
-    pub async fn buy_fixed_price(
+    pub fn buy_fixed_price(
         &mut self,
         depot: &AccountId,
         offer: &FixedPriceOffer,
@@ -465,56 +472,58 @@ impl<T: Transport> Client<T> {
         master: &InstrumentData,
         mut details: OrderDetails,
         notices: &[NoticeVersion],
-    ) -> Result<BuyReceipt, Error> {
-        listing(order, Some(&offer.instrument), Some(master.quotation_unit))?;
-        if offer
-            .quotation_unit
-            .is_some_and(|u| u != master.quotation_unit)
-            || master.reference != offer.instrument
-            || matches!(
-                master.tradability,
-                Some(Tradability::SellOnly | Tradability::Unavailable)
-            )
-        {
-            return Err(Error::Unsupported(
-                "master data do not permit offer purchase",
-            ));
-        }
-        if let Some(p) = &master.priips {
-            details.priips = p.identifier.clone();
-            details.document = match (&p.document_links, &p.document_version) {
-                (None, None) => None,
-                (Some(l), Some(v)) => Some((l.clone(), v.clone())),
-                _ => return Err(Error::Protocol("incomplete document reference")),
+    ) -> Operation<impl Future<Output = Result<BuyReceipt<'_, T>, Error>>> {
+        self.steps.clone().run(async move {
+            listing(order, Some(&offer.instrument), Some(master.quotation_unit))?;
+            if offer
+                .quotation_unit
+                .is_some_and(|u| u != master.quotation_unit)
+                || master.reference != offer.instrument
+                || matches!(
+                    master.tradability,
+                    Some(Tradability::SellOnly | Tradability::Unavailable)
+                )
+            {
+                return Err(Error::Unsupported(
+                    "master data do not permit offer purchase",
+                ));
+            }
+            if let Some(p) = &master.priips {
+                details.priips = p.identifier.clone();
+                details.document = match (&p.document_links, &p.document_version) {
+                    (None, None) => None,
+                    (Some(l), Some(v)) => Some((l.clone(), v.clone())),
+                    _ => return Err(Error::Protocol("incomplete document reference")),
+                };
+            }
+            let deal = match (offer.price, master.quotation_unit) {
+                (None, _) => None,
+                (Some(value), QuotationUnit::PerUnit) => Some(Price::Amount(Amount {
+                    value,
+                    currency: master
+                        .settlement_currency
+                        .ok_or(Error::Unsupported("unknown offer currency"))?,
+                })),
+                (Some(value), QuotationUnit::Percent) => Some(Price::Percent(value)),
+                _ => return Err(Error::Unsupported("unknown offer price convention")),
             };
-        }
-        let deal = match (offer.price, master.quotation_unit) {
-            (None, _) => None,
-            (Some(value), QuotationUnit::PerUnit) => Some(Price::Amount(Amount {
-                value,
-                currency: master
-                    .settlement_currency
-                    .ok_or(Error::Unsupported("unknown offer currency"))?,
-            })),
-            (Some(value), QuotationUnit::Percent) => Some(Price::Percent(value)),
-            _ => return Err(Error::Unsupported("unknown offer price convention")),
-        };
-        if let Some(min) = offer
-            .minimum_purchase
-            .filter(|a| a.value.coefficient() != 0)
-            && compare_value(order.quantity, deal, min)?.is_lt()
-        {
-            return Err(Error::Unsupported("order below minimum purchase"));
-        }
-        self.place_buy(
-            depot,
-            order,
-            Kind::Offer(offer.offer_id.clone()),
-            Profile::FixedPrice { deal },
-            details,
-            notices,
-        )
-        .await
+            if let Some(min) = offer
+                .minimum_purchase
+                .filter(|a| a.value.coefficient() != 0)
+                && compare_value(order.quantity, deal, min)?.is_lt()
+            {
+                return Err(Error::Unsupported("order below minimum purchase"));
+            }
+            self.place_buy(
+                depot,
+                order,
+                Kind::Offer(offer.offer_id.clone()),
+                Profile::FixedPrice { deal },
+                details,
+                notices,
+            )
+            .await
+        })
     }
 
     /// Validates the advertised terms before creating any financial message.
@@ -526,7 +535,7 @@ impl<T: Transport> Client<T> {
         profile: Profile,
         details: OrderDetails,
         notices: &[NoticeVersion],
-    ) -> Result<BuyReceipt, Error> {
+    ) -> Result<BuyReceipt<'_, T>, Error> {
         let (job, bpd) = kind.codes();
         let (depot, version) = order_context(self, id, job, bpd, &[2, 3])?;
         let rules = Rules::load(self.capabilities(), &kind, version)?;
@@ -605,38 +614,39 @@ impl<T: Transport> Client<T> {
         .send(self, (None, None), notices)
         .await
     }
+}
+
+impl<'a, T: Transport> BuyConfirmation<'a, T> {
+    /// Stops locally without sending another message.
+    pub fn cancel(self) {}
 
     /// Sends the unchanged instruction once after explicit customer review.
     /// Never call this merely because transport failed or a reply was partial.
-    pub async fn confirm_buy(
-        &mut self,
-        confirmation: BuyConfirmation,
+    pub fn confirm_after_review(
+        self,
         acknowledged: &[NoticeVersion],
-    ) -> Result<BuyReceipt, Error> {
-        if !confirmation
-            .required
-            .iter()
-            .all(|n| acknowledged.contains(n))
-        {
-            return Err(Error::Protocol(
-                "confirmation missing updated notice revisions",
-            ));
-        }
-        confirmation
-            .order
-            .send(self, confirmation.references, acknowledged)
-            .await
+    ) -> Operation<impl Future<Output = Result<BuyReceipt<'a, T>, Error>>> {
+        self.client.steps.clone().run(async move {
+            if !self.required.iter().all(|n| acknowledged.contains(n)) {
+                return Err(Error::Protocol(
+                    "confirmation missing updated notice revisions",
+                ));
+            }
+            self.order
+                .send(self.client, self.references, acknowledged)
+                .await
+        })
     }
 }
 
 impl Prepared {
     /// Constructs the negotiated layout and collects all correlated responses.
-    async fn send<T: Transport>(
+    async fn send<'a, T: Transport>(
         self,
-        client: &mut Client<T>,
+        client: &'a mut Client<T>,
         references: (Option<String>, Option<String>),
         notices: &[NoticeVersion],
-    ) -> Result<BuyReceipt, Error> {
+    ) -> Result<BuyReceipt<'a, T>, Error> {
         if let Kind::Issue(_, Some(close)) = &self.kind
             && compare_issue_time(*close)?.is_gt()
         {
@@ -730,6 +740,7 @@ impl Prepared {
         let rows = buy_records(&result, &self.kind, self.version, rules.base64)?;
         let confirmation = match rows.as_slice() {
             [r] if can_confirm(r, &result.codes) => Some(BuyConfirmation {
+                client,
                 required: if rules.notices {
                     let updated: Vec<_> = r.notices.iter().map(|n| n.revision.clone()).collect();
                     check_revisions(&updated)?;
@@ -989,12 +1000,12 @@ mod tests {
     }
 
     /// Calls the public job using a listing with the same instrument identity.
-    async fn submit(
-        client: &mut Client<Bank>,
+    async fn submit<'a>(
+        client: &'a mut Client<Bank>,
         depot: &AccountId,
         issue: bool,
         order: &Order,
-    ) -> Result<BuyReceipt, Error> {
+    ) -> Result<BuyReceipt<'a, Bank>, Error> {
         if issue {
             let listing =
                 NewIssue::try_from(fixture::<Hinea2>(b"HINEA:6:2:4+2:123ABC+Open+2+J+EUR+1+N'"))?;
@@ -1074,8 +1085,10 @@ mod tests {
                 .expect("first receipt");
             assert_eq!(count.load(Ordering::SeqCst), 2);
             let ack = receipt.records[0].notices[0].revision.clone();
-            let receipt = client
-                .confirm_buy(receipt.confirmation.expect("review requested"), &[ack])
+            let receipt = receipt
+                .confirmation
+                .expect("review requested")
+                .confirm_after_review(&[ack])
                 .await
                 .expect("separate confirmation");
             assert_eq!(receipt.records[0].status, Some(OrderState::Accepted));

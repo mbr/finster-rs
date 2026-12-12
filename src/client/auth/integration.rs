@@ -4,7 +4,7 @@ pub(crate) mod medium;
 #[cfg(test)]
 mod tests;
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::time::Duration;
 
 use sec::Secret;
 
@@ -16,7 +16,7 @@ use crate::{
         session::{State, Submission},
     },
     dialog::{MessageBuilder, Responses, request::ResponseSegments},
-    field::security::{params::Method, tan::ChallengeDetails},
+    field::security::params::Method,
     segments::{
         SegmentPayload,
         hi::{Hitans1, Hitans2, Hitans3, Hitans4, Hitans5, Hitans6, Hitans7},
@@ -24,38 +24,6 @@ use crate::{
     transport::Transport,
     wire::ParsedSegment,
 };
-
-/// Returns the user's decision without exposing the TAN through logging.
-pub type ChallengeAnswer<'a> =
-    Pin<Box<dyn Future<Output = Result<Option<Secret<String>>, AuthError>> + Send + 'a>>;
-
-/// Confirms a single manual status query without accepting a TAN.
-pub type StatusConfirmation<'a> = Pin<Box<dyn Future<Output = Result<(), AuthError>> + Send + 'a>>;
-
-/// Requests approval for an order without owning the client or its credentials.
-pub trait ChallengeHandler: Send + Sync {
-    /// Presents the bank's challenge text and any binary challenge media so the
-    /// user can verify and approve the linked order. Treat bank markup as inert
-    /// content. Reject unsupported media or a challenge that cannot be shown
-    /// faithfully. Do not log bank data or guess a TAN.
-    ///
-    /// Return the user's TAN for interactive methods or `Ok(None)` to authorize
-    /// a decoupled status query. Return [`AuthError::Cancelled`] to stop without
-    /// sending another message.
-    fn challenge<'a>(
-        &'a mut self,
-        details: &'a ChallengeDetails,
-        decoupled: bool,
-    ) -> ChallengeAnswer<'a>;
-
-    /// Presents the bank's challenge under the same display rules as `challenge`.
-    /// Obtain fresh user confirmation of approval on the separate device before
-    /// returning `Ok(())`, even on retries without new challenge text. This
-    /// permits one status query only; only the bank can report completion.
-    fn confirm_status<'a>(&'a mut self, _details: &'a ChallengeDetails) -> StatusConfirmation<'a> {
-        Box::pin(async { Err(AuthError::HandlerUnavailable) })
-    }
-}
 
 /// Selects one security function for the entire dialog, including login.
 #[derive(Default)]
@@ -66,8 +34,6 @@ pub struct Authorization {
     preferred_medium: Option<Secret<String>>,
     /// Verified name for the pinned function.
     medium: Option<Secret<String>>,
-    /// Optional display and approval interface for business orders.
-    handler: Option<Box<dyn ChallengeHandler>>,
     /// Total time available for one business order's decoupled approval.
     poll_timeout: Option<Duration>,
 }
@@ -96,14 +62,8 @@ impl Authorization {
         })
     }
 
-    /// Installs a challenge handler for business orders after login.
-    pub fn with_handler(mut self, handler: Box<dyn ChallengeHandler>) -> Self {
-        self.handler = Some(handler);
-        self
-    }
-
     /// Bounds decoupled business approval after the initial order reply, including
-    /// handler time, bank-prescribed delays and status exchanges. A timeout does
+    /// caller time, bank-prescribed delays and status exchanges. A timeout does
     /// not cancel the order at the bank and must not trigger resubmission.
     pub fn with_poll_timeout(mut self, timeout: Duration) -> Self {
         self.poll_timeout = Some(timeout);
@@ -113,14 +73,6 @@ impl Authorization {
     /// Returns the requested two-step security function, if configured.
     pub(super) fn requested_function(&self) -> Option<u16> {
         self.two_step.as_ref().map(|s| s.function)
-    }
-
-    /// Obtains the application's authorization interface for a challenge.
-    pub(super) fn handler(&mut self) -> Result<&mut (dyn ChallengeHandler + '_), AuthError> {
-        match self.handler.as_mut() {
-            Some(handler) => Ok(handler.as_mut()),
-            None => Err(AuthError::HandlerUnavailable),
-        }
     }
 
     /// Returns the security function for the signature header.
@@ -309,10 +261,10 @@ impl<T: Transport> Client<T> {
     async fn continue_order(
         &mut self,
         pending: Pending,
+        tan: Option<Secret<String>>,
         function: &str,
         order: u16,
     ) -> Result<(AuthFlow, u16, Responses), Error> {
-        let tan = pending.answer(self.auth.handler()?).await?;
         let delay = pending.delay();
         let mut next = MessageBuilder::new();
         let (resumed, n, credential) = pending.resume(&mut next, tan)?;
@@ -375,7 +327,8 @@ impl<T: Transport> Client<T> {
                         .into());
                     }
                     let limit = self.auth.poll_timeout.filter(|_| pending.decoupled());
-                    let next = self.continue_order(pending, &function, order);
+                    let (pending, tan) = self.steps.ask(pending).await?;
+                    let next = self.continue_order(pending, tan, &function, order);
                     (flow, hktan, reply) = if let Some(limit) = limit {
                         let remaining = limit
                             .checked_sub(started.elapsed())

@@ -120,10 +120,14 @@ pub(super) async fn run(
             Err(e) => return Err(e.into()),
         };
         eligible = true;
-        let pages = client
-            .transactions(&id, None, None, TurnoverFormat::Camt052(&schema))
-            .await
-            .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
+        let pages = super::session::headless::run(client.transactions(
+            &id,
+            None,
+            None,
+            TurnoverFormat::Camt052(&schema),
+        ))
+        .await
+        .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
         let docs =
             booked_documents(pages, &schema).map_err(|e| format!("account {account}: {e}"))?;
         for (i, bytes) in docs.iter().enumerate() {

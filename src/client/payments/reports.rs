@@ -4,7 +4,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 
 use super::Pages;
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     field::schema::layouts::{KontoverbindungInternationalV1, UnterstuetzteSepaPainMessagesV1},
     segments::{
         hi::{Hissr1, Hissrs1},
@@ -123,90 +123,92 @@ fn report_format(format: &str) -> bool {
 
 impl<T: Transport> Client<T> {
     /// Retrieves the status reports for one bank order, following all continuation points.
-    pub async fn transfer_status_reports(
+    pub fn transfer_status_reports(
         &mut self,
         account: &AccountId,
         order_id: &str,
-    ) -> Result<Vec<TransferStatusReport>, Error> {
-        if order_id.is_empty() || order_id.chars().count() > 99 {
-            return Err(Error::Protocol("invalid payment order identifier"));
-        }
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKSSR", "HISSRS", &[1])?;
-        let p = caps
-            .parameter("HISSRS", 1)
-            .ok_or(Error::Unsupported("missing status report parameters"))?
-            .decode_as::<Hissrs1>()
-            .map_err(Error::Decode)?
-            .parameter_sepastatusreport;
-        let mut formats = if p.unterstuetzte_sepadatenformate.is_empty() {
-            self.pain_formats()?
-        } else {
-            p.unterstuetzte_sepadatenformate
-        };
-        formats.retain(|d| report_format(d));
-        if formats.is_empty() {
-            return Err(Error::Unsupported(
-                "no supported payment status report format",
-            ));
-        }
-        let account = self.payment_account(account).await?;
-        let mut cursor = None;
-        let mut pages = Pages::default();
-        let mut reports = Vec::new();
-        loop {
-            let response = self
-                .exchange(Hkssr1 {
-                    auftragsidentifikation: order_id.to_owned(),
-                    kontoverbindung_international: KontoverbindungInternationalV1 {
-                        iban: account.iban.clone(),
-                        bic: account.bic.clone(),
-                        konto_depotnummer: None,
-                        unterkontomerkmal: None,
-                        kreditinstitutskennung: None,
-                    },
-                    von_datum: None,
-                    bis_datum: None,
-                    unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
-                        sepa_descriptor: formats.clone(),
-                    },
-                    maximale_anzahl_eintraege: None,
-                    aufsetzpunkt: cursor,
-                })
-                .await?;
-            cursor = pages.next(&response)?;
-            let empty = response.codes.iter().any(|c| c.message.code() == "3010");
-            if response
-                .codes
-                .iter()
-                .any(|c| !matches!(c.message.code(), "0020" | "3010" | "3040"))
-                || response.data.is_empty() != empty
-                || (empty && cursor.is_some())
-            {
-                return Err(Error::Protocol("inconsistent status report page"));
+    ) -> Operation<impl Future<Output = Result<Vec<TransferStatusReport>, Error>>> {
+        self.steps.clone().run(async move {
+            if order_id.is_empty() || order_id.chars().count() > 99 {
+                return Err(Error::Protocol("invalid payment order identifier"));
             }
-            for seg in response.data {
-                let row = seg.decode_as::<Hissr1>().map_err(Error::Decode)?;
-                if row.kontoverbindung_international.iban != account.iban
-                    || row
-                        .kontoverbindung_international
-                        .bic
-                        .as_ref()
-                        .is_some_and(|b| Some(b) != account.bic.as_ref())
-                    || row
-                        .auftragsidentifikation
-                        .as_deref()
-                        .is_some_and(|id| id != order_id)
-                    || !formats.contains(&row.sepa_descriptor)
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKSSR", "HISSRS", &[1])?;
+            let p = caps
+                .parameter("HISSRS", 1)
+                .ok_or(Error::Unsupported("missing status report parameters"))?
+                .decode_as::<Hissrs1>()
+                .map_err(Error::Decode)?
+                .parameter_sepastatusreport;
+            let mut formats = if p.unterstuetzte_sepadatenformate.is_empty() {
+                self.pain_formats()?
+            } else {
+                p.unterstuetzte_sepadatenformate
+            };
+            formats.retain(|d| report_format(d));
+            if formats.is_empty() {
+                return Err(Error::Unsupported(
+                    "no supported payment status report format",
+                ));
+            }
+            let account = self.payment_account(account).await?;
+            let mut cursor = None;
+            let mut pages = Pages::default();
+            let mut reports = Vec::new();
+            loop {
+                let response = self
+                    .exchange(Hkssr1 {
+                        auftragsidentifikation: order_id.to_owned(),
+                        kontoverbindung_international: KontoverbindungInternationalV1 {
+                            iban: account.iban.clone(),
+                            bic: account.bic.clone(),
+                            konto_depotnummer: None,
+                            unterkontomerkmal: None,
+                            kreditinstitutskennung: None,
+                        },
+                        von_datum: None,
+                        bis_datum: None,
+                        unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
+                            sepa_descriptor: formats.clone(),
+                        },
+                        maximale_anzahl_eintraege: None,
+                        aufsetzpunkt: cursor,
+                    })
+                    .await?;
+                cursor = pages.next(&response)?;
+                let empty = response.codes.iter().any(|c| c.message.code() == "3010");
+                if response
+                    .codes
+                    .iter()
+                    .any(|c| !matches!(c.message.code(), "0020" | "3010" | "3040"))
+                    || response.data.is_empty() != empty
+                    || (empty && cursor.is_some())
                 {
-                    return Err(Error::Protocol("unrequested transfer status report"));
+                    return Err(Error::Protocol("inconsistent status report page"));
                 }
-                reports.push(report(row.sepa_descriptor, row.sepa_pain_message)?);
+                for seg in response.data {
+                    let row = seg.decode_as::<Hissr1>().map_err(Error::Decode)?;
+                    if row.kontoverbindung_international.iban != account.iban
+                        || row
+                            .kontoverbindung_international
+                            .bic
+                            .as_ref()
+                            .is_some_and(|b| Some(b) != account.bic.as_ref())
+                        || row
+                            .auftragsidentifikation
+                            .as_deref()
+                            .is_some_and(|id| id != order_id)
+                        || !formats.contains(&row.sepa_descriptor)
+                    {
+                        return Err(Error::Protocol("unrequested transfer status report"));
+                    }
+                    reports.push(report(row.sepa_descriptor, row.sepa_pain_message)?);
+                }
+                if cursor.is_none() {
+                    return Ok(reports);
+                }
             }
-            if cursor.is_none() {
-                return Ok(reports);
-            }
-        }
+        })
     }
 }
 

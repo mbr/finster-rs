@@ -8,6 +8,7 @@ use crate::{
         Client, Error,
         capabilities::{AccountId, CapabilityError},
         investments::{Pages, has_no_entries, records},
+        operation::Operation,
     },
     field::{NationalAccount, catalog::retention::Inquiry, schema::layouts::AuftragsfilterV3},
     segments::{
@@ -150,44 +151,46 @@ impl TryFrom<Hiwso3> for OrderStatus {
 impl<T: Transport> Client<T> {
     /// Retrieves all matching order records without coalescing partial fills
     /// or corrected documents. Requires a valid depot even for all-depot reads.
-    pub async fn order_status(
+    pub fn order_status(
         &mut self,
         account: &AccountId,
         query: &OrderStatusRequest,
-    ) -> Result<Vec<OrderStatus>, Error> {
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKWSO", "HIWSOS", &[3])?;
-        let params = caps
-            .parameter("HIWSOS", 3)
-            .ok_or(CapabilityError::Unsupported)?
-            .decode_as::<Hiwsos3>()
-            .map_err(Error::Decode)?;
-        query.validate(&params.0.group, crate::client::banking_now()?.date())?;
-        let depot = caps
-            .account(account)?
-            .account
-            .clone()
-            .ok_or(CapabilityError::MissingIdentifiers)?;
-        let mut pages = Pages::default();
-        let mut rows = Vec::new();
-        let mut cursor = None;
-        loop {
-            let result = self.exchange(query.page(&depot, cursor)).await?;
-            let page = records::<Hiwso3>(&result)?;
-            if page.is_empty() && !has_no_entries(&result) {
-                return Err(Error::Protocol("missing securities order status"));
-            }
-            for row in page {
-                if !query.all_depots && row.depot != depot {
-                    return Err(Error::Protocol("order status returned for another depot"));
+    ) -> Operation<impl Future<Output = Result<Vec<OrderStatus>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKWSO", "HIWSOS", &[3])?;
+            let params = caps
+                .parameter("HIWSOS", 3)
+                .ok_or(CapabilityError::Unsupported)?
+                .decode_as::<Hiwsos3>()
+                .map_err(Error::Decode)?;
+            query.validate(&params.0.group, crate::client::banking_now()?.date())?;
+            let depot = caps
+                .account(account)?
+                .account
+                .clone()
+                .ok_or(CapabilityError::MissingIdentifiers)?;
+            let mut pages = Pages::default();
+            let mut rows = Vec::new();
+            let mut cursor = None;
+            loop {
+                let result = self.exchange(query.page(&depot, cursor)).await?;
+                let page = records::<Hiwso3>(&result)?;
+                if page.is_empty() && !has_no_entries(&result) {
+                    return Err(Error::Protocol("missing securities order status"));
                 }
-                rows.push(OrderStatus::try_from(row)?);
+                for row in page {
+                    if !query.all_depots && row.depot != depot {
+                        return Err(Error::Protocol("order status returned for another depot"));
+                    }
+                    rows.push(OrderStatus::try_from(row)?);
+                }
+                cursor = pages.next(&result)?;
+                if cursor.is_none() {
+                    return Ok(rows);
+                }
             }
-            cursor = pages.next(&result)?;
-            if cursor.is_none() {
-                return Ok(rows);
-            }
-        }
+        })
     }
 }
 

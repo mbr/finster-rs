@@ -2,7 +2,7 @@
 
 use super::{Pages, inquiry_account, national, records};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::ResponseSegments,
     field::{
         Bic, Iban, NationalAccount,
@@ -250,173 +250,180 @@ fn is_selected(row: &Account, national: Option<&NationalAccount>, iban: Option<&
 impl<T: Transport> Client<T> {
     /// Retrieves contract records for one account or all permitted accounts.
     /// The bank requires a valid account even when requesting all records.
-    pub async fn account_info(
+    pub fn account_info(
         &mut self,
         id: &AccountId,
         all_accounts: bool,
-    ) -> Result<Vec<AccountInformation>, Error> {
-        let caps = self.capabilities();
-        let version = caps.negotiate(id, "HKKIF", "HIKIFS", &[2, 3, 4, 5, 6, 7])?;
-        let bpd = caps
-            .parameter("HIKIFS", version)
-            .ok_or(Error::Unsupported("HIKIFS"))?;
-        if all_accounts && !allows_all(bpd)? {
-            return Err(Error::Unsupported("HKKIF all accounts"));
-        }
-        let account = if version == 2 {
-            crate::field::business::sal::Account::National(national(caps.account(id)?)?)
-        } else {
-            inquiry_account(&self.account_identifiers(id).await?)?
-        };
-        let upd = self.capabilities().account(id)?;
-        let domestic = upd.account.clone();
-        let iban = match &account {
-            Account::International(i)
-            | Account::Both {
-                international: i, ..
-            } => Some(i.iban.clone()),
-            Account::National(_) => upd.iban.clone(),
-        };
-        let mut pages = Pages::default();
-        let mut continuation = None;
-        let mut output = Vec::new();
-        loop {
-            macro_rules! page {
-                ($req:path, $variant:path) => {{
-                    let response = self
-                        .exchange($req(Inquiry {
-                            account: account.clone(),
-                            all_accounts,
-                            max_entries: None,
-                            continuation,
-                        }))
-                        .await?;
-                    output.extend(records(&response)?.into_iter().map($variant));
-                    response
-                }};
+    ) -> Operation<impl Future<Output = Result<Vec<AccountInformation>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let version = caps.negotiate(id, "HKKIF", "HIKIFS", &[2, 3, 4, 5, 6, 7])?;
+            let bpd = caps
+                .parameter("HIKIFS", version)
+                .ok_or(Error::Unsupported("HIKIFS"))?;
+            if all_accounts && !allows_all(bpd)? {
+                return Err(Error::Unsupported("HKKIF all accounts"));
             }
-            let response = match version {
-                2 => {
-                    let crate::field::business::sal::Account::National(account) = &account else {
-                        return Err(Error::Protocol("missing domestic account"));
-                    };
-                    let response = self
-                        .exchange(hk::Hkkif2 {
-                            kontoverbindung_auftraggeber: account.clone(),
-                            alle_konten: all_accounts,
-                            maximale_anzahl_eintraege: None,
-                            aufsetzpunkt: continuation,
-                        })
-                        .await?;
-                    output.extend(records(&response)?.into_iter().map(AccountInformation::V2));
-                    response
-                }
-                3 => page!(hk::Hkkif3, AccountInformation::V3),
-                4 => page!(hk::Hkkif4, AccountInformation::V4),
-                5 => page!(hk::Hkkif5, AccountInformation::V5),
-                6 => page!(hk::Hkkif6, AccountInformation::V6),
-                7 => page!(hk::Hkkif7, AccountInformation::V7),
-                _ => return Err(Error::Unsupported("HKKIF version")),
+            let account = if version == 2 {
+                crate::field::business::sal::Account::National(national(caps.account(id)?)?)
+            } else {
+                inquiry_account(&self.account_identifiers(id).await?)?
             };
-            if !all_accounts
-                && let Some(row) = output.last()
-                && (output.len() != 1
-                    || !is_selected(&row.account()?, domestic.as_ref(), iban.as_ref()))
-            {
-                return Err(Error::Protocol(
-                    "HIKIF returned unrequested account information",
-                ));
+            let upd = self.capabilities().account(id)?;
+            let domestic = upd.account.clone();
+            let iban = match &account {
+                Account::International(i)
+                | Account::Both {
+                    international: i, ..
+                } => Some(i.iban.clone()),
+                Account::National(_) => upd.iban.clone(),
+            };
+            let mut pages = Pages::default();
+            let mut continuation = None;
+            let mut output = Vec::new();
+            loop {
+                macro_rules! page {
+                    ($req:path, $variant:path) => {{
+                        let response = self
+                            .exchange($req(Inquiry {
+                                account: account.clone(),
+                                all_accounts,
+                                max_entries: None,
+                                continuation,
+                            }))
+                            .await?;
+                        output.extend(records(&response)?.into_iter().map($variant));
+                        response
+                    }};
+                }
+                let response = match version {
+                    2 => {
+                        let crate::field::business::sal::Account::National(account) = &account
+                        else {
+                            return Err(Error::Protocol("missing domestic account"));
+                        };
+                        let response = self
+                            .exchange(hk::Hkkif2 {
+                                kontoverbindung_auftraggeber: account.clone(),
+                                alle_konten: all_accounts,
+                                maximale_anzahl_eintraege: None,
+                                aufsetzpunkt: continuation,
+                            })
+                            .await?;
+                        output.extend(records(&response)?.into_iter().map(AccountInformation::V2));
+                        response
+                    }
+                    3 => page!(hk::Hkkif3, AccountInformation::V3),
+                    4 => page!(hk::Hkkif4, AccountInformation::V4),
+                    5 => page!(hk::Hkkif5, AccountInformation::V5),
+                    6 => page!(hk::Hkkif6, AccountInformation::V6),
+                    7 => page!(hk::Hkkif7, AccountInformation::V7),
+                    _ => return Err(Error::Unsupported("HKKIF version")),
+                };
+                if !all_accounts
+                    && let Some(row) = output.last()
+                    && (output.len() != 1
+                        || !is_selected(&row.account()?, domestic.as_ref(), iban.as_ref()))
+                {
+                    return Err(Error::Protocol(
+                        "HIKIF returned unrequested account information",
+                    ));
+                }
+                continuation = pages.next(&response)?;
+                if continuation.is_none() {
+                    return Ok(output);
+                }
             }
-            continuation = pages.next(&response)?;
-            if continuation.is_none() {
-                return Ok(output);
-            }
-        }
+        })
     }
 
     /// Retrieves SEPA eligibility and identifiers. An empty selection asks for all accounts.
-    pub async fn sepa_account_details(
+    pub fn sepa_account_details(
         &mut self,
         accounts: &[AccountId],
-    ) -> Result<Vec<KontoverbindungZvInternationalV1>, Error> {
-        if accounts.len() > 999 {
-            return Err(Error::Unsupported("HKSPA account count"));
-        }
-        let version = self.version("HKSPA", &[1, 2, 3])?;
-        let caps = self.capabilities();
-        let bpd = caps
-            .parameter("HISPAS", version)
-            .ok_or(Error::Unsupported("HISPAS"))?;
-        let policy = sepa_policy(bpd)?;
-        if !accounts.is_empty() && !policy.individual {
-            return Err(Error::Unsupported("HKSPA individual accounts"));
-        }
-        let general = caps.general_listed("HKSPA");
-        if general {
-            caps.check_general("HKSPA")?;
-        }
-        let lists_job = |row: &hi::Hiupd6| row.permissions.iter().any(|p| p.transaction == "HKSPA");
-        if accounts.is_empty()
-            && !general
-            && !caps
-                .accounts()
-                .any(|(id, row)| lists_job(row) && caps.check_account(id, "HKSPA").is_ok())
-        {
-            return Err(Error::Unsupported("HKSPA not authorized in UPD"));
-        }
-        let mut selected = Vec::with_capacity(accounts.len());
-        for id in accounts {
-            let row = caps.account(id)?;
-            if lists_job(row) {
-                caps.check_account(id, "HKSPA")?;
-            } else if !general {
-                return Err(Error::Unsupported("HKSPA not listed for account"));
+    ) -> Operation<impl Future<Output = Result<Vec<KontoverbindungZvInternationalV1>, Error>>> {
+        self.steps.clone().run(async move {
+            if accounts.len() > 999 {
+                return Err(Error::Unsupported("HKSPA account count"));
             }
-            selected.push(national(row)?);
-        }
-        let mut pages = Pages::default();
-        let mut continuation = None;
-        let mut output = Vec::new();
-        loop {
-            let response = match version {
-                1 => {
-                    self.exchange(hk::Hkspa1 {
-                        kontoverbindung: selected.clone(),
-                    })
-                    .await?
-                }
-                2 => {
-                    self.exchange(hk::Hkspa2 {
-                        kontoverbindung: selected.clone(),
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: continuation,
-                    })
-                    .await?
-                }
-                3 => {
-                    self.exchange(hk::Hkspa3 {
-                        kontoverbindung: selected.clone(),
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: continuation,
-                    })
-                    .await?
-                }
-                _ => return Err(Error::Unsupported("HKSPA version")),
-            };
-            let rows = sepa_page(&response)?;
-            if !selected.is_empty() && rows.iter().any(|r| !selected.iter().any(|a| matches(r, a)))
+            let version = self.version("HKSPA", &[1, 2, 3])?;
+            let caps = self.capabilities();
+            let bpd = caps
+                .parameter("HISPAS", version)
+                .ok_or(Error::Unsupported("HISPAS"))?;
+            let policy = sepa_policy(bpd)?;
+            if !accounts.is_empty() && !policy.individual {
+                return Err(Error::Unsupported("HKSPA individual accounts"));
+            }
+            let general = caps.general_listed("HKSPA");
+            if general {
+                caps.check_general("HKSPA")?;
+            }
+            let lists_job =
+                |row: &hi::Hiupd6| row.permissions.iter().any(|p| p.transaction == "HKSPA");
+            if accounts.is_empty()
+                && !general
+                && !caps
+                    .accounts()
+                    .any(|(id, row)| lists_job(row) && caps.check_account(id, "HKSPA").is_ok())
             {
-                return Err(Error::Protocol("HISPA returned an unrequested account"));
+                return Err(Error::Unsupported("HKSPA not authorized in UPD"));
             }
-            output.extend(rows);
-            continuation = pages.next(&response)?;
-            if continuation.is_none() {
-                return Ok(output);
+            let mut selected = Vec::with_capacity(accounts.len());
+            for id in accounts {
+                let row = caps.account(id)?;
+                if lists_job(row) {
+                    caps.check_account(id, "HKSPA")?;
+                } else if !general {
+                    return Err(Error::Unsupported("HKSPA not listed for account"));
+                }
+                selected.push(national(row)?);
             }
-            if version == 1 {
-                return Err(Error::Protocol("HKSPA:1 cannot continue"));
+            let mut pages = Pages::default();
+            let mut continuation = None;
+            let mut output = Vec::new();
+            loop {
+                let response = match version {
+                    1 => {
+                        self.exchange(hk::Hkspa1 {
+                            kontoverbindung: selected.clone(),
+                        })
+                        .await?
+                    }
+                    2 => {
+                        self.exchange(hk::Hkspa2 {
+                            kontoverbindung: selected.clone(),
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: continuation,
+                        })
+                        .await?
+                    }
+                    3 => {
+                        self.exchange(hk::Hkspa3 {
+                            kontoverbindung: selected.clone(),
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: continuation,
+                        })
+                        .await?
+                    }
+                    _ => return Err(Error::Unsupported("HKSPA version")),
+                };
+                let rows = sepa_page(&response)?;
+                if !selected.is_empty()
+                    && rows.iter().any(|r| !selected.iter().any(|a| matches(r, a)))
+                {
+                    return Err(Error::Protocol("HISPA returned an unrequested account"));
+                }
+                output.extend(rows);
+                continuation = pages.next(&response)?;
+                if continuation.is_none() {
+                    return Ok(output);
+                }
+                if version == 1 {
+                    return Err(Error::Protocol("HKSPA:1 cannot continue"));
+                }
             }
-        }
+        })
     }
 
     /// Obtains the unique HISPA row matching every known account key. Returns

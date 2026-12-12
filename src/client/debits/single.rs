@@ -11,6 +11,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         debits::document::{Instrument, Pain008, Sequence},
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -247,318 +248,326 @@ impl<T: Transport> Client<T> {
 
     /// Reads the complete scheduled inventory using only mutually supported formats.
     /// The caller supplies the creditor BIC because HIUPD does not contain it.
-    pub async fn list_scheduled_direct_debits(
+    pub fn list_scheduled_direct_debits(
         &mut self,
         id: &AccountId,
         bic: &Bic,
         inventory: DebitInventory,
-    ) -> Result<Vec<ScheduledDebit>, Error> {
-        let caps = self.capabilities();
-        let (job, bpd) = match inventory {
-            DebitInventory::Consumer => ("HKDBS", "HIDBSS"),
-            DebitInventory::Corporate => ("HKBBS", "HIBBSS"),
-        };
-        let version = caps.negotiate(id, job, bpd, &[1, 2])?;
-        let account = International {
-            iban: caps
-                .account(id)?
-                .iban
-                .clone()
-                .ok_or(Error::Unsupported("missing inventory IBAN"))?,
-            bic: bic.clone(),
-        };
-        let local = match (inventory, version) {
-            (DebitInventory::Consumer, 1) => {
-                self.debit_parameter::<hi::Hidbss1>()?;
-                vec![]
-            }
-            (DebitInventory::Corporate, 1) => {
-                self.debit_parameter::<hi::Hibbss1>()?;
-                vec![]
-            }
-            (DebitInventory::Consumer, 2) => {
-                self.debit_parameter::<hi::Hidbss2>()?
-                    .parameter_bestand_terminierter_sepaeinzellastschriften
-                    .unterstuetzte_sepadatenformate
-            }
-            (DebitInventory::Corporate, 2) => {
-                self.debit_parameter::<hi::Hibbss2>()?
-                    .parameter_bestand_terminierter_sepafirmeneinzellastschriften
-                    .unterstuetzte_sepadatenformate
-            }
-            _ => return Err(Error::Unsupported("single debit inventory version")),
-        };
-        let mut formats = self.debit_formats(local)?;
-        formats.retain(|d| {
-            SUPPORTED_DESCRIPTORS.contains(&d.as_str()) && !d.ends_with("pain.008.002.04")
-        });
-        if formats.is_empty() {
-            return Err(Error::Unsupported("no common inventory pain.008 format"));
-        }
-        let mut entries = vec![];
-        let mut pages = Pages::default();
-        let mut cursor = None;
-        loop {
-            macro_rules! query {
-                ($ty:ident) => {
-                    self.exchange(hk::$ty {
-                        kontoverbindung_international: kti(&account),
-                        unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
-                            sepa_descriptor: formats.clone(),
-                        },
-                        von_datum: None,
-                        bis_datum: None,
-                        maximale_anzahl_eintraege: None,
-                        aufsetzpunkt: cursor,
-                    })
-                    .await?
-                };
-            }
-            let response = match (inventory, version) {
-                (DebitInventory::Consumer, 1) => query!(Hkdbs1),
-                (DebitInventory::Consumer, 2) => query!(Hkdbs2),
-                (DebitInventory::Corporate, 1) => query!(Hkbbs1),
-                (DebitInventory::Corporate, 2) => query!(Hkbbs2),
+    ) -> Operation<impl Future<Output = Result<Vec<ScheduledDebit>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            let (job, bpd) = match inventory {
+                DebitInventory::Consumer => ("HKDBS", "HIDBSS"),
+                DebitInventory::Corporate => ("HKBBS", "HIBBSS"),
+            };
+            let version = caps.negotiate(id, job, bpd, &[1, 2])?;
+            let account = International {
+                iban: caps
+                    .account(id)?
+                    .iban
+                    .clone()
+                    .ok_or(Error::Unsupported("missing inventory IBAN"))?,
+                bic: bic.clone(),
+            };
+            let local = match (inventory, version) {
+                (DebitInventory::Consumer, 1) => {
+                    self.debit_parameter::<hi::Hidbss1>()?;
+                    vec![]
+                }
+                (DebitInventory::Corporate, 1) => {
+                    self.debit_parameter::<hi::Hibbss1>()?;
+                    vec![]
+                }
+                (DebitInventory::Consumer, 2) => {
+                    self.debit_parameter::<hi::Hidbss2>()?
+                        .parameter_bestand_terminierter_sepaeinzellastschriften
+                        .unterstuetzte_sepadatenformate
+                }
+                (DebitInventory::Corporate, 2) => {
+                    self.debit_parameter::<hi::Hibbss2>()?
+                        .parameter_bestand_terminierter_sepafirmeneinzellastschriften
+                        .unterstuetzte_sepadatenformate
+                }
                 _ => return Err(Error::Unsupported("single debit inventory version")),
             };
-            cursor = pages.next(&response)?;
-            let page = inventory_page(
-                &response,
-                (*id, self.dialog.message_number()),
-                &account,
-                inventory,
-                version,
-                &formats,
-            )?;
-            if page.is_empty()
-                && cursor.is_none()
-                && !response.codes.iter().any(|c| c.message.code() == "3010")
-            {
-                return Err(Error::Protocol("missing scheduled debit inventory"));
+            let mut formats = self.debit_formats(local)?;
+            formats.retain(|d| {
+                SUPPORTED_DESCRIPTORS.contains(&d.as_str()) && !d.ends_with("pain.008.002.04")
+            });
+            if formats.is_empty() {
+                return Err(Error::Unsupported("no common inventory pain.008 format"));
             }
-            entries.extend(page);
-            if cursor.is_none() {
-                for entry in &mut entries {
-                    entry.source.1 = self.dialog.message_number();
+            let mut entries = vec![];
+            let mut pages = Pages::default();
+            let mut cursor = None;
+            loop {
+                macro_rules! query {
+                    ($ty:ident) => {
+                        self.exchange(hk::$ty {
+                            kontoverbindung_international: kti(&account),
+                            unterstuetzte_sepa_pain_messages: UnterstuetzteSepaPainMessagesV1 {
+                                sepa_descriptor: formats.clone(),
+                            },
+                            von_datum: None,
+                            bis_datum: None,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: cursor,
+                        })
+                        .await?
+                    };
                 }
-                return Ok(entries);
+                let response = match (inventory, version) {
+                    (DebitInventory::Consumer, 1) => query!(Hkdbs1),
+                    (DebitInventory::Consumer, 2) => query!(Hkdbs2),
+                    (DebitInventory::Corporate, 1) => query!(Hkbbs1),
+                    (DebitInventory::Corporate, 2) => query!(Hkbbs2),
+                    _ => return Err(Error::Unsupported("single debit inventory version")),
+                };
+                cursor = pages.next(&response)?;
+                let page = inventory_page(
+                    &response,
+                    (*id, self.dialog.message_number()),
+                    &account,
+                    inventory,
+                    version,
+                    &formats,
+                )?;
+                if page.is_empty()
+                    && cursor.is_none()
+                    && !response.codes.iter().any(|c| c.message.code() == "3010")
+                {
+                    return Err(Error::Protocol("missing scheduled debit inventory"));
+                }
+                entries.extend(page);
+                if cursor.is_none() {
+                    for entry in &mut entries {
+                        entry.source.1 = self.dialog.message_number();
+                    }
+                    return Ok(entries);
+                }
             }
-        }
+        })
     }
 
     /// Submits one checked CORE, B2B or dedicated COR1 order. Never retries.
-    pub async fn submit_scheduled_direct_debit(
+    pub fn submit_scheduled_direct_debit(
         &mut self,
         id: &AccountId,
         document: &Pain008,
-    ) -> Result<SingleDebitReceipt<OrderReceipt>, Error> {
-        family(document)?;
-        let days = lead_days(document)?;
-        let m = document.metadata();
-        if self.capabilities().account(id)?.iban.as_ref() != Some(&m.creditor.iban) {
-            return Err(Error::Protocol("wrong debit creditor"));
-        }
-        let (job, bpd, versions): (_, _, &[u16]) = match m.instrument {
-            Instrument::Core => ("HKDSE", "HIDSES", &[1, 2]),
-            Instrument::B2b => ("HKBSE", "HIBSES", &[1, 2]),
-            Instrument::Cor1 if self.capabilities().parameter("HIDSCS", 1).is_some() => {
-                ("HKDSC", "HIDSCS", &[1])
+    ) -> Operation<impl Future<Output = Result<SingleDebitReceipt<OrderReceipt>, Error>>> {
+        self.steps.clone().run(async move {
+            family(document)?;
+            let days = lead_days(document)?;
+            let m = document.metadata();
+            if self.capabilities().account(id)?.iban.as_ref() != Some(&m.creditor.iban) {
+                return Err(Error::Protocol("wrong debit creditor"));
             }
-            Instrument::Cor1 => ("HKDSE", "HIDSES", &[2]),
-            _ => return Err(Error::Unsupported("single debit instrument")),
-        };
-        let version = self.capabilities().negotiate(id, job, bpd, versions)?;
-        let local = match (job, version) {
-            ("HKDSC", 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hidscs1>()?
-                    .parameter_terminierte_sepacor1einzellastschrift;
-                check_window!(p, m, days, false)?;
-                check_purposes(document, p.zulaessige_purpose_codes.as_deref())?;
-                p.unterstuetzte_sepadatenformate
+            let (job, bpd, versions): (_, _, &[u16]) = match m.instrument {
+                Instrument::Core => ("HKDSE", "HIDSES", &[1, 2]),
+                Instrument::B2b => ("HKBSE", "HIBSES", &[1, 2]),
+                Instrument::Cor1 if self.capabilities().parameter("HIDSCS", 1).is_some() => {
+                    ("HKDSC", "HIDSCS", &[1])
+                }
+                Instrument::Cor1 => ("HKDSE", "HIDSES", &[2]),
+                _ => return Err(Error::Unsupported("single debit instrument")),
+            };
+            let version = self.capabilities().negotiate(id, job, bpd, versions)?;
+            let local = match (job, version) {
+                ("HKDSC", 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidscs1>()?
+                        .parameter_terminierte_sepacor1einzellastschrift;
+                    check_window!(p, m, days, false)?;
+                    check_purposes(document, p.zulaessige_purpose_codes.as_deref())?;
+                    p.unterstuetzte_sepadatenformate
+                }
+                ("HKDSE", 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidses1>()?
+                        .parameter_terminierte_sepaeinzellastschrift_einreichen;
+                    check_window!(p, m, days, false)?;
+                    vec![]
+                }
+                ("HKBSE", 1) => {
+                    let p = self
+                        .debit_parameter::<hi::Hibses1>()?
+                        .parameter_terminierte_sepafirmeneinzellastschrift_einreichen;
+                    check_window!(p, m, days, false)?;
+                    vec![]
+                }
+                ("HKDSE", 2) => {
+                    let p = self
+                        .debit_parameter::<hi::Hidses2>()?
+                        .parameter_terminierte_sepaeinzellastschrift_einreichen;
+                    check_selectors(
+                        document,
+                        days,
+                        &p.minimale_vorlaufzeit_sepalastschrift,
+                        &p.maximale_vorlaufzeit_sepalastschrift,
+                        p.zulaessige_purpose_codes.as_deref(),
+                    )?;
+                    p.unterstuetzte_sepadatenformate
+                }
+                ("HKBSE", 2) => {
+                    let p = self
+                        .debit_parameter::<hi::Hibses2>()?
+                        .parameter_terminierte_sepafirmeneinzellastschrift_einreichen;
+                    check_selectors(
+                        document,
+                        days,
+                        &p.minimale_vorlaufzeit_sepafirmenlastschrift,
+                        &p.maximale_vorlaufzeit_sepafirmenlastschrift,
+                        p.zulaessige_purpose_codes.as_deref(),
+                    )?;
+                    p.unterstuetzte_sepadatenformate
+                }
+                _ => return Err(Error::Unsupported("single debit version")),
+            };
+            if !document.is_supported_by(&self.debit_formats(local)?) {
+                return Err(Error::Unsupported("debit document not advertised"));
             }
-            ("HKDSE", 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hidses1>()?
-                    .parameter_terminierte_sepaeinzellastschrift_einreichen;
-                check_window!(p, m, days, false)?;
-                vec![]
+            let order = Order {
+                account: Account::International(m.creditor.clone()),
+                descriptor: m.descriptor.clone(),
+                document: document.xml().to_vec(),
+            };
+            macro_rules! submit {
+                ($req:ident,$resp:ident) => {{
+                    let response = self.exchange(hk::$req(order)).await?;
+                    Ok(SingleDebitReceipt {
+                        acknowledgement: receipt::<hi::$resp>(&response)?.0,
+                        codes: response.codes,
+                    })
+                }};
             }
-            ("HKBSE", 1) => {
-                let p = self
-                    .debit_parameter::<hi::Hibses1>()?
-                    .parameter_terminierte_sepafirmeneinzellastschrift_einreichen;
-                check_window!(p, m, days, false)?;
-                vec![]
+            match (job, version) {
+                ("HKDSC", 1) => submit!(Hkdsc1, Hidsc1),
+                ("HKDSE", 1) => submit!(Hkdse1, Hidse1),
+                ("HKDSE", 2) => submit!(Hkdse2, Hidse2),
+                ("HKBSE", 1) => submit!(Hkbse1, Hibse1),
+                ("HKBSE", 2) => submit!(Hkbse2, Hibse2),
+                _ => Err(Error::Unsupported("single debit version")),
             }
-            ("HKDSE", 2) => {
-                let p = self
-                    .debit_parameter::<hi::Hidses2>()?
-                    .parameter_terminierte_sepaeinzellastschrift_einreichen;
-                check_selectors(
-                    document,
-                    days,
-                    &p.minimale_vorlaufzeit_sepalastschrift,
-                    &p.maximale_vorlaufzeit_sepalastschrift,
-                    p.zulaessige_purpose_codes.as_deref(),
-                )?;
-                p.unterstuetzte_sepadatenformate
-            }
-            ("HKBSE", 2) => {
-                let p = self
-                    .debit_parameter::<hi::Hibses2>()?
-                    .parameter_terminierte_sepafirmeneinzellastschrift_einreichen;
-                check_selectors(
-                    document,
-                    days,
-                    &p.minimale_vorlaufzeit_sepafirmenlastschrift,
-                    &p.maximale_vorlaufzeit_sepafirmenlastschrift,
-                    p.zulaessige_purpose_codes.as_deref(),
-                )?;
-                p.unterstuetzte_sepadatenformate
-            }
-            _ => return Err(Error::Unsupported("single debit version")),
-        };
-        if !document.is_supported_by(&self.debit_formats(local)?) {
-            return Err(Error::Unsupported("debit document not advertised"));
-        }
-        let order = Order {
-            account: Account::International(m.creditor.clone()),
-            descriptor: m.descriptor.clone(),
-            document: document.xml().to_vec(),
-        };
-        macro_rules! submit {
-            ($req:ident,$resp:ident) => {{
-                let response = self.exchange(hk::$req(order)).await?;
-                Ok(SingleDebitReceipt {
-                    acknowledgement: receipt::<hi::$resp>(&response)?.0,
-                    codes: response.codes,
-                })
-            }};
-        }
-        match (job, version) {
-            ("HKDSC", 1) => submit!(Hkdsc1, Hidsc1),
-            ("HKDSE", 1) => submit!(Hkdse1, Hidse1),
-            ("HKDSE", 2) => submit!(Hkdse2, Hidse2),
-            ("HKBSE", 1) => submit!(Hkbse1, Hibse1),
-            ("HKBSE", 2) => submit!(Hkbse2, Hibse2),
-            _ => Err(Error::Unsupported("single debit version")),
-        }
+        })
     }
 
     /// Replaces all debit details using a freshly retrieved inventory entry.
     /// Retrieve the current inventory immediately before each amendment.
-    pub async fn amend_scheduled_direct_debit(
+    pub fn amend_scheduled_direct_debit(
         &mut self,
         id: &AccountId,
         original: &ScheduledDebit,
         replacement: &Pain008,
-    ) -> Result<SingleDebitReceipt<ChangedOrder>, Error> {
-        self.check_debit_source(id, original)?;
-        check_replacement(original, replacement)?;
-        let days = lead_days(replacement)?;
-        let (job, bpd) = match original.inventory {
-            DebitInventory::Consumer => ("HKDSA", "HIDSAS"),
-            DebitInventory::Corporate => ("HKBSA", "HIBSAS"),
-        };
-        self.capabilities().negotiate(id, job, bpd, &[1])?;
-        if self.capabilities().account(id)?.iban.as_ref() != Some(&original.account.iban) {
-            return Err(Error::Protocol("wrong debit creditor"));
-        }
-        if !replacement.is_supported_by(&self.debit_formats(vec![])?) {
-            return Err(Error::Unsupported("replacement format not advertised"));
-        }
-        macro_rules! amend {
-            ($req:ident,$resp:ident,$params:ident,$group:ident) => {{
-                let p = self.debit_parameter::<hi::$params>()?.$group;
-                check_window!(p, replacement.metadata(), days, true)?;
-                let r = self
-                    .exchange(hk::$req {
-                        kontoverbindung_international: kti(&original.account),
-                        sepa_descriptor: original.descriptor.clone(),
-                        sepa_pain_message: replacement.xml().to_vec(),
-                        auftragsidentifikation: original.mutation_id()?,
+    ) -> Operation<impl Future<Output = Result<SingleDebitReceipt<ChangedOrder>, Error>>> {
+        self.steps.clone().run(async move {
+            self.check_debit_source(id, original)?;
+            check_replacement(original, replacement)?;
+            let days = lead_days(replacement)?;
+            let (job, bpd) = match original.inventory {
+                DebitInventory::Consumer => ("HKDSA", "HIDSAS"),
+                DebitInventory::Corporate => ("HKBSA", "HIBSAS"),
+            };
+            self.capabilities().negotiate(id, job, bpd, &[1])?;
+            if self.capabilities().account(id)?.iban.as_ref() != Some(&original.account.iban) {
+                return Err(Error::Protocol("wrong debit creditor"));
+            }
+            if !replacement.is_supported_by(&self.debit_formats(vec![])?) {
+                return Err(Error::Unsupported("replacement format not advertised"));
+            }
+            macro_rules! amend {
+                ($req:ident,$resp:ident,$params:ident,$group:ident) => {{
+                    let p = self.debit_parameter::<hi::$params>()?.$group;
+                    check_window!(p, replacement.metadata(), days, true)?;
+                    let r = self
+                        .exchange(hk::$req {
+                            kontoverbindung_international: kti(&original.account),
+                            sepa_descriptor: original.descriptor.clone(),
+                            sepa_pain_message: replacement.xml().to_vec(),
+                            auftragsidentifikation: original.mutation_id()?,
+                        })
+                        .await?;
+                    let changed = receipt::<hi::$resp>(&r)?.0;
+                    if changed
+                        .previous_order_id
+                        .as_ref()
+                        .is_some_and(|s| Some(s) != original.order_id.as_ref())
+                    {
+                        return Err(Error::Protocol("unexpected prior debit ID"));
+                    }
+                    Ok(SingleDebitReceipt {
+                        acknowledgement: changed,
+                        codes: r.codes,
                     })
-                    .await?;
-                let changed = receipt::<hi::$resp>(&r)?.0;
-                if changed
-                    .previous_order_id
-                    .as_ref()
-                    .is_some_and(|s| Some(s) != original.order_id.as_ref())
-                {
-                    return Err(Error::Protocol("unexpected prior debit ID"));
-                }
-                Ok(SingleDebitReceipt {
-                    acknowledgement: changed,
-                    codes: r.codes,
-                })
-            }};
-        }
-        match original.inventory {
-            DebitInventory::Consumer => amend!(
-                Hkdsa1,
-                Hidsa1,
-                Hidsas1,
-                parameter_terminierte_sepaeinzellastschrift_aendern
-            ),
-            DebitInventory::Corporate => amend!(
-                Hkbsa1,
-                Hibsa1,
-                Hibsas1,
-                parameter_terminierte_sepafirmeneinzellastschrift_aendern
-            ),
-        }
+                }};
+            }
+            match original.inventory {
+                DebitInventory::Consumer => amend!(
+                    Hkdsa1,
+                    Hidsa1,
+                    Hidsas1,
+                    parameter_terminierte_sepaeinzellastschrift_aendern
+                ),
+                DebitInventory::Corporate => amend!(
+                    Hkbsa1,
+                    Hibsa1,
+                    Hibsas1,
+                    parameter_terminierte_sepafirmeneinzellastschrift_aendern
+                ),
+            }
+        })
     }
 
     /// Deletes the identified order, echoing the original XML only when required.
-    pub async fn cancel_scheduled_direct_debit(
+    pub fn cancel_scheduled_direct_debit(
         &mut self,
         id: &AccountId,
         original: &ScheduledDebit,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.check_debit_source(id, original)?;
-        if original.deletable() == Some(false) {
-            return Err(Error::Unsupported("debit is not deletable"));
-        }
-        let (job, bpd) = match original.inventory {
-            DebitInventory::Consumer => ("HKDSL", "HIDSLS"),
-            DebitInventory::Corporate => ("HKBSL", "HIBSLS"),
-        };
-        self.capabilities().negotiate(id, job, bpd, &[1])?;
-        if self.capabilities().account(id)?.iban.as_ref() != Some(&original.account.iban) {
-            return Err(Error::Protocol("wrong debit creditor"));
-        }
-        let details = match original.inventory {
-            DebitInventory::Consumer => {
-                self.debit_parameter::<hi::Hidsls1>()?
-                    .senden_der_auftragsdaten_erforderlich
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.check_debit_source(id, original)?;
+            if original.deletable() == Some(false) {
+                return Err(Error::Unsupported("debit is not deletable"));
             }
-            DebitInventory::Corporate => {
-                self.debit_parameter::<hi::Hibsls1>()?
-                    .parameter_loeschung_terminierter_sepafirmeneinzellastschriften
-                    .senden_der_auftragsdaten_erforderlich
-            }
-        };
-        macro_rules! delete {
-            ($req:ident) => {
-                self.exchange(hk::$req {
-                    kontoverbindung_international: kti(&original.account),
-                    sepa_descriptor: details.then(|| original.descriptor.clone()),
-                    sepa_pain_message: details.then(|| original.document.xml().to_vec()),
-                    auftragsidentifikation: original.mutation_id()?,
-                })
-                .await?
+            let (job, bpd) = match original.inventory {
+                DebitInventory::Consumer => ("HKDSL", "HIDSLS"),
+                DebitInventory::Corporate => ("HKBSL", "HIBSLS"),
             };
-        }
-        let response = match original.inventory {
-            DebitInventory::Consumer => delete!(Hkdsl1),
-            DebitInventory::Corporate => delete!(Hkbsl1),
-        };
-        require_acceptance(&response)?;
-        if !response.data.is_empty() {
-            return Err(Error::Protocol("unexpected deletion data; do not resubmit"));
-        }
-        Ok(response.codes)
+            self.capabilities().negotiate(id, job, bpd, &[1])?;
+            if self.capabilities().account(id)?.iban.as_ref() != Some(&original.account.iban) {
+                return Err(Error::Protocol("wrong debit creditor"));
+            }
+            let details = match original.inventory {
+                DebitInventory::Consumer => {
+                    self.debit_parameter::<hi::Hidsls1>()?
+                        .senden_der_auftragsdaten_erforderlich
+                }
+                DebitInventory::Corporate => {
+                    self.debit_parameter::<hi::Hibsls1>()?
+                        .parameter_loeschung_terminierter_sepafirmeneinzellastschriften
+                        .senden_der_auftragsdaten_erforderlich
+                }
+            };
+            macro_rules! delete {
+                ($req:ident) => {
+                    self.exchange(hk::$req {
+                        kontoverbindung_international: kti(&original.account),
+                        sepa_descriptor: details.then(|| original.descriptor.clone()),
+                        sepa_pain_message: details.then(|| original.document.xml().to_vec()),
+                        auftragsidentifikation: original.mutation_id()?,
+                    })
+                    .await?
+                };
+            }
+            let response = match original.inventory {
+                DebitInventory::Consumer => delete!(Hkdsl1),
+                DebitInventory::Corporate => delete!(Hkbsl1),
+            };
+            require_acceptance(&response)?;
+            if !response.data.is_empty() {
+                return Err(Error::Protocol("unexpected deletion data; do not resubmit"));
+            }
+            Ok(response.codes)
+        })
     }
 }
 

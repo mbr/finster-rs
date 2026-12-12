@@ -8,6 +8,7 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         investments::{InstrumentReference, has_no_entries, records},
+        operation::Operation,
     },
     dialog::request::ResponseSegments,
     field::{CurrencyCode, Decimal, NationalAccount, schema::layouts},
@@ -425,103 +426,107 @@ fn check_depot(required: bool, depot: &Option<NationalAccount>) -> Result<(), Er
 impl<T: Transport> Client<T> {
     /// Retrieves master data for one security. An order-specific inquiry
     /// requires the bank to support a trade side; it never places the order.
-    pub async fn instrument_data(
+    pub fn instrument_data(
         &mut self,
         depot: Option<&AccountId>,
         reference: &InstrumentReference,
         side: Option<OrderSide>,
-    ) -> Result<InstrumentData, Error> {
-        reference.validate()?;
-        let supported: &[u16] = if side.is_some() { &[5] } else { &[3, 4, 5] };
-        let (version, depot) = depot_job(self, depot, "HKWSD", "HIWSDS", supported)?;
-        let p = self
-            .capabilities()
-            .parameter("HIWSDS", version)
-            .ok_or(Error::Unsupported("missing master data parameters"))?;
-        let wertpapierreferenz = reference.wire();
-        let row: InstrumentData = match version {
-            3 => {
-                check_depot(
-                    p.decode_as::<hi::Hiwsds3>()
-                        .map_err(Error::Decode)?
-                        .parameter_wertpapierstammdaten
-                        .depot_erforderlich,
-                    &depot,
-                )?;
-                let result = self
-                    .exchange(hk::Hkwsd3 {
-                        depot,
-                        wertpapierreferenz,
-                    })
-                    .await?;
-                one::<hi::Hiwsd3>(&result)?.try_into()?
+    ) -> Operation<impl Future<Output = Result<InstrumentData, Error>>> {
+        self.steps.clone().run(async move {
+            reference.validate()?;
+            let supported: &[u16] = if side.is_some() { &[5] } else { &[3, 4, 5] };
+            let (version, depot) = depot_job(self, depot, "HKWSD", "HIWSDS", supported)?;
+            let p = self
+                .capabilities()
+                .parameter("HIWSDS", version)
+                .ok_or(Error::Unsupported("missing master data parameters"))?;
+            let wertpapierreferenz = reference.wire();
+            let row: InstrumentData = match version {
+                3 => {
+                    check_depot(
+                        p.decode_as::<hi::Hiwsds3>()
+                            .map_err(Error::Decode)?
+                            .parameter_wertpapierstammdaten
+                            .depot_erforderlich,
+                        &depot,
+                    )?;
+                    let result = self
+                        .exchange(hk::Hkwsd3 {
+                            depot,
+                            wertpapierreferenz,
+                        })
+                        .await?;
+                    one::<hi::Hiwsd3>(&result)?.try_into()?
+                }
+                4 => {
+                    check_depot(
+                        p.decode_as::<hi::Hiwsds4>()
+                            .map_err(Error::Decode)?
+                            .parameter_wertpapierstammdaten
+                            .depot_erforderlich,
+                        &depot,
+                    )?;
+                    let result = self
+                        .exchange(hk::Hkwsd4 {
+                            depot,
+                            wertpapierreferenz,
+                        })
+                        .await?;
+                    one::<hi::Hiwsd4>(&result)?.try_into()?
+                }
+                5 => {
+                    check_depot(
+                        p.decode_as::<hi::Hiwsds5>()
+                            .map_err(Error::Decode)?
+                            .parameter_wertpapierstammdaten
+                            .depot_erforderlich,
+                        &depot,
+                    )?;
+                    let result = self
+                        .exchange(hk::Hkwsd5 {
+                            depot,
+                            kennzeichen_kauf_verkauf_tausch: side.map(|s| s.code().into()),
+                            wertpapierreferenz,
+                        })
+                        .await?;
+                    one::<hi::Hiwsd5>(&result)?.try_into()?
+                }
+                _ => return Err(Error::Unsupported("unsupported instrument data version")),
+            };
+            if &row.reference != reference {
+                return Err(Error::Protocol("unexpected instrument reference"));
             }
-            4 => {
-                check_depot(
-                    p.decode_as::<hi::Hiwsds4>()
-                        .map_err(Error::Decode)?
-                        .parameter_wertpapierstammdaten
-                        .depot_erforderlich,
-                    &depot,
-                )?;
-                let result = self
-                    .exchange(hk::Hkwsd4 {
-                        depot,
-                        wertpapierreferenz,
-                    })
-                    .await?;
-                one::<hi::Hiwsd4>(&result)?.try_into()?
-            }
-            5 => {
-                check_depot(
-                    p.decode_as::<hi::Hiwsds5>()
-                        .map_err(Error::Decode)?
-                        .parameter_wertpapierstammdaten
-                        .depot_erforderlich,
-                    &depot,
-                )?;
-                let result = self
-                    .exchange(hk::Hkwsd5 {
-                        depot,
-                        kennzeichen_kauf_verkauf_tausch: side.map(|s| s.code().into()),
-                        wertpapierreferenz,
-                    })
-                    .await?;
-                one::<hi::Hiwsd5>(&result)?.try_into()?
-            }
-            _ => return Err(Error::Unsupported("unsupported instrument data version")),
-        };
-        if &row.reference != reference {
-            return Err(Error::Protocol("unexpected instrument reference"));
-        }
-        Ok(row)
+            Ok(row)
+        })
     }
 
     /// Retrieves the bank's research for one security. Returns `None` when
     /// the bank explicitly reports that no information is available.
-    pub async fn instrument_info(
+    pub fn instrument_info(
         &mut self,
         depot: Option<&AccountId>,
         reference: &InstrumentReference,
-    ) -> Result<Option<InstrumentInfo>, Error> {
-        reference.validate()?;
-        let (version, depot) = depot_job(self, depot, "HKWPI", "HIWPIS", &[3])?;
-        let p = self
-            .capabilities()
-            .parameter("HIWPIS", version)
-            .ok_or(Error::Unsupported(
-                "missing instrument information parameters",
-            ))?
-            .decode_as::<hi::Hiwpis3>()
-            .map_err(Error::Decode)?;
-        check_depot(p.depot_erforderlich, &depot)?;
-        let result = self
-            .exchange(hk::Hkwpi3 {
-                depot,
-                wertpapierreferenz: reference.wire(),
-            })
-            .await?;
-        info_reply(&result, reference)
+    ) -> Operation<impl Future<Output = Result<Option<InstrumentInfo>, Error>>> {
+        self.steps.clone().run(async move {
+            reference.validate()?;
+            let (version, depot) = depot_job(self, depot, "HKWPI", "HIWPIS", &[3])?;
+            let p = self
+                .capabilities()
+                .parameter("HIWPIS", version)
+                .ok_or(Error::Unsupported(
+                    "missing instrument information parameters",
+                ))?
+                .decode_as::<hi::Hiwpis3>()
+                .map_err(Error::Decode)?;
+            check_depot(p.depot_erforderlich, &depot)?;
+            let result = self
+                .exchange(hk::Hkwpi3 {
+                    depot,
+                    wertpapierreferenz: reference.wire(),
+                })
+                .await?;
+            info_reply(&result, reference)
+        })
     }
 }
 

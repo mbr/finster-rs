@@ -39,7 +39,7 @@ pub(super) async fn run<T: Transport>(client: &mut Client<T>) -> Result<(), Erro
             print!(" ({})", identifier.escape_debug());
         }
         println!();
-        match client.balance(&id).await {
+        match super::session::headless::run(client.balance(&id)).await {
             Ok(balance) => println!("   Booked balance: {}", balance.booked),
             Err(Error::NotAllowed { .. }) => println!("   Balance unavailable: not permitted."),
             Err(Error::NotSupported { .. }) => println!("   Balance unavailable: not supported."),

@@ -6,7 +6,7 @@ use jiff::civil::{Date, Time};
 
 use super::{check_unpaged, next_page, records};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments, Severity},
     field::{
         NationalAccount,
@@ -245,114 +245,122 @@ impl<T: Transport> Client<T> {
     }
 
     /// Lists available document IDs and metadata across all pages.
-    pub async fn list_documents(
+    pub fn list_documents(
         &mut self,
         account: &AccountId,
         filter: &DocumentFilter,
-    ) -> Result<Vec<DocumentEntry>, Error> {
-        let (account, bpd) = self.document_parameters::<Hifdls3>(account, "HKFDL")?;
-        if let Some(size) = filter.page_size {
-            if !(1..=9999).contains(&size) {
-                return Err(Error::Protocol("invalid document page size"));
+    ) -> Operation<impl Future<Output = Result<Vec<DocumentEntry>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, bpd) = self.document_parameters::<Hifdls3>(account, "HKFDL")?;
+            if let Some(size) = filter.page_size {
+                if !(1..=9999).contains(&size) {
+                    return Err(Error::Protocol("invalid document page size"));
+                }
+                if !bpd.0.group.permits_entry_limit {
+                    return Err(Error::Unsupported(
+                        "bank does not permit a document list page size",
+                    ));
+                }
             }
-            if !bpd.0.group.permits_entry_limit {
-                return Err(Error::Unsupported(
-                    "bank does not permit a document list page size",
+            if matches!((filter.from, filter.through), (Some(a), Some(b)) if a > b) {
+                return Err(Error::Protocol("reversed document date range"));
+            }
+            if filter.format.is_some() && filter.category.as_deref() != Some("Finanzdatenformat") {
+                return Err(Error::Protocol(
+                    "format requires Finanzdatenformat category",
                 ));
             }
-        }
-        if matches!((filter.from, filter.through), (Some(a), Some(b)) if a > b) {
-            return Err(Error::Protocol("reversed document date range"));
-        }
-        if filter.format.is_some() && filter.category.as_deref() != Some("Finanzdatenformat") {
-            return Err(Error::Protocol(
-                "format requires Finanzdatenformat category",
-            ));
-        }
-        self.document_pages::<_, Hifdl3, _>(|token| Hkfdl3 {
-            kontoverbindung: account.clone(),
-            von_datum: filter.from,
-            bis_datum: filter.through,
-            dokumentenart: filter.category.clone(),
-            formatinformation: filter.format.as_ref().map(Into::into),
-            maximale_anzahl_eintraege: filter.page_size.map(u64::from),
-            aufsetzpunkt: token,
+            self.document_pages::<_, Hifdl3, _>(|token| Hkfdl3 {
+                kontoverbindung: account.clone(),
+                von_datum: filter.from,
+                bis_datum: filter.through,
+                dokumentenart: filter.category.clone(),
+                formatinformation: filter.format.as_ref().map(Into::into),
+                maximale_anzahl_eintraege: filter.page_size.map(u64::from),
+                aufsetzpunkt: token,
+            })
+            .await
         })
-        .await
     }
 
     /// Retrieves a listed document, or all available documents without an ID.
-    pub async fn download_documents(
+    pub fn download_documents(
         &mut self,
         account: &AccountId,
         id: Option<&str>,
-    ) -> Result<Vec<RetrievedDocument>, Error> {
-        let (account, _) = self.document_parameters::<Hifdas3>(account, "HKFDA")?;
-        if id == Some("") {
-            return Err(Error::Protocol("empty document selector"));
-        }
-        let docs = self
-            .document_pages::<_, Hifda3, RetrievedDocument>(|token| Hkfda3 {
-                kontoverbindung: account.clone(),
-                dokumentid: id.map(str::to_owned),
-                maximale_anzahl_eintraege: None,
-                aufsetzpunkt: token,
-            })
-            .await?;
-        if id.is_some_and(|wanted| docs.iter().any(|doc| doc.id != wanted)) {
-            return Err(Error::Protocol("unexpected downloaded document ID"));
-        }
-        Ok(docs)
+    ) -> Operation<impl Future<Output = Result<Vec<RetrievedDocument>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.document_parameters::<Hifdas3>(account, "HKFDA")?;
+            if id == Some("") {
+                return Err(Error::Protocol("empty document selector"));
+            }
+            let docs = self
+                .document_pages::<_, Hifda3, RetrievedDocument>(|token| Hkfda3 {
+                    kontoverbindung: account.clone(),
+                    dokumentid: id.map(str::to_owned),
+                    maximale_anzahl_eintraege: None,
+                    aufsetzpunkt: token,
+                })
+                .await?;
+            if id.is_some_and(|wanted| docs.iter().any(|doc| doc.id != wanted)) {
+                return Err(Error::Protocol("unexpected downloaded document ID"));
+            }
+            Ok(docs)
+        })
     }
 
     /// Retrieves processing reports for one submitted reference or all open ones.
-    pub async fn document_processing_status(
+    pub fn document_processing_status(
         &mut self,
         account: &AccountId,
         reference: Option<&str>,
-    ) -> Result<Vec<DocumentContent>, Error> {
-        let (account, _) = self.document_parameters::<Hifdbs3>(account, "HKFDB")?;
-        if reference == Some("") {
-            return Err(Error::Protocol("empty processing reference"));
-        }
-        self.document_pages::<_, Hifdb3, _>(|token| Hkfdb3 {
-            kontoverbindung: account.clone(),
-            dokumentid: reference.map(str::to_owned),
-            maximale_anzahl_eintraege: None,
-            aufsetzpunkt: token,
+    ) -> Operation<impl Future<Output = Result<Vec<DocumentContent>, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, _) = self.document_parameters::<Hifdbs3>(account, "HKFDB")?;
+            if reference == Some("") {
+                return Err(Error::Protocol("empty processing reference"));
+            }
+            self.document_pages::<_, Hifdb3, _>(|token| Hkfdb3 {
+                kontoverbindung: account.clone(),
+                dokumentid: reference.map(str::to_owned),
+                maximale_anzahl_eintraege: None,
+                aufsetzpunkt: token,
+            })
+            .await
         })
-        .await
     }
 
     /// Submits one document in an advertised format. Never resends on error.
-    pub async fn send_document(
+    pub fn send_document(
         &mut self,
         account: &AccountId,
         content: DocumentContent,
-    ) -> Result<DocumentSubmission, Error> {
-        let (account, offers) = self.document_parameters::<Hifdss3>(account, "HKFDS")?;
-        if !content
-            .format
-            .advertised_by(&offers.parameter_dokument_senden.formatinformation_codiert)
-        {
-            return Err(Error::Unsupported(
-                "document format not advertised for upload",
-            ));
-        }
-        if content.bytes.is_empty() {
-            return Err(Error::Protocol("empty upload document"));
-        }
-        let page = self
-            .exchange(Hkfds3 {
-                kontoverbindung: account,
-                formatinformation: (&content.format).into(),
-                dokument: content.bytes,
-                bezugszeitpunkt: content
-                    .reference
-                    .map(|(datum, uhrzeit)| ZeitstempelV1 { datum, uhrzeit }),
-            })
-            .await?;
-        submission(page)
+    ) -> Operation<impl Future<Output = Result<DocumentSubmission, Error>>> {
+        self.steps.clone().run(async move {
+            let (account, offers) = self.document_parameters::<Hifdss3>(account, "HKFDS")?;
+            if !content
+                .format
+                .advertised_by(&offers.parameter_dokument_senden.formatinformation_codiert)
+            {
+                return Err(Error::Unsupported(
+                    "document format not advertised for upload",
+                ));
+            }
+            if content.bytes.is_empty() {
+                return Err(Error::Protocol("empty upload document"));
+            }
+            let page = self
+                .exchange(Hkfds3 {
+                    kontoverbindung: account,
+                    formatinformation: (&content.format).into(),
+                    dokument: content.bytes,
+                    bezugszeitpunkt: content
+                        .reference
+                        .map(|(datum, uhrzeit)| ZeitstempelV1 { datum, uhrzeit }),
+                })
+                .await?;
+            submission(page)
+        })
     }
 }
 

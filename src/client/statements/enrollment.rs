@@ -1,9 +1,9 @@
 //! Application for electronic statements and the associated customer declaration.
 
-use std::future::Future;
-
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{
+        Client, Error, capabilities::AccountId, confirmation::Declaration, operation::Operation,
+    },
     field::schema::codes::CustomerDecision,
     segments::{
         hi::{Hiekb1, Hiekbs1},
@@ -30,68 +30,111 @@ pub struct EnrollmentSubmission {
     pub decision: Option<CustomerDecision>,
 }
 
+/// Result of applying for electronic statements.
+#[must_use = "dropping an unanswered review abandons the dialog"]
+pub enum Outcome<'a, T: Transport> {
+    /// The bank required no customer declaration.
+    Complete(EnrollmentSubmission),
+    /// The bank requires a decision on the returned terms.
+    Review(Pending<'a, T>),
+}
+
+/// A single declaration bound to the application and its original dialog.
+///
+/// Dropping this review has the same effect as [`Self::cancel`].
+#[must_use = "decide on the terms or cancel the review"]
+pub struct Pending<'a, T: Transport> {
+    /// Declaration bound to this application.
+    declaration: Declaration<'a, T>,
+    /// Original terms to display and retain in the receipt.
+    terms: EnrollmentTerms,
+}
+
+impl<T: Transport> Pending<'_, T> {
+    /// Returns the exact terms to present to the customer.
+    pub fn terms(&self) -> &EnrollmentTerms {
+        &self.terms
+    }
+
+    /// Relays the customer's decision once, without resending the application.
+    pub fn decide(
+        self,
+        decision: CustomerDecision,
+    ) -> Operation<impl Future<Output = Result<EnrollmentSubmission, Error>>> {
+        self.declaration.submit(
+            self.terms.text.clone(),
+            decision,
+            EnrollmentSubmission {
+                terms: self.terms,
+                decision: Some(decision),
+            },
+        )
+    }
+
+    /// Abandons the dialog locally without sending a declaration.
+    ///
+    /// To report [`CustomerDecision::Cancelled`] to the bank, use [`Self::decide`].
+    pub fn cancel(self) {}
+}
+
 impl<T: Transport> Client<T> {
     /// Applies to switch one account to electronic statements.
     ///
-    /// When a declaration is required, `decide` must present the exact terms
-    /// and obtain the customer's actual decision. The client remains borrowed
-    /// until it has relayed that decision in the same dialog. An error after
-    /// submission does not establish that the bank discarded the order.
-    pub async fn enroll_statements<F, D>(
+    /// On [`Outcome::Review`], present the terms and obtain the customer's
+    /// actual decision. An error after submission does not establish that the
+    /// bank discarded the order.
+    pub fn enroll_statements(
         &mut self,
         account: &AccountId,
-        decide: F,
-    ) -> Result<EnrollmentSubmission, Error>
-    where
-        F: FnOnce(EnrollmentTerms) -> D,
-        D: Future<Output = CustomerDecision>,
-    {
-        let caps = self.capabilities();
-        caps.negotiate(account, "HKEKB", "HIEKBS", &[1])?;
-        self.preflight_authorization("HKEKB")?;
-        let params = caps
-            .parameter("HIEKBS", 1)
-            .ok_or(Error::Unsupported("missing enrollment parameters"))?
-            .decode_as::<Hiekbs1>()
-            .map_err(Error::Decode)?;
-        if params.willenserklaerung_erforderlich {
-            self.statement_followup(account, "HKWEK", "HIWEKS")?;
-        }
-        let account = self.account_identifiers(account).await?;
-        let response = self
-            .exchange(Hkekb1 {
-                kontoverbindung_international: account,
-            })
-            .await?;
-        if response.codes.iter().any(|c| {
-            matches!(
-                c.message.code(),
-                "0030" | "0031" | "3000" | "3010" | "3040" | "3060"
-            )
-        }) {
-            return Err(Error::Protocol("incomplete statement enrollment response"));
-        }
-        let [segment] = response.data.as_slice() else {
-            return Err(Error::Protocol("expected one enrollment confirmation"));
-        };
-        let confirmation = segment.decode_as::<Hiekb1>().map_err(Error::Decode)?;
-        let terms = EnrollmentTerms {
-            text: confirmation.bestaetigungstext,
-            structured: params.bestaetigungstext_strukturiert,
-        };
-        let decision = if params.willenserklaerung_erforderlich {
-            let decision = decide(terms.clone()).await;
-            self.service_declaration(
-                terms.text.clone(),
-                confirmation.bestaetigungscode,
-                confirmation.auftragsreferenz,
-                decision,
-            )
-            .await?;
-            Some(decision)
-        } else {
-            None
-        };
-        Ok(EnrollmentSubmission { terms, decision })
+    ) -> Operation<impl Future<Output = Result<Outcome<'_, T>, Error>>> {
+        self.steps.clone().run(async move {
+            let caps = self.capabilities();
+            caps.negotiate(account, "HKEKB", "HIEKBS", &[1])?;
+            self.preflight_authorization("HKEKB")?;
+            let params = caps
+                .parameter("HIEKBS", 1)
+                .ok_or(Error::Unsupported("missing enrollment parameters"))?
+                .decode_as::<Hiekbs1>()
+                .map_err(Error::Decode)?;
+            if params.willenserklaerung_erforderlich {
+                self.statement_followup(account, "HKWEK", "HIWEKS")?;
+            }
+            let account = self.account_identifiers(account).await?;
+            let response = self
+                .exchange(Hkekb1 {
+                    kontoverbindung_international: account,
+                })
+                .await?;
+            if response.codes.iter().any(|c| {
+                matches!(
+                    c.message.code(),
+                    "0030" | "0031" | "3000" | "3010" | "3040" | "3060"
+                )
+            }) {
+                return Err(Error::Protocol("incomplete statement enrollment response"));
+            }
+            let [segment] = response.data.as_slice() else {
+                return Err(Error::Protocol("expected one enrollment confirmation"));
+            };
+            let confirmation = segment.decode_as::<Hiekb1>().map_err(Error::Decode)?;
+            let terms = EnrollmentTerms {
+                text: confirmation.bestaetigungstext,
+                structured: params.bestaetigungstext_strukturiert,
+            };
+            if params.willenserklaerung_erforderlich {
+                Ok(Outcome::Review(Pending {
+                    declaration: self.declaration(
+                        confirmation.bestaetigungscode,
+                        confirmation.auftragsreferenz,
+                    ),
+                    terms,
+                }))
+            } else {
+                Ok(Outcome::Complete(EnrollmentSubmission {
+                    terms,
+                    decision: None,
+                }))
+            }
+        })
     }
 }

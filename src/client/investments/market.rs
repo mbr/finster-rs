@@ -5,6 +5,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, CapabilityError},
+        operation::Operation,
     },
     field::{
         NationalAccount,
@@ -205,19 +206,21 @@ where
 
 impl<T: Transport> Client<T> {
     /// Searches for instruments and follows bank continuation points automatically.
-    pub async fn reference_numbers(
+    pub fn reference_numbers(
         &mut self,
         search: &ReferenceSearch,
-    ) -> Result<Vec<InstrumentMatch>, Error> {
-        let (version, _) = depot_job(self, None, "HKWPR", "HIWPRS", &[3])?;
-        let p = self
-            .capabilities()
-            .parameter("HIWPRS", version)
-            .ok_or(Error::Unsupported("missing securities search parameters"))?
-            .decode_as::<Hiwprs3>()
-            .map_err(Error::Decode)?;
-        search.validate(&p.parameter_wertpapierreferenznummern)?;
-        collect_pages::<_, _, Hiwpr3, _>(self, |cursor| search.page(cursor)).await
+    ) -> Operation<impl Future<Output = Result<Vec<InstrumentMatch>, Error>>> {
+        self.steps.clone().run(async move {
+            let (version, _) = depot_job(self, None, "HKWPR", "HIWPRS", &[3])?;
+            let p = self
+                .capabilities()
+                .parameter("HIWPRS", version)
+                .ok_or(Error::Unsupported("missing securities search parameters"))?
+                .decode_as::<Hiwprs3>()
+                .map_err(Error::Decode)?;
+            search.validate(&p.parameter_wertpapierreferenznummern)?;
+            collect_pages::<_, _, Hiwpr3, _>(self, |cursor| search.page(cursor)).await
+        })
     }
 }
 

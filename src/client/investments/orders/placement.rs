@@ -12,6 +12,7 @@ use crate::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
         investments::{order_reads::OrderState, records},
+        operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -446,6 +447,7 @@ struct Submission {
 }
 
 /// Result of an order submission. No branch resends automatically.
+#[must_use = "inspect the receipt or review the order"]
 pub enum Outcome<'a, T: Transport> {
     /// Bank response with no unambiguous actionable confirmation.
     Received(Receipt),
@@ -454,6 +456,7 @@ pub enum Outcome<'a, T: Transport> {
 }
 
 /// Single-use confirmation bound to its original client, order and response.
+#[must_use = "confirm after review or cancel locally"]
 pub struct Pending<'a, T: Transport> {
     /// Dialog used for this order.
     client: &'a mut Client<T>,
@@ -469,18 +472,25 @@ impl<'a, T: Transport> Pending<'a, T> {
         &self.receipt
     }
 
+    /// Stops locally without resubmitting the order.
+    pub fn cancel(self) {}
+
     /// Submits once after explicit customer review of all returned disclosures.
-    pub async fn confirm_after_review(mut self) -> Result<Outcome<'a, T>, Error> {
-        let reply = &self.receipt.replies[0];
-        let updated: Vec<_> = reply.notices.iter().map(|n| n.revision.clone()).collect();
-        check_revisions(&updated)?;
-        let revisions = &mut self.submission.options.revisions;
-        revisions.retain(|old| !updated.iter().any(|new| new.category == old.category));
-        revisions.extend(updated);
-        check_revisions(revisions)?;
-        self.submission
-            .send(self.client, reply.instruction.clone(), reply.number.clone())
-            .await
+    pub fn confirm_after_review(
+        mut self,
+    ) -> Operation<impl Future<Output = Result<Outcome<'a, T>, Error>>> {
+        self.client.steps.clone().run(async move {
+            let reply = &self.receipt.replies[0];
+            let updated: Vec<_> = reply.notices.iter().map(|n| n.revision.clone()).collect();
+            check_revisions(&updated)?;
+            let revisions = &mut self.submission.options.revisions;
+            revisions.retain(|old| !updated.iter().any(|new| new.category == old.category));
+            revisions.extend(updated);
+            check_revisions(revisions)?;
+            self.submission
+                .send(self.client, reply.instruction.clone(), reply.number.clone())
+                .await
+        })
     }
 }
 
@@ -490,67 +500,69 @@ impl<T: Transport> Client<T> {
     /// Offer all master-data documents before approval (and before any TAN).
     /// Supply the bank's PRIIPs ID and complete link/version pair when returned.
     /// Never repeat this call to resolve an ambiguous submission.
-    pub async fn place_order_after_review(
+    pub fn place_order_after_review(
         &mut self,
         depot: &AccountId,
         order: &Order,
         profile: &Profile,
         options: Options,
-    ) -> Result<Outcome<'_, T>, Error> {
-        let (fund, job, bpd, versions) = match profile {
-            Profile::Fund { .. } => (true, "HKWFO", "HIWFOS", &[2, 3][..]),
-            Profile::Securities { .. } => (false, "HKWPO", "HIWPOS", &[3, 4, 5][..]),
-            _ => return Err(Error::Unsupported("not a placement profile")),
-        };
-        let (national, version) = order_context(self, depot, job, bpd, versions)?;
-        let account = self.capabilities().account(depot)?;
-        let mut user_caps = Vec::new();
-        for limit in account.limit.iter().chain(
-            account
-                .permissions
-                .iter()
-                .filter(|p| p.transaction == job)
-                .filter_map(|p| p.limit.as_ref()),
-        ) {
-            if limit.kind != LimitKind::SingleOrder {
+    ) -> Operation<impl Future<Output = Result<Outcome<'_, T>, Error>>> {
+        self.steps.clone().run(async move {
+            let (fund, job, bpd, versions) = match profile {
+                Profile::Fund { .. } => (true, "HKWFO", "HIWFOS", &[2, 3][..]),
+                Profile::Securities { .. } => (false, "HKWPO", "HIWPOS", &[3, 4, 5][..]),
+                _ => return Err(Error::Unsupported("not a placement profile")),
+            };
+            let (national, version) = order_context(self, depot, job, bpd, versions)?;
+            let account = self.capabilities().account(depot)?;
+            let mut user_caps = Vec::new();
+            for limit in account.limit.iter().chain(
+                account
+                    .permissions
+                    .iter()
+                    .filter(|p| p.transaction == job)
+                    .filter_map(|p| p.limit.as_ref()),
+            ) {
+                if limit.kind != LimitKind::SingleOrder {
+                    return Err(Error::Unsupported(
+                        "remaining periodic order allowance unknown",
+                    ));
+                }
+                user_caps.push(
+                    limit
+                        .amount
+                        .ok_or(Error::Unsupported("order allowance unknown"))?,
+                );
+            }
+            let depot = national;
+            if (options.priips.is_some() || options.documents.is_some())
+                && version < if fund { 3 } else { 5 }
+            {
                 return Err(Error::Unsupported(
-                    "remaining periodic order allowance unknown",
+                    "negotiated order version cannot carry master-data disclosures",
                 ));
             }
-            user_caps.push(
-                limit
-                    .amount
-                    .ok_or(Error::Unsupported("order allowance unknown"))?,
-            );
-        }
-        let depot = national;
-        if (options.priips.is_some() || options.documents.is_some())
-            && version < if fund { 3 } else { 5 }
-        {
-            return Err(Error::Unsupported(
-                "negotiated order version cannot carry master-data disclosures",
-            ));
-        }
-        let rules = Rules::load(self.capabilities(), fund, version)?;
-        rules.validate(order, profile, &depot, &options, &user_caps)?;
-        let mt = mt502::encode(
-            order,
-            profile,
-            &depot,
-            options.settlement.as_ref().map(|s| &s.account),
-        )
-        .map_err(|_| Error::Protocol("invalid MT 502 order fields"))?;
-        Submission {
-            fund,
-            version,
-            depot,
-            options,
-            mt,
-            references: rules.references,
-            base64: rules.base64,
-        }
-        .send(self, None, None)
-        .await
+            let rules = Rules::load(self.capabilities(), fund, version)?;
+            rules.validate(order, profile, &depot, &options, &user_caps)?;
+            let mt = mt502::encode(
+                order,
+                profile,
+                &depot,
+                options.settlement.as_ref().map(|s| &s.account),
+            )
+            .map_err(|_| Error::Protocol("invalid MT 502 order fields"))?;
+            Submission {
+                fund,
+                version,
+                depot,
+                options,
+                mt,
+                references: rules.references,
+                base64: rules.base64,
+            }
+            .send(self, None, None)
+            .await
+        })
     }
 }
 

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use super::{feedback_only, next_page, records};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     field::{Amount, CurrencyCode, Decimal, NationalAccount, schema::layouts::BestellungV2},
     segments::{SegmentPayload, hi, hk},
     transport::Transport,
@@ -34,57 +34,61 @@ impl<T: Transport> Client<T> {
 
     /// Retrieves indicative, non-guaranteed exchange rates, not a trade quote.
     /// Only explicitly advertised euro settlement is supported.
-    pub async fn exchange_rates(
+    pub fn exchange_rates(
         &mut self,
         settlement: CurrencyCode,
         foreign: Option<CurrencyCode>,
-    ) -> Result<Vec<hi::Hidvk2>, Error> {
-        let params = self
-            .cash_parameters::<hi::Hidvks2>(None, "HKDVK")?
-            .parameter_devisenkurse;
-        if !params.abrechnungswaehrung_euro_erlaubt || settlement.as_str() != "EUR" {
-            return Err(Error::Unsupported("HKDVK settlement currency"));
-        }
-        self.currency_pages(
-            |cursor| rate_request(settlement, foreign, cursor),
-            |row: &hi::Hidvk2| {
-                foreign
-                    .is_none_or(|f| f == row.fremdwaehrung)
-                    .then_some(row.fremdwaehrung)
-            },
-        )
-        .await
+    ) -> Operation<impl Future<Output = Result<Vec<hi::Hidvk2>, Error>>> {
+        self.steps.clone().run(async move {
+            let params = self
+                .cash_parameters::<hi::Hidvks2>(None, "HKDVK")?
+                .parameter_devisenkurse;
+            if !params.abrechnungswaehrung_euro_erlaubt || settlement.as_str() != "EUR" {
+                return Err(Error::Unsupported("HKDVK settlement currency"));
+            }
+            self.currency_pages(
+                |cursor| rate_request(settlement, foreign, cursor),
+                |row: &hi::Hidvk2| {
+                    foreign
+                        .is_none_or(|f| f == row.fremdwaehrung)
+                        .then_some(row.fremdwaehrung)
+                },
+            )
+            .await
+        })
     }
 
     /// Retrieves non-guaranteed rates, denomination options and ordering terms.
     /// Only explicitly advertised euro settlement is supported.
-    pub async fn cash_order_terms(
+    pub fn cash_order_terms(
         &mut self,
         product: CashProduct,
         settlement: CurrencyCode,
         foreign: Option<CurrencyCode>,
-    ) -> Result<Vec<hi::Hisrk2>, Error> {
-        let params = self
-            .cash_parameters::<hi::Hisrks2>(None, "HKSRK")?
-            .parameter_sortenund_reisescheckkonditionen;
-        if !params.abrechnungswaehrung_euro_erlaubt
-            || settlement.as_str() != "EUR"
-            || !params
-                .produktart_sorten_reiseschecks
-                .iter()
-                .any(|kind| kind == product.code())
-        {
-            return Err(Error::Unsupported("HKSRK currency or product"));
-        }
-        self.currency_pages(
-            |cursor| terms_request(product, settlement, foreign, cursor),
-            |row: &hi::Hisrk2| {
-                (product.code() == row.produktart_sorten_reiseschecks
-                    && foreign.is_none_or(|f| f == row.fremdwaehrung))
-                .then_some(row.fremdwaehrung)
-            },
-        )
-        .await
+    ) -> Operation<impl Future<Output = Result<Vec<hi::Hisrk2>, Error>>> {
+        self.steps.clone().run(async move {
+            let params = self
+                .cash_parameters::<hi::Hisrks2>(None, "HKSRK")?
+                .parameter_sortenund_reisescheckkonditionen;
+            if !params.abrechnungswaehrung_euro_erlaubt
+                || settlement.as_str() != "EUR"
+                || !params
+                    .produktart_sorten_reiseschecks
+                    .iter()
+                    .any(|kind| kind == product.code())
+            {
+                return Err(Error::Unsupported("HKSRK currency or product"));
+            }
+            self.currency_pages(
+                |cursor| terms_request(product, settlement, foreign, cursor),
+                |row: &hi::Hisrk2| {
+                    (product.code() == row.produktart_sorten_reiseschecks
+                        && foreign.is_none_or(|f| f == row.fremdwaehrung))
+                    .then_some(row.fremdwaehrung)
+                },
+            )
+            .await
+        })
     }
 
     /// Orders one mixed-denomination amount for collection at the home branch.
@@ -92,51 +96,53 @@ impl<T: Transport> Client<T> {
     /// Supply the bank's sale condition version selected from [`Self::cash_order_terms`].
     /// The version and lot size are rechecked before submitting once. Acceptance
     /// does not guarantee fulfillment. Do not retry an uncertain order.
-    pub async fn order_cash_or_travellers_cheques(
+    pub fn order_cash_or_travellers_cheques(
         &mut self,
         account: &AccountId,
         product: CashProduct,
         amount: Amount,
         condition_version: &str,
-    ) -> Result<(), Error> {
-        let p = self
-            .cash_parameters::<hi::Hisrbs2>(Some(account), "HKSRB")?
-            .parameter_sortenund_reisescheckbestellung;
-        if !p.bestellkonditionen_benoetigt
-            && !p
-                .erlaubte_bestellung
-                .iter()
-                .any(|entry| entry.split_once(';') == Some((product.code(), "1")))
-        {
-            return Err(Error::Unsupported("HKSRB branch pickup"));
-        }
-        let row = self.capabilities().account(account)?;
-        if row.limit.is_some()
-            || row
-                .permissions
-                .iter()
-                .any(|p| p.transaction == "HKSRB" && p.limit.is_some())
-        {
-            return Err(Error::Unsupported("HKSRB currency-converted order limit"));
-        }
-        let national = row
-            .account
-            .clone()
-            .ok_or(Error::Unsupported("HKSRB domestic account"))?;
-        let settlement = row
-            .currency
-            .ok_or(Error::Unsupported("HKSRB settlement currency"))?;
-        let terms = self
-            .cash_order_terms(product, settlement, Some(amount.currency))
-            .await?;
-        let [term] = terms.as_slice() else {
-            return Err(Error::Unsupported("HKSRB missing terms"));
-        };
-        let request = pickup_order(national, product, amount, condition_version, term).ok_or(
-            Error::Unsupported("HKSRB amount or sale condition not offered"),
-        )?;
-        let response = self.exchange(request).await?;
-        feedback_only(&response)
+    ) -> Operation<impl Future<Output = Result<(), Error>>> {
+        self.steps.clone().run(async move {
+            let p = self
+                .cash_parameters::<hi::Hisrbs2>(Some(account), "HKSRB")?
+                .parameter_sortenund_reisescheckbestellung;
+            if !p.bestellkonditionen_benoetigt
+                && !p
+                    .erlaubte_bestellung
+                    .iter()
+                    .any(|entry| entry.split_once(';') == Some((product.code(), "1")))
+            {
+                return Err(Error::Unsupported("HKSRB branch pickup"));
+            }
+            let row = self.capabilities().account(account)?;
+            if row.limit.is_some()
+                || row
+                    .permissions
+                    .iter()
+                    .any(|p| p.transaction == "HKSRB" && p.limit.is_some())
+            {
+                return Err(Error::Unsupported("HKSRB currency-converted order limit"));
+            }
+            let national = row
+                .account
+                .clone()
+                .ok_or(Error::Unsupported("HKSRB domestic account"))?;
+            let settlement = row
+                .currency
+                .ok_or(Error::Unsupported("HKSRB settlement currency"))?;
+            let terms = self
+                .cash_order_terms(product, settlement, Some(amount.currency))
+                .await?;
+            let [term] = terms.as_slice() else {
+                return Err(Error::Unsupported("HKSRB missing terms"));
+            };
+            let request = pickup_order(national, product, amount, condition_version, term).ok_or(
+                Error::Unsupported("HKSRB amount or sale condition not offered"),
+            )?;
+            let response = self.exchange(request).await?;
+            feedback_only(&response)
+        })
     }
 
     /// Collects each requested currency exactly once across all reply pages.

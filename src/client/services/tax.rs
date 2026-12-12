@@ -6,7 +6,7 @@ use jiff::civil::Date;
 
 use super::{check_accepted, check_unpaged, next_page, single_record, status_only};
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments},
     field::{Amount, BankId},
     segments::{hi, hk},
@@ -222,151 +222,160 @@ fn records(response: &ResponseSegments, version: u16) -> Result<Vec<TaxExemption
 
 impl<T: Transport> Client<T> {
     /// Retrieves all matching exemption records, following referenced cursors.
-    pub async fn tax_exemption_details(
+    pub fn tax_exemption_details(
         &mut self,
         mut query: TaxExemptionQuery,
-    ) -> Result<Vec<TaxExemptionRecord>, Error> {
-        if query.years.len() > 9 || query.years.iter().any(|year| !(1000..=9999).contains(year)) {
-            return Err(Error::Protocol(
-                "expected at most nine four-digit exemption years",
-            ));
-        }
-        let supported: &[u16] = if query.needs_v4() { &[4] } else { &[2, 3, 4] };
-        let caps = self.capabilities();
-        let (version, account) = if let Some(id) = query.account {
-            let version = caps.negotiate(&id, "HKFRD", "HIFRDS", supported)?;
-            let acct = caps
-                .account(&id)?
-                .account
-                .as_ref()
-                .ok_or(Error::Unsupported("missing national tax account number"))?;
-            if query.bank.as_ref().is_some_and(|bank| bank != &acct.bank) {
-                return Err(Error::Protocol("exemption account is at a different bank"));
+    ) -> Operation<impl Future<Output = Result<Vec<TaxExemptionRecord>, Error>>> {
+        self.steps.clone().run(async move {
+            if query.years.len() > 9 || query.years.iter().any(|year| !(1000..=9999).contains(year))
+            {
+                return Err(Error::Protocol(
+                    "expected at most nine four-digit exemption years",
+                ));
             }
-            query.bank = Some(acct.bank.clone());
-            (version, Some(acct.number.clone()))
-        } else {
-            caps.check_general("HKFRD")?;
-            (self.version("HKFRD", supported)?, None)
-        };
-        let params = caps
-            .parameter("HIFRDS", version)
-            .ok_or(Error::Unsupported("HKFRD"))?;
-        let years = query.years.iter().copied().map(u64::from).collect();
-        let reply = match version {
-            2 => {
-                self.exchange(hk::Hkfrd2 {
-                    kreditinstitutskennung: query.bank,
-                    konto_depotnummer: account,
-                    jahr_der_gueltigkeit: years,
-                })
-                .await?
-            }
-            3 => {
-                let params: hi::Hifrds3 = params.decode_as().map_err(Error::Decode)?;
-                if account.is_some()
-                    && !params
-                        .parameter_freistellungsdaten
-                        .konto_depotnummer_erlaubt
-                {
-                    return Err(Error::Unsupported("account-specific exemption inquiry"));
+            let supported: &[u16] = if query.needs_v4() { &[4] } else { &[2, 3, 4] };
+            let caps = self.capabilities();
+            let (version, account) = if let Some(id) = query.account {
+                let version = caps.negotiate(&id, "HKFRD", "HIFRDS", supported)?;
+                let acct = caps
+                    .account(&id)?
+                    .account
+                    .as_ref()
+                    .ok_or(Error::Unsupported("missing national tax account number"))?;
+                if query.bank.as_ref().is_some_and(|bank| bank != &acct.bank) {
+                    return Err(Error::Protocol("exemption account is at a different bank"));
                 }
-                self.exchange(hk::Hkfrd3 {
-                    kreditinstitutskennung: query.bank,
-                    konto_depotnummer: account,
-                    jahr_der_gueltigkeit: years,
-                })
-                .await?
-            }
-            4 => {
-                if !query.permitted_v4(&params.decode_as().map_err(Error::Decode)?) {
-                    return Err(Error::Unsupported("exemption inquiry selection"));
+                query.bank = Some(acct.bank.clone());
+                (version, Some(acct.number.clone()))
+            } else {
+                caps.check_general("HKFRD")?;
+                (self.version("HKFRD", supported)?, None)
+            };
+            let params = caps
+                .parameter("HIFRDS", version)
+                .ok_or(Error::Unsupported("HKFRD"))?;
+            let years = query.years.iter().copied().map(u64::from).collect();
+            let reply = match version {
+                2 => {
+                    self.exchange(hk::Hkfrd2 {
+                        kreditinstitutskennung: query.bank,
+                        konto_depotnummer: account,
+                        jahr_der_gueltigkeit: years,
+                    })
+                    .await?
                 }
-                let mut all = Vec::new();
-                let mut cursor = None;
-                let mut seen = HashSet::new();
-                loop {
-                    let reply = self.exchange(query.page(account.clone(), cursor)).await?;
-                    all.extend(records(&reply, version)?);
-                    cursor = next_page(&reply, &mut seen)?;
-                    if cursor.is_none() {
-                        return Ok(all);
+                3 => {
+                    let params: hi::Hifrds3 = params.decode_as().map_err(Error::Decode)?;
+                    if account.is_some()
+                        && !params
+                            .parameter_freistellungsdaten
+                            .konto_depotnummer_erlaubt
+                    {
+                        return Err(Error::Unsupported("account-specific exemption inquiry"));
+                    }
+                    self.exchange(hk::Hkfrd3 {
+                        kreditinstitutskennung: query.bank,
+                        konto_depotnummer: account,
+                        jahr_der_gueltigkeit: years,
+                    })
+                    .await?
+                }
+                4 => {
+                    if !query.permitted_v4(&params.decode_as().map_err(Error::Decode)?) {
+                        return Err(Error::Unsupported("exemption inquiry selection"));
+                    }
+                    let mut all = Vec::new();
+                    let mut cursor = None;
+                    let mut seen = HashSet::new();
+                    loop {
+                        let reply = self.exchange(query.page(account.clone(), cursor)).await?;
+                        all.extend(records(&reply, version)?);
+                        cursor = next_page(&reply, &mut seen)?;
+                        if cursor.is_none() {
+                            return Ok(all);
+                        }
                     }
                 }
-            }
-            _ => return Err(Error::Unsupported("HKFRD")),
-        };
-        check_unpaged(&reply)?;
-        records(&reply, version)
+                _ => return Err(Error::Unsupported("HKFRD")),
+            };
+            check_unpaged(&reply)?;
+            records(&reply, version)
+        })
     }
 
     /// Submits a new exemption once and retains the bank's assigned identifier.
     ///
     /// If confirmation is lost or invalid, query the current orders before
     /// considering another submission.
-    pub async fn create_tax_exemption(
+    pub fn create_tax_exemption(
         &mut self,
         order: NewTaxExemption,
-    ) -> Result<hi::Hifra1, Error> {
-        self.capabilities().check_general("HKFRA")?;
-        self.version("HKFRA", &[1])?;
-        let reply = self.exchange(order.into_request()?).await?;
-        if !reply.codes.is_empty() {
-            check_accepted(&reply)?;
-        }
-        single_record(&reply)
+    ) -> Operation<impl Future<Output = Result<hi::Hifra1, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities().check_general("HKFRA")?;
+            self.version("HKFRA", &[1])?;
+            let reply = self.exchange(order.into_request()?).await?;
+            if !reply.codes.is_empty() {
+                check_accepted(&reply)?;
+            }
+            single_record(&reply)
+        })
     }
 
     /// Amends the identified order once; obtain its current details first.
-    pub async fn amend_tax_exemption(
+    pub fn amend_tax_exemption(
         &mut self,
         order: ExistingTaxExemption,
         terms: TaxExemptionAmendment,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.capabilities().check_general("HKFRN")?;
-        self.version("HKFRN", &[1])?;
-        dates(terms.from, terms.until)?;
-        let (status, consent) = order.assessment.fields();
-        let reply = self
-            .exchange(hk::Hkfrn1 {
-                kreditinstitutskennung: order.bank,
-                auftragsidentifikation: order.order_id,
-                gueltig_ab: terms.from,
-                gueltig_bis: terms.until,
-                freistellungsbetrag: terms.allowance,
-                einreichungsdatum: order.submitted,
-                familienstand_freistellungsauftrag: status,
-                einverstaendnis_des_partners: consent,
-            })
-            .await?;
-        status_only(&reply)?;
-        Ok(reply.codes)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities().check_general("HKFRN")?;
+            self.version("HKFRN", &[1])?;
+            dates(terms.from, terms.until)?;
+            let (status, consent) = order.assessment.fields();
+            let reply = self
+                .exchange(hk::Hkfrn1 {
+                    kreditinstitutskennung: order.bank,
+                    auftragsidentifikation: order.order_id,
+                    gueltig_ab: terms.from,
+                    gueltig_bis: terms.until,
+                    freistellungsbetrag: terms.allowance,
+                    einreichungsdatum: order.submitted,
+                    familienstand_freistellungsauftrag: status,
+                    einverstaendnis_des_partners: consent,
+                })
+                .await?;
+            status_only(&reply)?;
+            Ok(reply.codes)
+        })
     }
 
     /// Deletes the identified order once using its current terms.
-    pub async fn delete_tax_exemption(
+    pub fn delete_tax_exemption(
         &mut self,
         order: ExistingTaxExemption,
         terms: TaxExemptionDeletion,
-    ) -> Result<Vec<ResponseCode>, Error> {
-        self.capabilities().check_general("HKFRL")?;
-        self.version("HKFRL", &[1])?;
-        dates(Some(terms.from), terms.until)?;
-        let (status, consent) = order.assessment.fields();
-        let reply = self
-            .exchange(hk::Hkfrl1 {
-                kreditinstitutskennung: order.bank,
-                auftragsidentifikation: order.order_id,
-                gueltig_ab: terms.from,
-                gueltig_bis: terms.until,
-                freistellungsbetrag: terms.allowance,
-                einreichungsdatum: order.submitted,
-                familienstand_freistellungsauftrag: status,
-                einverstaendnis_des_partners: consent,
-            })
-            .await?;
-        status_only(&reply)?;
-        Ok(reply.codes)
+    ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
+        self.steps.clone().run(async move {
+            self.capabilities().check_general("HKFRL")?;
+            self.version("HKFRL", &[1])?;
+            dates(Some(terms.from), terms.until)?;
+            let (status, consent) = order.assessment.fields();
+            let reply = self
+                .exchange(hk::Hkfrl1 {
+                    kreditinstitutskennung: order.bank,
+                    auftragsidentifikation: order.order_id,
+                    gueltig_ab: terms.from,
+                    gueltig_bis: terms.until,
+                    freistellungsbetrag: terms.allowance,
+                    einreichungsdatum: order.submitted,
+                    familienstand_freistellungsauftrag: status,
+                    einverstaendnis_des_partners: consent,
+                })
+                .await?;
+            status_only(&reply)?;
+            Ok(reply.codes)
+        })
     }
 }
 
