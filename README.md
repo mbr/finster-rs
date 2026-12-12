@@ -14,7 +14,7 @@ pin = "your-pin"
 # tan_medium = "exact registered device name"
 ```
 
-Run `finster personal.toml sync` once. Paste the `system_id = "..."` it prints into `personal.toml`; don't redirect output over the file. Then run:
+Run `finster personal.toml sync` once. Paste the `system_id = "..."` it prints into `personal.toml`. Then run:
 
 ```sh
 finster personal.toml accounts
