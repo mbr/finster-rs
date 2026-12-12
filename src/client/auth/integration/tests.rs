@@ -53,6 +53,16 @@ fn automatic_binding_needs_permission_and_supported_parameters() {
     ));
 }
 
+/// An order correction requiring a TAN, with a bank-assigned reference.
+const CORRECTION: &str = concat!(
+    "HIRMG:2:2+0010::OK+3060::Warnings'",
+    "HIRMS:3:2:3+0030::Authorization required+3030::Amount corrected'",
+    "HITAN:4:7:4+4++bank?+1+Check amount'"
+);
+
+/// The cancellation acknowledgment refers to the standalone `HKTAN`.
+const CANCELLED: &str = "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0031::Cancelled'HITAN:4:7:3+2++bank?+1'";
+
 /// Counts messages and verifies that the TAN is only in the second trailer.
 #[derive(Default)]
 struct Peer {
@@ -60,6 +70,10 @@ struct Peer {
     sent: AtomicUsize,
     /// Whether approval happens on a separate device.
     decoupled: bool,
+    /// Overrides the ordinary payment challenge.
+    initial: Option<String>,
+    /// When present, expect cancellation rather than approval.
+    cancellation: Option<String>,
 }
 
 impl Transport for Peer {
@@ -68,17 +82,23 @@ impl Transport for Peer {
         tokio::task::yield_now().await;
         let n = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
         let outer = parse_message(wire).expect("message");
-        let signed = parse_message(outer[2].de(0, 0).expect("container")).expect("signed payload");
+        let payload = outer[2].de(0, 0).expect("container");
+        let signed = parse_message(payload).expect("signed payload");
         let [signature, jobs @ .., trailer] = signed.as_slice() else {
             panic!("malformed signed message")
         };
         assert_eq!(signature.de(1, 0), Some(&b"900"[..]));
         let body = match (n, jobs) {
             (1, [transfer, hktan]) => {
-                assert_eq!((transfer.seg_type(), hktan.seg_type()), ("HKCCS", "HKTAN"));
-                assert_eq!(hktan.de(0, 0), Some(&b"4"[..]));
+                assert_eq!((transfer.seg_type(), transfer.seg_num()), ("HKCCS", 3));
+                assert_eq!(
+                    *hktan,
+                    parse_message(b"HKTAN:4:7+4+HKCCS'").expect("start")[0]
+                );
                 assert_eq!(trailer.de(2, 1), None);
-                if self.decoupled {
+                if let Some(initial) = &self.initial {
+                    initial.as_str()
+                } else if self.decoupled {
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3955::Approve in app'HITAN:4:7:4+4++ref+Check amount'"
                 } else {
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0030::Authorization required'HITAN:4:7:4+4++ref+Check amount'"
@@ -95,15 +115,31 @@ impl Transport for Peer {
                 }
             }
             (2, [hktan]) => {
-                assert_eq!(hktan.seg_type(), "HKTAN");
-                assert_eq!(hktan.de(0, 0), Some(&b"2"[..]));
-                assert_eq!(trailer.de(2, 1), Some(&b"123456"[..]));
-                "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+2++ref'"
+                if let Some(reply) = &self.cancellation {
+                    let control =
+                        std::str::from_utf8(signature.de(2, 0).expect("control reference"))
+                            .expect("ASCII");
+                    let expected =
+                        format!("HKTAN:3:7+2++++bank?+1+N+J'HNSHA:4:2+{control}++test:654321'");
+                    assert!(payload.ends_with(expected.as_bytes()));
+                    reply.as_str()
+                } else {
+                    assert_eq!(hktan.seg_type(), "HKTAN");
+                    assert_eq!(hktan.de(0, 0), Some(&b"2"[..]));
+                    assert_eq!(trailer.de(2, 1), Some(&b"123456"[..]));
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+2++ref'"
+                }
+            }
+            (3, [end]) if self.cancellation.is_some() => {
+                assert_eq!(end.seg_type(), "HKEND");
+                assert_eq!(trailer.de(2, 1), None);
+                "HIRMG:2:2+0100::Closed'"
             }
             _ => panic!("unexpected order or replay"),
         };
+        let end = parse_message(body.as_bytes()).expect("bank reply").len() + 2;
         let tail = format!(
-            "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:2+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:5:1+{n}'",
+            "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:2+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{end}:1+{n}'",
             body.len()
         );
         Ok(format!("HNHBK:1:3+{:012}{tail}", 22 + tail.len()).into_bytes())
@@ -112,12 +148,39 @@ impl Transport for Peer {
 
 /// Opens a synthetic business dialog with either interactive or app approval.
 fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
-    let decoupled = app.is_some();
+    let parameters = if let Some(delays) = app {
+        PARAMETERS.replace(
+            "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+            &format!("APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:{delays}'"),
+        )
+    } else {
+        PARAMETERS.to_owned()
+    };
+    let peer = Peer {
+        decoupled: app.is_some(),
+        ..Default::default()
+    };
+    configured(peer, &parameters, timeout)
+}
+
+/// Advertises cancellation for the selected method and scripts both replies.
+fn cancellable() -> Client<Peer> {
+    let peer = Peer {
+        initial: Some(CORRECTION.into()),
+        cancellation: Some(CANCELLED.into()),
+        ..Default::default()
+    };
+    configured(
+        peer,
+        &PARAMETERS.replace(":4:N:0:0:", ":4:J:0:0:"),
+        Duration::from_secs(5),
+    )
+}
+
+/// Binds the scripted bank's advertised method to an active dialog.
+fn configured(peer: Peer, parameters: &str, timeout: Duration) -> Client<Peer> {
     let mut client = Client::new(
-        Peer {
-            decoupled,
-            ..Default::default()
-        },
+        peer,
         DialogConfig {
             user_id: "12345".into(),
             bank_code: "10020030".into(),
@@ -132,14 +195,6 @@ fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
                 .with_poll_timeout(timeout),
         )
         .expect("new client");
-    let parameters = if let Some(delays) = app {
-        PARAMETERS.replace(
-            "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
-            &format!("APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:{delays}'"),
-        )
-    } else {
-        PARAMETERS.to_owned()
-    };
     client.capabilities =
         Capabilities::from_init(&parse_message(parameters.as_bytes()).expect("parameters"))
             .expect("capabilities");
@@ -188,13 +243,177 @@ async fn payment_is_sent_once_and_only_terminal_business_feedback_is_returned() 
             assert_eq!(receipt.codes[0].message.code(), "0020");
             assert!(client.ensure_active().is_ok());
         } else {
-            step.cancel();
-            assert!(client.ensure_active().is_err());
+            drop(step);
+            assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
         }
         assert_eq!(
             client.transport.sent.load(Ordering::Relaxed),
             if approve { 2 } else { 1 }
         );
+    }
+}
+
+/// Checks the next business operation fails before it reaches the transport.
+async fn assert_poisoned(client: &mut Client<Peer>, sent: usize) {
+    assert!(matches!(payment(client).await, Err(Error::Poisoned)));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), sent);
+}
+
+/// The correction can only be cancelled, and confirmation frees the dialog.
+#[tokio::test]
+async fn corrected_payment_is_cancelled_once_with_the_bank_reference() {
+    for code in ["3030", "3020"] {
+        let mut client = cancellable();
+        client.transport.initial = Some(CORRECTION.replace("3030", code));
+        let Step::CancelWithTan(step) = payment(&mut client).start().await.expect("correction")
+        else {
+            panic!("expected cancellation for {code}");
+        };
+        assert_eq!(
+            step.details().challenge.as_ref().expect("text").reveal(),
+            "Check amount"
+        );
+        assert_eq!(
+            step.details()
+                .order_reference
+                .as_ref()
+                .expect("reference")
+                .reveal(),
+            "bank+1"
+        );
+        let [warning] = step.warnings() else {
+            panic!("expected only the order correction");
+        };
+        assert_eq!(warning.message.code(), code);
+        assert_eq!(warning.message.text(), Some("Amount corrected"));
+        step.cancel(Secret::new("654321".into()))
+            .await
+            .expect("confirmed cancellation");
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
+        client.close().await.expect("reusable dialog");
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
+    }
+}
+
+/// Permission alone does not turn an ordinary challenge into cancellation.
+#[tokio::test]
+async fn ordinary_payment_still_requests_approval_when_cancellation_is_allowed() {
+    let mut client = cancellable();
+    client.transport.initial = None;
+    let Step::EnterTan(step) = payment(&mut client).start().await.expect("payment") else {
+        panic!("expected ordinary TAN approval");
+    };
+    drop(step);
+    assert_poisoned(&mut client, 1).await;
+}
+
+/// The `HKCCS` and `HKTAN` references are both valid but not interchangeable.
+#[tokio::test]
+async fn cancellation_cannot_combine_feedback_from_different_segments() {
+    for (order, tan) in [("0030", "3030"), ("0030", "3020"), ("3030", "0030")] {
+        let mut client = cancellable();
+        client.transport.initial = Some(format!(
+            "HIRMG:2:2+0010::OK'HIRMS:3:2:3+{order}::Order'HIRMS:4:2:4+{tan}::TAN'HITAN:5:7:4+4++bank?+1+Check amount'"
+        ));
+        assert!(
+            payment(&mut client).start().await.is_err(),
+            "HKCCS {order}, HKTAN {tan}"
+        );
+        assert_poisoned(&mut client, 1).await;
+    }
+}
+
+/// Both codes must belong to the order and match a permitted challenge.
+#[tokio::test]
+async fn cancellation_requires_permission_and_unambiguous_order_feedback() {
+    let mut denied = ready(None, Duration::from_secs(5));
+    denied.transport.initial = Some(CORRECTION.into());
+    assert!(payment(&mut denied).start().await.is_err());
+    assert_poisoned(&mut denied, 1).await;
+
+    for initial in [
+        CORRECTION.replace("+0030::Authorization required", ""),
+        CORRECTION
+            .replace("+3030::Amount corrected", "")
+            .replace("0010::OK", "3030::Corrected"),
+        CORRECTION
+            .replace("0030::Authorization required+", "")
+            .replace("0010::OK", "0030::Authorize"),
+        CORRECTION.replace("0010::OK", "0020::Executed"),
+        CORRECTION.replace("+3030::", "+0010::OK+3030::"),
+        CORRECTION.replace("+3030::", "+3040::More+3030::"),
+        CORRECTION.replace("HITAN:4:7:4", "HITAN:4:7:3"),
+        CORRECTION.replace("+4++bank", "+2++bank"),
+        CORRECTION.replace("bank?+1", "noref"),
+        CORRECTION.replace("Check amount", "nochallenge"),
+    ] {
+        let mut client = cancellable();
+        client.transport.initial = Some(initial.clone());
+        assert!(payment(&mut client).start().await.is_err(), "{initial}");
+        assert_poisoned(&mut client, 1).await;
+    }
+}
+
+/// Neither generic success nor an uncorrelated cancellation releases the client.
+#[tokio::test]
+async fn cancellation_needs_a_matching_terminal_acknowledgment() {
+    for reply in [
+        CANCELLED.replace("0031", "0020"),
+        "HIRMG:2:2+0031::Cancelled'HITAN:3:7:3+2++bank?+1'".into(),
+        CANCELLED.replace("HIRMS:3:2:3", "HIRMS:3:2:4"),
+        CANCELLED.replace("0031::Cancelled", "0031::Cancelled+0020::Executed"),
+        CANCELLED.replace("0010::OK", "0010::OK+0030::Authorize"),
+        CANCELLED.replace("HITAN:4:7:3+2++bank?+1'", ""),
+        CANCELLED.replace("HITAN:4:7:3", "HITAN:4:7:4"),
+        format!("{CANCELLED}HITAN:5:7:3+2++bank?+1'"),
+        CANCELLED.replace("+2++bank?+1", "+4++bank?+1+Check again"),
+        CANCELLED.replace("+2++bank?+1", "+2"),
+        CANCELLED.replace("bank?+1", "other"),
+        CANCELLED.replace("bank?+1", "bank?+1+Check again"),
+    ] {
+        let mut client = cancellable();
+        client.transport.cancellation = Some(reply.clone());
+        let Step::CancelWithTan(step) = payment(&mut client).start().await.expect("correction")
+        else {
+            panic!("expected cancellation");
+        };
+        assert!(
+            step.cancel(Secret::new("654321".into())).await.is_err(),
+            "{reply}"
+        );
+        assert_poisoned(&mut client, 2).await;
+    }
+}
+
+/// A malformed TAN fails before the bank receives a cancellation request.
+#[tokio::test]
+async fn cancellation_validates_the_advertised_tan_format() {
+    let mut client = cancellable();
+    let Step::CancelWithTan(step) = payment(&mut client).start().await.expect("correction") else {
+        panic!("expected cancellation");
+    };
+    assert!(matches!(
+        step.cancel(Secret::new("12x".into())).await,
+        Err(Error::Authorization(AuthError::InvalidTan))
+    ));
+    assert_poisoned(&mut client, 1).await;
+}
+
+/// Dropping the decision or its unpolled answer cannot send or unlock anything.
+#[tokio::test]
+async fn abandoning_cancellation_poisons_the_client_without_sending() {
+    for answer in [false, true] {
+        let mut client = cancellable();
+        let Step::CancelWithTan(step) = payment(&mut client).start().await.expect("correction")
+        else {
+            panic!("expected cancellation");
+        };
+        if answer {
+            drop(step.cancel(Secret::new("654321".into())));
+        } else {
+            drop(step);
+        }
+        assert_poisoned(&mut client, 1).await;
     }
 }
 

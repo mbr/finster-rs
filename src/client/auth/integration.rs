@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sec::Secret;
 
-use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
+use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged, reply::Reply};
 use crate::{
     client::{
         Client, Error,
@@ -231,9 +231,7 @@ pub(super) fn select(caps: &Capabilities, function: u16) -> Result<(u16, Method)
 impl<T: Transport> Client<T> {
     /// Sets authorization before the dialog's first signature is sent.
     pub fn set_authorization(&mut self, auth: Authorization) -> Result<(), Error> {
-        if self.state != State::New {
-            return Err(Error::State);
-        }
+        self.steps.state().require(State::New)?;
         self.auth = auth;
         Ok(())
     }
@@ -260,12 +258,18 @@ impl<T: Transport> Client<T> {
     /// Answers one challenge with a continuation, never the original order.
     async fn continue_order(
         &mut self,
-        pending: Pending,
+        mut pending: Pending,
         tan: Option<Secret<String>>,
         function: &str,
         order: u16,
     ) -> Result<(AuthFlow, u16, Responses), Error> {
         let delay = pending.delay();
+        let cancellation = !pending.corrections().is_empty();
+        let challenge = if cancellation {
+            pending.details.challenge.take()
+        } else {
+            None
+        };
         let mut next = MessageBuilder::new();
         let (resumed, n, credential) = pending.resume(&mut next, tan)?;
         if !delay.is_zero() {
@@ -279,6 +283,19 @@ impl<T: Transport> Client<T> {
                 &[order, n],
             )
             .await?;
+        if cancellation {
+            Reply::check_cancellation(
+                reply.raw(),
+                &resumed,
+                order,
+                n,
+                challenge.as_ref().map(|s| s.reveal().as_str()),
+            )?;
+            self.activate();
+            // Stop the suspended business call before any result handling,
+            // pagination, or subsequent orders. Only cancel() consumes this.
+            return Err(Error::OrderCancelled);
+        }
         Ok((resumed, n, reply))
     }
 

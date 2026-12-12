@@ -26,7 +26,7 @@ use crate::{
             order_reads::OrderState,
             records,
         },
-        operation::Operation,
+        operation::{Guard, Operation},
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -141,8 +141,10 @@ pub struct BuyReceipt<'a, T: Transport> {
 }
 
 /// Single-use confirmation bound to the original order and account snapshot.
-#[must_use = "review the purchase or cancel it locally"]
+#[must_use = "dropping a pending review poisons the client"]
 pub struct BuyConfirmation<'a, T: Transport> {
+    /// Reserves the original dialog until the review finishes.
+    guard: Guard,
     /// Original dialog awaiting the customer's review.
     client: &'a mut Client<T>,
     /// Frozen original order with the unmodified MT payload.
@@ -617,16 +619,13 @@ impl<T: Transport> Client<T> {
 }
 
 impl<'a, T: Transport> BuyConfirmation<'a, T> {
-    /// Stops locally without sending another message.
-    pub fn cancel(self) {}
-
     /// Sends the unchanged instruction once after explicit customer review.
     /// Never call this merely because transport failed or a reply was partial.
     pub fn confirm_after_review(
         self,
         acknowledged: &[NoticeVersion],
     ) -> Operation<impl Future<Output = Result<BuyReceipt<'a, T>, Error>>> {
-        self.client.steps.clone().run(async move {
+        self.guard.resume(async move {
             if !self.required.iter().all(|n| acknowledged.contains(n)) {
                 return Err(Error::Protocol(
                     "confirmation missing updated notice revisions",
@@ -740,7 +739,6 @@ impl Prepared {
         let rows = buy_records(&result, &self.kind, self.version, rules.base64)?;
         let confirmation = match rows.as_slice() {
             [r] if can_confirm(r, &result.codes) => Some(BuyConfirmation {
-                client,
                 required: if rules.notices {
                     let updated: Vec<_> = r.notices.iter().map(|n| n.revision.clone()).collect();
                     check_revisions(&updated)?;
@@ -753,6 +751,8 @@ impl Prepared {
                 } else {
                     Vec::new()
                 },
+                guard: client.steps.suspend(),
+                client,
                 order: self,
                 references: (r.instruction.clone(), r.number.clone()),
             }),

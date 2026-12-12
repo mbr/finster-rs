@@ -1,6 +1,9 @@
 //! Confirmation and receipt continuations for immediately preceding bank replies.
 
-use super::{Client, Error, operation::Operation, session::State};
+use super::{
+    Client, Error,
+    operation::{Guard, Operation},
+};
 use crate::{
     dialog::request::{ResponseSegments, Severity},
     field::schema::codes::CustomerDecision,
@@ -67,8 +70,8 @@ impl<T: Transport> Client<T> {
         code: Option<Vec<u8>>,
         reference: Option<String>,
     ) -> Declaration<'_, T> {
-        self.state = State::Poisoned;
         Declaration {
+            guard: self.steps.suspend(),
             client: self,
             code,
             reference,
@@ -78,6 +81,8 @@ impl<T: Transport> Client<T> {
 
 /// The sole continuation that can reactivate a dialog awaiting HKWEK.
 pub(super) struct Declaration<'a, T: Transport> {
+    /// Keeps the dialog reserved until a decision is submitted.
+    guard: Guard,
     /// Original dialog, disabled if the declaration is abandoned.
     client: &'a mut Client<T>,
     /// Bank evidence to send instead of the text, when supplied.
@@ -94,14 +99,9 @@ impl<T: Transport> Declaration<'_, T> {
         decision: CustomerDecision,
         receipt: R,
     ) -> Operation<impl Future<Output = Result<R, Error>>> {
-        self.client.steps.clone().run(async move {
+        self.guard.resume(async move {
             let request = declaration(text, self.code, self.reference, decision);
-            self.client.activate();
-            self.client
-                .exchange(request)
-                .await
-                .and_then(|reply| status_only(&reply))
-                .inspect_err(|_| self.client.state = State::Poisoned)?;
+            status_only(&self.client.exchange(request).await?)?;
             Ok(receipt)
         })
     }

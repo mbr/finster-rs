@@ -89,6 +89,12 @@ pub(crate) async fn run<R, F: Future<Output = Result<R, ClientError>>>(
         step = match step {
             Step::Complete(result) => return Ok(result),
             Step::EnterTan(_) => return Err(TAN.into()),
+            Step::CancelWithTan(_) => {
+                return Err(AuthError::Unsupported(
+                    "bank corrected the order; cancellation requires a TAN",
+                )
+                .into());
+            }
             Step::ConfirmOnDevice(approval) => {
                 automatic(approval.manual(), approval.details())?;
                 approval.poll().await?

@@ -11,6 +11,7 @@ use super::{
         integration::medium::{Inventory, MediumDiscovery},
     },
     capabilities::Capabilities,
+    operation::Guard,
     session::State,
 };
 use crate::{
@@ -42,8 +43,10 @@ impl<T: Transport> fmt::Debug for LoginStep<'_, T> {
 }
 
 /// Holds the device names returned by this login's inventory request.
-#[must_use = "select a device or cancel login"]
+#[must_use = "dropping a device selection poisons the client"]
 pub struct ChooseDevice<'a, T: Transport> {
+    /// Retained until selection or abandonment.
+    guard: Guard,
     /// Suspended initialization.
     driver: Driver<'a, T>,
     /// Validated inventory and closed dialog ID.
@@ -58,19 +61,22 @@ impl<'a, T: Transport> ChooseDevice<'a, T> {
 
     /// Continues identification using the device at the given zero-based index.
     pub async fn select(self, index: usize) -> Result<LoginStep<'a, T>, Error> {
-        let mut driver = self.driver;
-        let id = self.inventory.select(index, &mut driver.client.auth)?;
-        let reply = driver.identify(Some(id)).await?;
-        driver.drive(Some(reply)).await
+        self.guard
+            .watch(async move {
+                let mut driver = self.driver;
+                let id = self.inventory.select(index, &mut driver.client.auth)?;
+                let reply = driver.identify(Some(id)).await?;
+                driver.drive(Some(reply)).await
+            })
+            .await
     }
-
-    /// Abandons login locally without sending another message.
-    pub fn cancel(self) {}
 }
 
 /// Holds a bound challenge requiring a TAN in the next signature trailer.
-#[must_use = "submit a TAN or cancel login"]
+#[must_use = "dropping a TAN request poisons the client"]
 pub struct EnterTan<'a, T: Transport> {
+    /// Retained until the TAN exchange finishes.
+    guard: Guard,
     /// Suspended initialization.
     driver: Driver<'a, T>,
     /// Bank challenge and process state.
@@ -85,16 +91,17 @@ impl<'a, T: Transport> EnterTan<'a, T> {
 
     /// Answers this challenge exactly once, without resending identification.
     pub async fn submit(self, tan: Secret<String>) -> Result<LoginStep<'a, T>, Error> {
-        self.driver.answer(self.challenge, Some(tan)).await
+        self.guard
+            .watch(self.driver.answer(self.challenge, Some(tan)))
+            .await
     }
-
-    /// Abandons login locally without sending another message.
-    pub fn cancel(self) {}
 }
 
 /// Holds a bound challenge awaiting approval on a separate channel.
-#[must_use = "poll for approval or cancel login"]
+#[must_use = "dropping a pending approval poisons the client"]
 pub struct ConfirmOnDevice<'a, T: Transport> {
+    /// Retained until the status exchange finishes.
+    guard: Guard,
     /// Suspended initialization.
     driver: Driver<'a, T>,
     /// Bank challenge and polling limits.
@@ -120,11 +127,10 @@ impl<'a, T: Transport> ConfirmOnDevice<'a, T> {
     /// Waits the prescribed delay and sends one status request. If [`Self::manual`]
     /// is true, the caller must obtain user confirmation before calling this method.
     pub async fn poll(self) -> Result<LoginStep<'a, T>, Error> {
-        self.driver.answer(self.challenge, None).await
+        self.guard
+            .watch(self.driver.answer(self.challenge, None))
+            .await
     }
-
-    /// Abandons login locally without sending another message.
-    pub fn cancel(self) {}
 }
 
 /// Tracks which initialization is currently being authorized.
@@ -188,6 +194,7 @@ impl<'a, T: Transport> Driver<'a, T> {
                 None => match self.client.discover_medium(&self.req).await? {
                     MediumDiscovery::Choose(inventory) => {
                         return Ok(LoginStep::ChooseDevice(ChooseDevice {
+                            guard: self.client.steps.suspend(),
                             driver: self,
                             inventory,
                         }));
@@ -199,12 +206,14 @@ impl<'a, T: Transport> Driver<'a, T> {
                 LoginReply::Complete(caps) => caps,
                 LoginReply::Challenge(challenge) if challenge.decoupled() => {
                     return Ok(LoginStep::ConfirmOnDevice(ConfirmOnDevice {
+                        guard: self.client.steps.suspend(),
                         driver: self,
                         challenge,
                     }));
                 }
                 LoginReply::Challenge(challenge) => {
                     return Ok(LoginStep::EnterTan(EnterTan {
+                        guard: self.client.steps.suspend(),
                         driver: self,
                         challenge,
                     }));
@@ -239,10 +248,11 @@ impl<T: Transport> Client<T> {
     /// success, copy [`Self::system_id`] for use with a new client; this one
     /// is closed. An ID alone does not confirm that dialog end succeeded.
     pub async fn synchronize_system_id(&mut self) -> Result<(), Error> {
-        if self.state != State::New || self.system_id().is_some() {
+        self.steps.state().require(State::New)?;
+        if self.system_id().is_some() {
             return Err(Error::State);
         }
-        self.state = State::Poisoned;
+        self.steps.set_state(State::Poisoned);
         let reply = self
             .authenticated_identification(&InitRequest::new(), 0, None)
             .await?;
@@ -252,7 +262,7 @@ impl<T: Transport> Client<T> {
             ));
         }
         self.finish_dialog().await?;
-        self.state = State::Closed;
+        self.steps.set_state(State::Closed);
         Ok(())
     }
 
@@ -264,10 +274,8 @@ impl<T: Transport> Client<T> {
     /// Starts login using the supplied product identification. Only [`LoginStep::Ready`]
     /// unlocks the client; cancellation and errors never authorize another login attempt.
     pub async fn login_with(&mut self, req: &InitRequest) -> Result<LoginStep<'_, T>, Error> {
-        if self.state != State::New {
-            return Err(Error::State);
-        }
-        self.state = State::Poisoned;
+        self.steps.state().require(State::New)?;
+        self.steps.set_state(State::Poisoned);
         tracing::debug!("Starting FinTS login");
         let cached = self.dialog.system_id().is_some();
         let reply = if self.auth.needs_permission_probe(cached) {

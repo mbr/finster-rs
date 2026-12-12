@@ -151,7 +151,7 @@ pub struct MailboxConfirmation {
 }
 
 /// Result of selecting mailbox message types.
-#[must_use = "dropping an unanswered review abandons the dialog"]
+#[must_use = "dropping a review disables the client without notifying the bank"]
 pub enum Outcome<'a, T: Transport> {
     /// The bank did not require a declaration.
     Complete(MailboxConfirmation),
@@ -161,8 +161,10 @@ pub enum Outcome<'a, T: Transport> {
 
 /// Single-use declaration for the selection just submitted in this dialog.
 ///
-/// Dropping this review has the same effect as [`Self::cancel`].
-#[must_use = "decide on the terms or cancel the review"]
+/// Dropping this review or the unpolled [`Operation`] returned by
+/// [`Self::decide`] or [`Self::cancel`] sends nothing to the bank.
+/// Further requests fail with [`Error::Poisoned`].
+#[must_use = "await `decide` or `cancel`; dropping a pending review poisons the client"]
 pub struct Pending<'a, T: Transport> {
     /// Declaration bound to this selection.
     declaration: Declaration<'a, T>,
@@ -191,10 +193,14 @@ impl<T: Transport> Pending<'_, T> {
         )
     }
 
-    /// Abandons the dialog locally without sending a declaration.
+    /// Reports [`CustomerDecision::Cancelled`] via `HKWEK` (code `3`).
     ///
-    /// To report [`CustomerDecision::Cancelled`] to the bank, use [`Self::decide`].
-    pub fn cancel(self) {}
+    /// Like [`Self::decide`], this returns the original terms only after the
+    /// bank confirms the declaration. An error disables the client; do not
+    /// resubmit the selection.
+    pub fn cancel(self) -> Operation<impl Future<Output = Result<MailboxConfirmation, Error>>> {
+        self.decide(CustomerDecision::Cancelled)
+    }
 }
 
 impl<T: Transport> Client<T> {
@@ -696,7 +702,7 @@ mod tests {
                         if self.required { "J" } else { "N" }
                     ),
                 ),
-                2 => ("HKPNA:3:1'", "HIRMG:2:2+0010::OK'HIPNA:3:1:3+001:Letters'"),
+                2 | 5 => ("HKPNA:3:1'", "HIRMG:2:2+0010::OK'HIPNA:3:1:3+001:Letters'"),
                 3 => (
                     "HKAPN:3:1+001'",
                     "HIRMG:2:2+0010::OK'HIAPN:3:1:3+Read?+this++ref'",
@@ -706,6 +712,9 @@ mod tests {
             };
             let outer = parse_message(bytes).expect("test envelope");
             let inner = outer[2].de(0, 0).expect("signed payload");
+            if n == 4 {
+                assert_eq!(parse_message(inner).expect("signed declaration").len(), 3);
+            }
             assert!(
                 inner.windows(order.len()).any(|w| w == order.as_bytes()),
                 "unexpected request at {n}"
@@ -750,21 +759,21 @@ mod tests {
 
     /// Sends an explicit cancellation decision with the original text and reference.
     #[tokio::test]
-    async fn declare_mailbox_decision() {
+    async fn cancel_mailbox_selection() {
         let mut client =
             mailbox_client(true, "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded'").await;
         let pending = review(&mut client).await;
         assert_eq!(pending.terms().text, "Read+this");
         assert!(pending.terms().structured);
-        let result = pending
-            .decide(CustomerDecision::Cancelled)
-            .await
-            .expect("declaration");
+        let result = pending.cancel().await.expect("declaration");
         assert_eq!(result.terms.text, "Read+this");
         assert!(result.terms.structured);
         assert_eq!(result.decision, Some(CustomerDecision::Cancelled));
-        assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
-        client.ensure_active().expect("dialog resumed");
+        client
+            .mailbox_message_types()
+            .await
+            .expect("dialog resumed");
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 5);
     }
 
     /// Returns informational terms without a follow-up when none is required.
@@ -787,39 +796,39 @@ mod tests {
     /// Abandoning a review or an unpolled decision never contacts the bank.
     #[tokio::test]
     async fn abandon_mailbox_review_locally() {
-        let mut client = mailbox_client(true, "").await;
-        review(&mut client).await.cancel();
-        assert!(matches!(
-            client.mailbox_message_types().await,
-            Err(Error::State)
-        ));
-        assert_eq!(client.transport.count.load(Ordering::Relaxed), 3);
-
-        let mut client = mailbox_client(true, "").await;
-        drop(review(&mut client).await.decide(CustomerDecision::Accepted));
-        assert!(matches!(
-            client.mailbox_message_types().await,
-            Err(Error::State)
-        ));
-        assert_eq!(client.transport.count.load(Ordering::Relaxed), 3);
+        for decision in [
+            None,
+            Some(CustomerDecision::Accepted),
+            Some(CustomerDecision::Cancelled),
+        ] {
+            let mut client = mailbox_client(true, "").await;
+            let pending = review(&mut client).await;
+            match decision {
+                None => drop(pending),
+                Some(CustomerDecision::Cancelled) => drop(pending.cancel()),
+                Some(decision) => drop(pending.decide(decision)),
+            }
+            assert!(matches!(
+                client.mailbox_message_types().await,
+                Err(Error::Poisoned)
+            ));
+            assert_eq!(client.transport.count.load(Ordering::Relaxed), 3);
+        }
     }
 
     /// A partial reply cannot confirm a declaration, even with a positive code.
     #[tokio::test]
-    async fn unconfirmed_mailbox_decision_is_not_replayed() {
+    async fn unconfirmed_mailbox_cancellation_is_not_replayed() {
         let mut client = mailbox_client(
             true,
             "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded+3040::More:cursor'",
         )
         .await;
-        let result = review(&mut client)
-            .await
-            .decide(CustomerDecision::Cancelled)
-            .await;
+        let result = review(&mut client).await.cancel().await;
         assert!(matches!(result, Err(Error::Protocol(_))));
         assert!(matches!(
             client.mailbox_message_types().await,
-            Err(Error::State)
+            Err(Error::Poisoned)
         ));
         assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
     }

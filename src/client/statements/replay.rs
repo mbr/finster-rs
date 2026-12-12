@@ -12,7 +12,7 @@ use sec::Secret;
 
 use super::enrollment::{Outcome, Pending};
 use crate::{
-    client::{Client, Error, capabilities::AccountId, login::LoginStep},
+    client::{Client, Error, capabilities::AccountId, login::LoginStep, operation::Step},
     dialog::DialogConfig,
     field::schema::codes::CustomerDecision,
     parse_message,
@@ -40,7 +40,7 @@ impl Default for Peer {
             calls: Arc::default(),
             flags: "N:J",
             reply: "HIRMS:3:2:3+0010::OK'HIEKB:4:1:3+Terms ?+ fees+@3@abc+R1'",
-            declaration: b"HKWEK:3:1+2++@3@abc+R1'",
+            declaration: b"HKWEK:3:1+3++@3@abc+R1'",
             feedback: "HIRMS:3:2:3+0010::Entgegengenommen'",
         }
     }
@@ -75,8 +75,12 @@ impl Transport for Peer {
             }
             3 => {
                 let expected = parse_message(self.declaration).expect("expected declaration");
-                assert_eq!(inner[1], expected[0]);
+                assert_eq!(inner[1..inner.len() - 1], expected[..]);
                 self.feedback.to_owned()
+            }
+            4 => {
+                assert_eq!(inner[1].seg_type(), "HKEND");
+                "HIRMS:3:2:3+0100::Closed'".to_owned()
             }
             _ => panic!("unexpected order or retry"),
         };
@@ -126,7 +130,13 @@ async fn review(client: &mut Client<Peer>, id: AccountId) -> Pending<'_, Peer> {
 #[tokio::test]
 async fn review_relays_only_the_decision_and_preserves_the_terms() {
     for (peer, decision) in [
-        (Peer::default(), CustomerDecision::Rejected),
+        (
+            Peer {
+                declaration: b"HKWEK:3:1+2++@3@abc+R1'",
+                ..Peer::default()
+            },
+            CustomerDecision::Rejected,
+        ),
         (
             Peer {
                 reply: "HIRMS:3:2:3+0010::OK'HIEKB:4:1:3+Terms ?+ fees++R2'",
@@ -153,6 +163,22 @@ async fn review_relays_only_the_decision_and_preserves_the_terms() {
     }
 }
 
+/// Cancels with the bank's code and keeps the dialog usable after confirmation.
+#[tokio::test]
+async fn cancel_enrollment() {
+    let peer = Peer::default();
+    let (mut client, id) = login(&peer).await;
+    let pending = review(&mut client, id).await;
+    let terms = pending.terms().clone();
+    let Step::Complete(result) = pending.cancel().start().await.expect("declaration") else {
+        panic!("unexpected challenge");
+    };
+    assert_eq!(result.terms, terms);
+    assert_eq!(result.decision, Some(CustomerDecision::Cancelled));
+    client.close().await.expect("dialog resumed");
+    assert_eq!(peer.calls.load(Ordering::SeqCst), 4);
+}
+
 /// Informational terms are returned without asking for a decision.
 #[tokio::test]
 async fn application_without_declaration_completes_immediately() {
@@ -172,19 +198,19 @@ async fn application_without_declaration_completes_immediately() {
     client.ensure_active().expect("application completed");
 }
 
-/// Neither cancellation nor dropping an unanswered review reports a decision.
+/// Dropping either the review or its unpolled cancellation is local only.
 #[tokio::test]
 async fn abandoning_review_is_local_and_disables_the_dialog() {
     for cancel in [true, false] {
         let peer = Peer::default();
         let (mut client, id) = login(&peer).await;
-        {
-            let pending = review(&mut client, id).await;
-            if cancel {
-                pending.cancel();
-            }
+        let pending = review(&mut client, id).await;
+        if cancel {
+            drop(pending.cancel().start());
+        } else {
+            drop(pending);
         }
-        assert!(matches!(client.close().await, Err(Error::State)));
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
         assert_eq!(peer.calls.load(Ordering::SeqCst), 2);
     }
 }
@@ -209,10 +235,7 @@ async fn incomplete_responses_are_not_replayed() {
     };
     let (mut client, id) = login(&peer).await;
     let pending = review(&mut client, id).await;
-    assert!(matches!(
-        pending.decide(CustomerDecision::Rejected).await,
-        Err(Error::Protocol(_))
-    ));
-    assert!(matches!(client.close().await, Err(Error::State)));
+    assert!(matches!(pending.cancel().await, Err(Error::Protocol(_))));
+    assert!(matches!(client.close().await, Err(Error::Poisoned)));
     assert_eq!(peer.calls.load(Ordering::SeqCst), 3);
 }

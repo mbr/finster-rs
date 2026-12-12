@@ -54,6 +54,14 @@ pub enum Error {
     /// A method is unavailable in this stage of the dialog.
     #[error("operation unavailable in the current dialog state")]
     State,
+    /// An exchange or continuation was abandoned or its result was uncertain.
+    #[error(
+        "FinTS client poisoned; start a new dialog and verify outstanding orders before resubmitting"
+    )]
+    Poisoned,
+    /// The bank explicitly cancelled the challenged order instead of executing it.
+    #[error("bank confirmed cancellation of the order")]
+    OrderCancelled,
     /// Local values could not be represented on the wire.
     #[error("cannot encode FinTS request: {0}")]
     Write(#[from] WriteError),
@@ -130,20 +138,18 @@ pub struct Client<T: Transport> {
     transport: T,
     /// Wire envelope, credentials and sequence numbers.
     dialog: Dialog,
-    /// Indicates which transitions remain safe.
-    state: session::State,
     /// Bank and customer parameter snapshot from this initialization.
     capabilities: Capabilities,
     /// PIN/TAN method and medium bound to this dialog.
     auth: Authorization,
-    /// Hands challenges to the caller driving the current operation.
+    /// Tracks dialog state and hands challenges to the current operation.
     steps: operation::Steps,
 }
 
 impl<T: Transport> std::fmt::Debug for Client<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Client")
-            .field("state", &self.state)
+            .field("state", &self.steps.state())
             .finish_non_exhaustive()
     }
 }

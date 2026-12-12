@@ -28,9 +28,12 @@ use thiserror::Error;
 
 use crate::{
     dialog::MessageBuilder,
-    field::security::{
-        params::Method,
-        tan::{ChallengeDetails, OrderDetails, Process},
+    field::{
+        administration::feedback::FeedbackEntry,
+        security::{
+            params::Method,
+            tan::{ChallengeDetails, OrderDetails, Process},
+        },
     },
     segments::{
         DecodeError,
@@ -110,6 +113,8 @@ pub(super) struct AuthFlow {
     version: u16,
     /// Advertised credential requirements.
     mode: Mode,
+    /// Whether the pinned method permits order cancellation with a TAN.
+    cancellation: bool,
     /// Verified designation used only in the first HKTAN.
     medium: Option<Secret<String>>,
     /// Bound reference after the initial response.
@@ -134,6 +139,8 @@ pub(super) struct Pending {
     flow: AuthFlow,
     /// Bank-supplied challenge.
     details: Box<ChallengeDetails>,
+    /// A corrected order may only be cancelled, never approved.
+    corrections: Vec<FeedbackEntry>,
 }
 
 /// Tests the medium designation requirement for HKTAN process 4.
@@ -194,6 +201,7 @@ impl AuthFlow {
         }
         Ok(Self {
             version,
+            cancellation: method.cancellation && matches!(mode, Mode::Interactive { .. }),
             mode,
             medium,
             reference: None,
@@ -239,7 +247,14 @@ impl AuthFlow {
         order_num: u16,
         hktan_num: u16,
     ) -> Result<AuthOutcome, AuthError> {
-        let reply = Reply::inspect(segments, self.version, order_num, hktan_num)?;
+        let allow_cancellation = self.cancellation && self.reference.is_none();
+        let reply = Reply::inspect(
+            segments,
+            self.version,
+            order_num,
+            hktan_num,
+            allow_cancellation,
+        )?;
         if reply.codes.parameter_correction {
             return Err(AuthError::Feedback(3020));
         }
@@ -253,7 +268,7 @@ impl AuthFlow {
         segments: &[ParsedSegment],
         hktan_num: u16,
     ) -> Result<AuthOutcome, AuthError> {
-        let reply = Reply::inspect(segments, self.version, 3, hktan_num)?;
+        let reply = Reply::inspect(segments, self.version, 3, hktan_num, false)?;
         if reply.codes.parameter_correction
             && !(self.reference.is_none()
                 && reply.codes.exempt
@@ -329,6 +344,7 @@ impl AuthFlow {
                 return Ok(AuthOutcome::Challenge(Pending {
                     flow: self,
                     details: Box::new(details),
+                    corrections: Vec::new(),
                 }));
             }
             if codes.pending
@@ -365,6 +381,7 @@ impl AuthFlow {
         Ok(AuthOutcome::Challenge(Pending {
             flow: self,
             details: Box::new(details),
+            corrections: codes.corrections,
         }))
     }
 }
@@ -373,6 +390,11 @@ impl AuthFlow {
 type Continuation = (AuthFlow, u16, Option<Secret<String>>);
 
 impl Pending {
+    /// Returns the warnings that prohibit approval and permit only cancellation.
+    pub(super) fn corrections(&self) -> &[FeedbackEntry] {
+        &self.corrections
+    }
+
     /// Whether this query needs explicit user confirmation.
     pub(super) fn manual(&self) -> bool {
         matches!(
@@ -441,6 +463,7 @@ impl Pending {
             OrderDetails {
                 order_reference: self.flow.reference.clone(),
                 further_tan: Some(false),
+                cancel: (!self.corrections.is_empty()).then_some(true),
                 ..Default::default()
             },
         )?;

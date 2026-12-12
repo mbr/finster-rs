@@ -152,6 +152,6 @@ async fn executes_scoped_queries_and_mutations_without_replaying_lost_registrati
     ));
     assert!(matches!(
         client.register_payment_instrument(&who, instrument()).await,
-        Err(crate::client::Error::State)
+        Err(crate::client::Error::Poisoned)
     ));
 }

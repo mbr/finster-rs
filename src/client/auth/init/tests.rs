@@ -202,7 +202,10 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
         if accepted {
             assert_eq!(client.capabilities().upd_version(), 4);
         }
-        assert!(matches!(client.login().await, Err(Error::State)));
+        assert!(matches!(
+            (accepted, client.login().await),
+            (true, Err(Error::State)) | (false, Err(Error::Poisoned))
+        ));
         assert_eq!(client.transport.1.load(Ordering::SeqCst), 1);
     }
 }
@@ -239,15 +242,15 @@ async fn negotiates_method_before_issuing_login_tan() {
                 _ => panic!("unexpected TAN result"),
             }
         } else {
-            step.cancel();
+            drop(step);
         }
         if answer == Some("123456") {
             assert_eq!(client.capabilities().upd_version(), 4);
             assert_eq!(client.system_id(), Some("system"));
             assert_eq!(client.transport.0.load(Ordering::SeqCst), 6);
         } else {
-            assert!(matches!(client.close().await, Err(Error::State)));
-            assert!(matches!(client.login().await, Err(Error::State)));
+            assert!(matches!(client.close().await, Err(Error::Poisoned)));
+            assert!(matches!(client.login().await, Err(Error::Poisoned)));
             assert_eq!(client.transport.0.load(Ordering::SeqCst), 3);
         }
     }

@@ -20,16 +20,30 @@ pub(super) enum Submission<'a> {
 }
 
 /// Restricts each client to one authenticated business dialog.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum State {
     /// Initialization has not been sent.
+    #[default]
     New,
     /// An exchange is in flight, ambiguous, or failed validation.
     Poisoned,
+    /// A consumed decision may send its follow-up but no new operation may start.
+    Resuming,
     /// A correlated reply completed the previous exchange.
     Active,
     /// The bank acknowledged termination.
     Closed,
+}
+
+impl State {
+    /// Distinguishes an unusable dialog from a call made out of sequence.
+    pub(super) fn require(self, expected: State) -> Result<(), Error> {
+        match self {
+            Self::Poisoned | Self::Resuming => Err(Error::Poisoned),
+            state if state == expected => Ok(()),
+            _ => Err(Error::State),
+        }
+    }
 }
 
 impl<T: Transport> Client<T> {
@@ -38,7 +52,6 @@ impl<T: Transport> Client<T> {
         Self {
             transport,
             dialog: Dialog::new(config),
-            state: State::New,
             auth: Default::default(),
             steps: Default::default(),
             capabilities: Default::default(),
@@ -62,9 +75,9 @@ impl<T: Transport> Client<T> {
 
     /// Terminates the current dialog; closed clients cannot send further jobs.
     pub async fn close(&mut self) -> Result<(), Error> {
-        self.ensure_active()?;
+        self.steps.state().require(State::Active)?;
         self.finish_dialog().await?;
-        self.state = State::Closed;
+        self.steps.set_state(State::Closed);
         tracing::debug!("FinTS dialog closed");
         Ok(())
     }
@@ -103,18 +116,17 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
 
-    /// Checks that a public operation may start a new message.
+    /// Allows internal exchanges on behalf of the current operation or decision.
     pub(super) fn ensure_active(&self) -> Result<(), Error> {
-        if self.state == State::Active {
-            Ok(())
-        } else {
-            Err(Error::State)
+        match self.steps.state() {
+            State::Resuming => Ok(()),
+            state => state.require(State::Active),
         }
     }
 
     /// Enables the next operation after successful response validation.
     pub(super) fn activate(&mut self) {
-        self.state = State::Active;
+        self.steps.set_state(State::Active);
     }
 
     /// Negotiates the highest version of a same-version bank parameter layout.
@@ -138,7 +150,7 @@ impl<T: Transport> Client<T> {
         self.ensure_active()?;
         let result = self.authorized_exchange(request).await?;
         if result.codes.is_empty() && result.data.is_empty() {
-            self.state = State::Poisoned;
+            self.steps.set_state(State::Poisoned);
             return Err(Error::Protocol("no response bound to business order"));
         }
         Ok(result)
@@ -203,7 +215,7 @@ impl<T: Transport> Client<T> {
                 "request exceeds bank message size limit",
             ));
         }
-        self.state = State::Poisoned;
+        self.steps.set_state(State::Poisoned);
         if let Submission::Job(job, version) = submission {
             tracing::info!(job, version, "Submitting FinTS job");
         }

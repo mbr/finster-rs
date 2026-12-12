@@ -381,9 +381,9 @@ async fn manual_login_requests_confirmation_even_after_pending() {
                 [Some("Current")]
             );
         } else {
-            next.cancel();
-            assert!(matches!(client.login().await, Err(Error::State)));
-            assert!(matches!(client.close().await, Err(Error::State)));
+            drop(next);
+            assert!(matches!(client.login().await, Err(Error::Poisoned)));
+            assert!(matches!(client.close().await, Err(Error::Poisoned)));
         }
         assert_eq!(
             peer.calls.load(Ordering::Relaxed),
@@ -448,7 +448,7 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
                 };
                 assert_eq!(names, expected);
                 if case == Case::Legacy {
-                    step.cancel();
+                    drop(step);
                 } else {
                     let index = if case == Case::Duplicate {
                         0
@@ -505,13 +505,13 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
                             .is_pending()
                     );
                 } else {
-                    status.cancel();
+                    drop(status);
                 }
             }
             _ => panic!("unexpected login result for {case:?}"),
         }
-        assert!(matches!(client.login().await, Err(Error::State)));
-        assert!(matches!(client.close().await, Err(Error::State)));
+        assert!(matches!(client.login().await, Err(Error::Poisoned)));
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
         assert_eq!(
             peer.calls.load(Ordering::Relaxed),
             match case {

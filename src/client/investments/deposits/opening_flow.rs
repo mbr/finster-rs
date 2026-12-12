@@ -150,13 +150,24 @@ async fn selects_current_offer_across_pages() {
     assert_eq!(confirmation.reference.as_deref(), Some("R42"));
 }
 
-/// Cancelling after review releases the dialog without sending an order.
+/// Neither dropping nor leaking a selection unlocks the client or sends an order.
 #[tokio::test]
-async fn cancellation_is_local() {
-    let mut client = client().await;
-    pending(&mut client).await.cancel();
-    assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 3);
-    client.ensure_active().expect("dialog remains usable");
+async fn abandoned_selection_keeps_the_dialog_poisoned() {
+    for case in 0..3 {
+        let mut client = client().await;
+        let opening = pending(&mut client).await;
+        let currency = opening.offers()[1].currency();
+        match case {
+            0 => drop(opening),
+            1 => drop(opening.select(1)),
+            _ => std::mem::forget(opening),
+        }
+        assert!(matches!(
+            client.term_deposit_terms(currency).await,
+            Err(Error::Poisoned)
+        ));
+        assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 3);
+    }
 }
 
 /// Rejects both out-of-range indices and unsuitable tiers before transmission.
@@ -170,7 +181,7 @@ async fn invalid_selection_sends_no_order() {
         let result = pending(&mut client).await.select(index).await;
         assert!(matches!(result, Err(Error::Protocol(message)) if message == reason));
         assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 3);
-        client.ensure_active().expect("dialog remains usable");
+        assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
     }
 }
 
@@ -185,6 +196,6 @@ async fn never_resends_on_lost_reply() {
     assert_eq!(client.transport.exchanges.load(Ordering::Relaxed), 4);
     assert!(matches!(
         client.term_deposit_terms(currency).await,
-        Err(Error::State)
+        Err(Error::Poisoned)
     ));
 }

@@ -135,8 +135,15 @@ async fn sync_then_reinitialize_and_refuse_stale_close() {
         ));
         assert_eq!(c.system_id(), Some("customer-system"));
         assert_eq!(c.close().await.is_err(), stale);
-        assert!(matches!(c.close().await, Err(Error::State)));
-        assert!(matches!(c.login().await, Err(Error::State)));
+        for error in [
+            c.close().await.expect_err("closed"),
+            c.login().await.expect_err("closed"),
+        ] {
+            assert!(matches!(
+                (stale, error),
+                (true, Error::Poisoned) | (false, Error::State)
+            ));
+        }
         assert_eq!(c.transport.count.load(Ordering::Relaxed), 4);
     }
 }
@@ -152,7 +159,7 @@ async fn standalone_sync_closes_without_selecting_a_method() {
     });
     c.synchronize_system_id().await.expect("confirmed sync");
     assert_eq!(c.system_id(), Some("customer-system"));
-    assert_eq!(c.state, super::session::State::Closed);
+    assert_eq!(c.steps.state(), super::session::State::Closed);
     assert!(matches!(c.login().await, Err(Error::State)));
     assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
     assert_eq!(c.transport.count.load(Ordering::Relaxed), 2);
@@ -170,7 +177,7 @@ async fn standalone_sync_refuses_configured_ids_before_io() {
             },
         );
         assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
-        assert_eq!(c.state, super::session::State::New);
+        assert_eq!(c.steps.state(), super::session::State::New);
         assert_eq!(c.transport.count.load(Ordering::Relaxed), 0);
     }
 }
@@ -209,10 +216,13 @@ async fn incomplete_sync_or_ambiguous_end_never_opens_a_business_dialog() {
             } else {
                 assert!(c.login().await.is_err());
             }
-            assert_eq!(c.state, super::session::State::Poisoned);
-            assert!(matches!(c.login().await, Err(Error::State)));
-            assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
-            assert!(matches!(c.close().await, Err(Error::State)));
+            assert_eq!(c.steps.state(), super::session::State::Poisoned);
+            assert!(matches!(c.login().await, Err(Error::Poisoned)));
+            assert!(matches!(
+                c.synchronize_system_id().await,
+                Err(Error::Poisoned)
+            ));
+            assert!(matches!(c.close().await, Err(Error::Poisoned)));
             assert_eq!(c.transport.count.load(Ordering::Relaxed), calls);
         }
     }
@@ -229,7 +239,7 @@ async fn bank_denial_preserves_codes_without_leaking_feedback() {
     let err = c.login().await.expect_err("denied");
     assert!(matches!(&err, Error::NotAllowed{codes} if codes == &["3090","9050","9380"]));
     assert!(!format!("{err:?}").contains("private"));
-    assert!(matches!(c.login().await, Err(Error::State)));
+    assert!(matches!(c.login().await, Err(Error::Poisoned)));
 }
 
 /// Cancellation while awaiting dialog end cannot be mistaken for success.
@@ -247,8 +257,11 @@ async fn dropping_sync_end_does_not_enable_a_retry() {
                 .is_pending()
         );
     }
-    assert_eq!(c.state, super::session::State::Poisoned);
-    assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
+    assert_eq!(c.steps.state(), super::session::State::Poisoned);
+    assert!(matches!(
+        c.synchronize_system_id().await,
+        Err(Error::Poisoned)
+    ));
     assert_eq!(c.transport.count.load(Ordering::Relaxed), 2);
 }
 
@@ -267,7 +280,7 @@ async fn dropping_a_sent_request_does_not_enable_a_retry() {
                 .is_pending()
         );
     }
-    assert!(matches!(c.login().await, Err(Error::State)));
-    assert!(matches!(c.close().await, Err(Error::State)));
+    assert!(matches!(c.login().await, Err(Error::Poisoned)));
+    assert!(matches!(c.close().await, Err(Error::Poisoned)));
     assert_eq!(c.transport.count.load(Ordering::Relaxed), 1);
 }

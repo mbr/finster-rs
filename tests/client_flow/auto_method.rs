@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Waker},
 };
 
 use finster::{
@@ -57,6 +58,9 @@ impl Transport for Peer {
 
     async fn exchange(&self, wire: &[u8]) -> Result<Vec<u8>, Self::Error> {
         let call = self.calls.fetch_add(1, Ordering::Relaxed);
+        if call == 5 {
+            tokio::task::yield_now().await;
+        }
         let (id, reply_id, n, function, jobs, body): (_, _, _, _, &[&str], _) = match call {
             0 => ("0", "sync", 1, "999", &["HKIDN", "HKVVB", "HKSYN"], SYNC),
             1 => (
@@ -138,10 +142,8 @@ impl Transport for Peer {
     }
 }
 
-/// A challenge can interrupt the same operation that previously ran unattended.
-#[tokio::test]
-async fn balance_resumes_with_a_typed_result_and_no_second_enquiry() {
-    let calls = Arc::new(AtomicUsize::new(0));
+/// A logged-in client whose second balance enquiry will require a TAN.
+async fn logged_in(calls: &Arc<AtomicUsize>) -> Client<Peer> {
     let mut client = Client::new(
         Peer {
             calls: calls.clone(),
@@ -158,6 +160,58 @@ async fn balance_resumes_with_a_typed_result_and_no_second_enquiry() {
         client.login().await.expect("login"),
         LoginStep::Ready
     ));
+    client
+}
+
+/// Dropping the step, the unpolled answer or an in-flight reply logs once and
+/// blocks the next call without sending any further messages.
+#[tokio::test]
+async fn unfinished_authorization_poisons_the_client() {
+    for phase in 0..3 {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut client = logged_in(&calls).await;
+        let id = *client.accounts().next().expect("account").0;
+        client.balance(&id).await.expect("exemption");
+        let Step::EnterTan(request) = client.balance(&id).start().await.expect("enquiry") else {
+            panic!("missing challenge");
+        };
+        let errors = Arc::new(AtomicUsize::new(0));
+        let count = errors.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::ERROR)
+            .with_writer(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                std::io::sink()
+            })
+            .finish();
+        tracing::subscriber::with_default(subscriber, || match phase {
+            0 => drop(request),
+            1 => drop(request.submit(Secret::new("123456".into()))),
+            _ => {
+                let mut answer = std::pin::pin!(request.submit(Secret::new("123456".into())));
+                assert!(
+                    answer
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+            }
+        });
+        assert_eq!(errors.load(Ordering::Relaxed), 1);
+        assert!(matches!(client.balance(&id).await, Err(Error::Poisoned)));
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            if phase == 2 { 6 } else { 5 }
+        );
+    }
+}
+
+/// A challenge can interrupt the same operation that previously ran unattended.
+#[tokio::test]
+async fn balance_resumes_with_a_typed_result_and_no_second_enquiry() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut client = logged_in(&calls).await;
     let id = *client.accounts().next().expect("account").0;
     let Step::Complete(first) = client.balance(&id).start().await.expect("exemption") else {
         panic!("unexpected challenge");
@@ -233,8 +287,8 @@ async fn sync_method_serves_exempt_orders_and_stops_on_challenge() {
                 "{err:?}"
             );
         }
-        assert!(matches!(client.login().await, Err(Error::State)));
-        assert!(matches!(client.close().await, Err(Error::State)));
+        assert!(matches!(client.login().await, Err(Error::Poisoned)));
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
         assert_eq!(
             calls.load(Ordering::Relaxed),
             if challenge_login { 3 } else { 5 }

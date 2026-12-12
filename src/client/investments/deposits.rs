@@ -7,7 +7,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
-        operation::Operation,
+        operation::{Guard, Operation},
     },
     dialog::request::ResponseSegments,
     field::{
@@ -46,8 +46,10 @@ pub struct Confirmation {
 }
 
 /// A single-use choice of terms for the original opening instructions.
-#[must_use = "select an offer or cancel the opening"]
+#[must_use = "dropping an offer selection poisons the client"]
 pub struct Pending<'a, T: Transport> {
+    /// Reserves the original dialog across offer selection.
+    guard: Guard,
     /// Dialog that obtained the quotations.
     client: &'a mut Client<T>,
     /// Funding account resolved during preflight.
@@ -73,7 +75,7 @@ impl<T: Transport> Pending<'_, T> {
         self,
         index: usize,
     ) -> Operation<impl Future<Output = Result<Confirmation, Error>>> {
-        self.client.steps.clone().run(async move {
+        self.guard.resume(async move {
             let offer = self
                 .offers
                 .into_iter()
@@ -96,9 +98,6 @@ impl<T: Transport> Pending<'_, T> {
             })
         })
     }
-
-    /// Discards the opening locally without sending an order.
-    pub fn cancel(self) {}
 }
 
 /// Checks the identity preceding any bank-side replacement of a holding.
@@ -292,7 +291,7 @@ impl<T: Transport> Client<T> {
 
     /// Fetches current offers without submitting an opening order.
     ///
-    /// Call [`Pending::select`] to submit or [`Pending::cancel`] to decline.
+    /// Only [`Pending::select`] submits the order. Dropping the choice poisons the client.
     pub fn open_term_deposit(
         &mut self,
         debit: &AccountId,
@@ -311,6 +310,7 @@ impl<T: Transport> Client<T> {
                 .term_deposit_terms(instructions.amount.currency)
                 .await?;
             Ok(Pending {
+                guard: self.steps.suspend(),
                 client: self,
                 debit: account,
                 instructions,

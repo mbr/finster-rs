@@ -13,6 +13,8 @@ use crate::{
 /// Authorization-relevant feedback across the entire bank message.
 #[derive(Default)]
 pub(super) struct Codes {
+    /// Corrections that may only be answered by an explicit cancellation.
+    pub corrections: Vec<FeedbackEntry>,
     /// A TAN is required.
     pub required: bool,
     /// App-based approval was requested.
@@ -86,31 +88,84 @@ pub(super) struct Reply {
 }
 
 impl Reply {
+    /// Requires a unique acknowledgment bound to the exact HKTAN.
+    fn hitan(
+        segments: &[ParsedSegment],
+        version: u16,
+        hktan: u16,
+    ) -> Result<(Process, ChallengeDetails), AuthError> {
+        let mut replies = segments.iter().filter(|s| s.seg_type() == "HITAN");
+        let s = replies
+            .next()
+            .ok_or(AuthError::Unexpected("missing HITAN"))?;
+        if replies.next().is_some() || s.reference() != Some(hktan) || s.version() != version {
+            return Err(AuthError::Unexpected(
+                "ambiguous HITAN version or segment reference",
+            ));
+        }
+        match version {
+            6 => s.decode_as::<Hitan6>().map(|r| (r.process, r.details)),
+            _ => s.decode_as::<Hitan7>().map(|r| (r.process, r.details)),
+        }
+        .map_err(AuthError::Decode)
+    }
+
+    /// A cancellation must be confirmed explicitly, not merely authenticated.
+    pub(super) fn check_cancellation(
+        segments: &[ParsedSegment],
+        flow: &super::AuthFlow,
+        order: u16,
+        hktan: u16,
+        challenge: Option<&str>,
+    ) -> Result<(), AuthError> {
+        let (process, details) = Self::hitan(segments, flow.version, hktan)?;
+        let echo = details.challenge.as_ref().map(|s| s.reveal().as_str());
+        if process != Process::Submit
+            || details.order_reference != flow.reference
+            || details.medium.is_some() && details.medium != flow.medium
+            || details.hhd_uc.is_some()
+            || !matches!(echo, None | Some("nochallenge")) && echo != challenge
+        {
+            return Err(AuthError::Unexpected(
+                "inconsistent cancellation acknowledgment",
+            ));
+        }
+        let mut confirmed = false;
+        for s in segments {
+            if !matches!(
+                s.seg_type(),
+                "HIRMG" | "HIRMS" | "HITAN" | "HNSHK" | "HNSHA"
+            ) {
+                return Err(AuthError::Unexpected("unexpected data with cancellation"));
+            }
+            for entry in feedback(s)? {
+                match (entry.message.code(), s.reference()) {
+                    ("0010", None) => (),
+                    ("0031", Some(n)) if n == order && !confirmed => confirmed = true,
+                    _ => return Err(AuthError::Unexpected("conflicting cancellation feedback")),
+                }
+            }
+        }
+        if !confirmed {
+            return Err(AuthError::Unexpected(
+                "missing order cancellation acknowledgment",
+            ));
+        }
+        Ok(())
+    }
+
     /// Rejects missing, duplicate, stray or version-changing HITANs.
     pub fn inspect(
         segments: &[ParsedSegment],
         version: u16,
         order: u16,
         hktan: u16,
+        allow_cancellation: bool,
     ) -> Result<Self, AuthError> {
         let mut codes = Codes::default();
-        let mut hitan = None;
         let mut warning_summary = false;
+        let mut conflicting = false;
         for s in segments {
-            if s.seg_type() == "HITAN" {
-                if hitan.is_some() || s.reference() != Some(hktan) || s.version() != version {
-                    return Err(AuthError::Unexpected(
-                        "ambiguous HITAN version or segment reference",
-                    ));
-                }
-                hitan = Some(
-                    match version {
-                        6 => s.decode_as::<Hitan6>().map(|r| (r.process, r.details)),
-                        _ => s.decode_as::<Hitan7>().map(|r| (r.process, r.details)),
-                    }
-                    .map_err(AuthError::Decode)?,
-                );
-            }
             for entry in feedback(s)? {
                 let n = code(&entry)?;
                 let bound = s.reference().is_some_and(|r| r == order || r == hktan);
@@ -119,6 +174,17 @@ impl Reply {
                     && !bound
                 {
                     return Err(AuthError::Unexpected("unrelated authorization feedback"));
+                }
+                // PIN/TAN D: only an order-scoped warning, never the global
+                // summary or code 0030 alone, can permit a cancellation.
+                match (n, s.reference()) {
+                    (3020 | 3030, Some(r)) if allow_cancellation && r == order => {
+                        codes.corrections.push(entry);
+                        continue;
+                    }
+                    (10 | 3060, None) => (),
+                    (30, Some(r)) if r == order && !codes.required => (),
+                    _ => conflicting = true,
                 }
                 match n {
                     10 | 20 if bound => codes.positive = true,
@@ -137,12 +203,14 @@ impl Reply {
                 }
             }
         }
-        // A summary can accompany an exemption or an app approval workflow.
-        // It never authorizes a continuation or masks an individual warning.
-        if warning_summary && !(codes.exempt || codes.decoupled || codes.pending) {
+        if !codes.corrections.is_empty() {
+            if conflicting || !codes.required {
+                return Err(AuthError::Unexpected("ambiguous cancellation challenge"));
+            }
+        } else if warning_summary && !(codes.exempt || codes.decoupled || codes.pending) {
             return Err(AuthError::Feedback(3060));
         }
-        let (process, details) = hitan.ok_or(AuthError::Unexpected("missing HITAN"))?;
+        let (process, details) = Self::hitan(segments, version, hktan)?;
         Ok(Self {
             process,
             details,

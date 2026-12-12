@@ -31,7 +31,7 @@ pub struct EnrollmentSubmission {
 }
 
 /// Result of applying for electronic statements.
-#[must_use = "dropping an unanswered review abandons the dialog"]
+#[must_use = "dropping a review disables the client without notifying the bank"]
 pub enum Outcome<'a, T: Transport> {
     /// The bank required no customer declaration.
     Complete(EnrollmentSubmission),
@@ -41,8 +41,10 @@ pub enum Outcome<'a, T: Transport> {
 
 /// A single declaration bound to the application and its original dialog.
 ///
-/// Dropping this review has the same effect as [`Self::cancel`].
-#[must_use = "decide on the terms or cancel the review"]
+/// Dropping this review or the unpolled [`Operation`] returned by
+/// [`Self::decide`] or [`Self::cancel`] sends nothing to the bank.
+/// Further requests fail with [`Error::Poisoned`].
+#[must_use = "await `decide` or `cancel`; dropping a pending review poisons the client"]
 pub struct Pending<'a, T: Transport> {
     /// Declaration bound to this application.
     declaration: Declaration<'a, T>,
@@ -71,10 +73,14 @@ impl<T: Transport> Pending<'_, T> {
         )
     }
 
-    /// Abandons the dialog locally without sending a declaration.
+    /// Reports [`CustomerDecision::Cancelled`] via `HKWEK` (code `3`).
     ///
-    /// To report [`CustomerDecision::Cancelled`] to the bank, use [`Self::decide`].
-    pub fn cancel(self) {}
+    /// Like [`Self::decide`], this returns the original terms only after the
+    /// bank confirms the declaration. An error disables the client; do not
+    /// resubmit the application.
+    pub fn cancel(self) -> Operation<impl Future<Output = Result<EnrollmentSubmission, Error>>> {
+        self.decide(CustomerDecision::Cancelled)
+    }
 }
 
 impl<T: Transport> Client<T> {

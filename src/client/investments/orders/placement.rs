@@ -12,7 +12,7 @@ use crate::{
         Client, Error,
         capabilities::{AccountId, Capabilities},
         investments::{order_reads::OrderState, records},
-        operation::Operation,
+        operation::{Guard, Operation},
     },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
@@ -456,8 +456,10 @@ pub enum Outcome<'a, T: Transport> {
 }
 
 /// Single-use confirmation bound to its original client, order and response.
-#[must_use = "confirm after review or cancel locally"]
+#[must_use = "dropping a pending review poisons the client"]
 pub struct Pending<'a, T: Transport> {
+    /// Reserves the original dialog until the review finishes.
+    guard: Guard,
     /// Dialog used for this order.
     client: &'a mut Client<T>,
     /// Immutable original order.
@@ -472,14 +474,11 @@ impl<'a, T: Transport> Pending<'a, T> {
         &self.receipt
     }
 
-    /// Stops locally without resubmitting the order.
-    pub fn cancel(self) {}
-
     /// Submits once after explicit customer review of all returned disclosures.
     pub fn confirm_after_review(
         mut self,
     ) -> Operation<impl Future<Output = Result<Outcome<'a, T>, Error>>> {
-        self.client.steps.clone().run(async move {
+        self.guard.resume(async move {
             let reply = &self.receipt.replies[0];
             let updated: Vec<_> = reply.notices.iter().map(|n| n.revision.clone()).collect();
             check_revisions(&updated)?;
@@ -618,6 +617,7 @@ impl Submission {
         let receipt = self.decode(result)?;
         if can_confirm(&receipt) {
             Ok(Outcome::Review(Box::new(Pending {
+                guard: client.steps.suspend(),
                 client,
                 submission: self,
                 receipt,

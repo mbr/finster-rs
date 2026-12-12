@@ -4,6 +4,8 @@
 //! might require approval, call [`Operation::start`] **instead**. Never repeat
 //! a submitted operation to switch modes. Each continuation owns the suspended
 //! future, including its exclusive client borrow and any pages already read.
+//! Dropping an unanswered step or its unfinished transition poisons the client
+//! without sending a message. This does not cancel the order at the bank.
 //!
 //! Present the bank's challenge faithfully before asking for approval. Treat
 //! markup as inert and reject media you cannot display. Never log a challenge
@@ -24,6 +26,10 @@
 //!             Step::EnterTan(request) => {
 //!                 let tan = read_tan(request.details())?;
 //!                 request.submit(tan).await?
+//!             }
+//!             Step::CancelWithTan(_) => {
+//!                 // A correction must never be treated as ordinary approval.
+//!                 return Err(Error::Unsupported("review the corrected order"));
 //!             }
 //!             Step::ConfirmOnDevice(request) => {
 //!                 show_challenge(request.details())?;
@@ -54,8 +60,9 @@ use sec::Secret;
 use super::{
     Error,
     auth::{AuthError, Pending},
+    session::State,
 };
-use crate::field::security::tan::ChallengeDetails;
+use crate::field::{administration::feedback::FeedbackEntry, security::tan::ChallengeDetails};
 
 /// A business call that has not yet been submitted. Awaiting it directly
 /// stops on a challenge with [`AuthError::InteractionRequired`].
@@ -98,7 +105,7 @@ impl<R, F: Future<Output = Result<R, Error>>> Operation<F> {
 /// # async fn interleave<T: Transport>(client: &mut Client<T>, id: &AccountId) -> Result<(), Error> {
 /// if let Step::EnterTan(request) = client.balance(id).start().await? {
 ///     client.close().await?;
-///     request.cancel();
+///     drop(request);
 /// }
 /// # Ok(())
 /// # }
@@ -109,6 +116,8 @@ pub enum Step<R, F> {
     Complete(R),
     /// Verify the challenge and supply a TAN.
     EnterTan(EnterTan<F>),
+    /// The bank corrected the order and permits cancellation with a TAN.
+    CancelWithTan(CancelWithTan<F>),
     /// Approval happens on a separate device.
     ConfirmOnDevice(ConfirmOnDevice<F>),
 }
@@ -121,12 +130,12 @@ pub enum Step<R, F> {
 /// # async fn reuse<T: Transport>(client: &mut Client<T>, id: &AccountId, tan: sec::Secret<String>) -> Result<(), Error> {
 /// if let Step::EnterTan(request) = client.balance(id).start().await? {
 ///     drop(request.submit(tan));
-///     request.cancel();
+///     drop(request);
 /// }
 /// # Ok(())
 /// # }
 /// ```
-#[must_use = "submit a TAN or cancel the operation"]
+#[must_use = "dropping a TAN request poisons the client"]
 pub struct EnterTan<F>(Suspended<F>);
 
 impl<R, F: Future<Output = Result<R, Error>>> EnterTan<F> {
@@ -139,13 +148,38 @@ impl<R, F: Future<Output = Result<R, Error>>> EnterTan<F> {
     pub async fn submit(self, tan: Secret<String>) -> Result<Step<R, F>, Error> {
         self.0.resume(Some(tan)).await
     }
+}
 
-    /// Stops locally without sending another message.
-    pub fn cancel(self) {}
+/// A corrected order that cannot be approved through this client.
+/// Only offered for an interactive method advertising order cancellation.
+#[must_use = "dropping a cancellation challenge poisons the client"]
+pub struct CancelWithTan<F>(Suspended<F>);
+
+impl<R, F: Future<Output = Result<R, Error>>> CancelWithTan<F> {
+    /// Returns the bank's challenge for display before requesting a TAN.
+    pub fn details(&self) -> &ChallengeDetails {
+        self.0.pending.details()
+    }
+
+    /// Returns the order-specific corrections. Treat the contents as private.
+    pub fn warnings(&self) -> &[FeedbackEntry] {
+        self.0.pending.corrections()
+    }
+
+    /// Cancels only the challenged order, not earlier orders in the same call.
+    /// Requires a matching process-2 reply and explicit confirmation (`0031`).
+    /// An error does not establish cancellation. Do not retry the original order.
+    pub async fn cancel(self, tan: Secret<String>) -> Result<(), Error> {
+        match self.0.resume(Some(tan)).await {
+            Err(Error::OrderCancelled) => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(Error::Protocol("missing cancellation confirmation")),
+        }
+    }
 }
 
 /// Permission to request the status of an order once.
-#[must_use = "poll for approval or cancel the operation"]
+#[must_use = "dropping a pending approval poisons the client"]
 pub struct ConfirmOnDevice<F>(Suspended<F>);
 
 impl<R, F: Future<Output = Result<R, Error>>> ConfirmOnDevice<F> {
@@ -169,16 +203,76 @@ impl<R, F: Future<Output = Result<R, Error>>> ConfirmOnDevice<F> {
     pub async fn poll(self) -> Result<Step<R, F>, Error> {
         self.0.resume(None).await
     }
-
-    /// Stops locally. This does not cancel the order at the bank.
-    pub fn cancel(self) {}
 }
 
 /// The two sides of the handoff run in the same task. Only the outer driver
 /// polls the operation. Nested calls await their inner futures directly, so
 /// a challenge anywhere in a multi-request operation reaches the same driver.
 #[derive(Clone, Default)]
-pub(super) struct Steps(Arc<Mutex<Slot>>);
+pub(super) struct Steps(Arc<Mutex<Session>>);
+
+/// Shared with the suspended operation, which already borrows the client.
+#[derive(Default)]
+struct Session {
+    /// Whether a new operation may start.
+    state: State,
+    /// Handoff for a single poll of the operation.
+    slot: Slot,
+    /// Nested continuations report abandonment only once per client.
+    reported: bool,
+}
+
+/// Keeps the dialog locked from the moment a continuation leaves the client.
+/// Only driving the transition to completion disarms the drop diagnostic.
+pub(super) struct Guard {
+    /// The reserved dialog, shared with the pinned future.
+    steps: Steps,
+    /// Cleared when the caller receives a result or the next continuation.
+    armed: bool,
+}
+
+impl Guard {
+    /// Retains the guard across all awaits, including subsequent challenges.
+    pub(super) async fn watch<R>(
+        mut self,
+        future: impl Future<Output = Result<R, Error>>,
+    ) -> Result<R, Error> {
+        let result = future.await;
+        self.armed = false;
+        if !matches!(result, Ok(_) | Err(Error::OrderCancelled)) {
+            self.steps.set_state(State::Poisoned);
+        }
+        result
+    }
+
+    /// Resumes a business decision only when its answer is actually polled.
+    pub(super) fn resume<R>(
+        self,
+        future: impl Future<Output = Result<R, Error>>,
+    ) -> Operation<impl Future<Output = Result<R, Error>>> {
+        Operation {
+            steps: self.steps.clone(),
+            future: async move {
+                self.steps.set_state(State::Resuming);
+                self.watch(future).await
+            },
+        }
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut session = self.steps.session();
+            session.state = State::Poisoned;
+            if !session.reported {
+                session.reported = true;
+                drop(session);
+                tracing::error!("unfinished FinTS continuation dropped; client poisoned");
+            }
+        }
+    }
+}
 
 /// Transfers ownership across a single poll without borrowing the client twice.
 #[derive(Default)]
@@ -195,17 +289,43 @@ enum Slot {
 }
 
 impl Steps {
-    /// Binds an unpolled business call to this client.
-    pub(super) fn run<F>(self, future: F) -> Operation<F> {
+    /// Checks the dialog before any job-specific preflight or I/O.
+    pub(super) fn run<R>(
+        self,
+        future: impl Future<Output = Result<R, Error>>,
+    ) -> Operation<impl Future<Output = Result<R, Error>>> {
+        let state = self.state();
         Operation {
             steps: self,
-            future,
+            future: async move {
+                state.require(State::Active)?;
+                future.await
+            },
         }
     }
 
-    /// Accesses the handoff only between polls, never across I/O or user code.
-    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+    /// Never held while polling a future, logging, or running caller code.
+    fn session(&self) -> std::sync::MutexGuard<'_, Session> {
         self.0.lock().expect("authorization handoff")
+    }
+
+    /// Returns the current dialog state.
+    pub(super) fn state(&self) -> State {
+        self.session().state
+    }
+
+    /// Records a protocol transition.
+    pub(super) fn set_state(&self, state: State) {
+        self.session().state = state;
+    }
+
+    /// Poison before yielding, even if the caller forgets the continuation.
+    pub(super) fn suspend(&self) -> Guard {
+        self.set_state(State::Poisoned);
+        Guard {
+            steps: self.clone(),
+            armed: true,
+        }
     }
 
     /// Suspends inside the original exchange until its continuation is consumed.
@@ -215,8 +335,8 @@ impl Steps {
     ) -> Result<(Pending, Option<Secret<String>>), AuthError> {
         let mut question = Some(pending);
         poll_fn(|_| {
-            let mut slot = self.slot();
-            match std::mem::take(&mut *slot) {
+            let slot = &mut self.session().slot;
+            match std::mem::take(slot) {
                 Slot::Idle => Poll::Ready(Err(AuthError::InteractionRequired)),
                 Slot::Listening => {
                     *slot = Slot::Question(question.take().expect("initial challenge"));
@@ -243,6 +363,8 @@ struct Driver<F> {
 
 /// Carries the validated order reference alongside its continuation.
 struct Suspended<F> {
+    /// Diagnostic retained by both the step and the consuming future.
+    guard: Guard,
     /// Suspended business call.
     driver: Driver<F>,
     /// The only challenge this continuation can answer.
@@ -252,7 +374,9 @@ struct Suspended<F> {
 impl<R, F: Future<Output = Result<R, Error>>> Suspended<F> {
     /// Makes exactly one answer available on the next poll.
     async fn resume(self, tan: Option<Secret<String>>) -> Result<Step<R, F>, Error> {
-        self.driver.advance(Slot::Answer(self.pending, tan)).await
+        self.guard
+            .watch(self.driver.advance(Slot::Answer(self.pending, tan)))
+            .await
     }
 }
 
@@ -268,9 +392,9 @@ impl<R, F: Future<Output = Result<R, Error>>> Driver<F> {
     /// Returns on a challenge; ordinary I/O waits use the original task waker.
     async fn advance(mut self, mut input: Slot) -> Result<Step<R, F>, Error> {
         let event = poll_fn(|cx| {
-            *self.steps.slot() = std::mem::replace(&mut input, Slot::Listening);
+            self.steps.session().slot = std::mem::replace(&mut input, Slot::Listening);
             let result = self.future.as_mut().poll(cx);
-            let slot = std::mem::take(&mut *self.steps.slot());
+            let slot = std::mem::take(&mut self.steps.session().slot);
             match (result, slot) {
                 (Poll::Ready(result), _) => Poll::Ready(result.map(Yield::Complete)),
                 (Poll::Pending, Slot::Question(pending)) => {
@@ -284,10 +408,13 @@ impl<R, F: Future<Output = Result<R, Error>>> Driver<F> {
             Yield::Complete(value) => Step::Complete(value),
             Yield::Challenge(pending) => {
                 let suspended = Suspended {
+                    guard: self.steps.suspend(),
                     driver: self,
                     pending,
                 };
-                if suspended.pending.decoupled() {
+                if !suspended.pending.corrections().is_empty() {
+                    Step::CancelWithTan(CancelWithTan(suspended))
+                } else if suspended.pending.decoupled() {
                     Step::ConfirmOnDevice(ConfirmOnDevice(suspended))
                 } else {
                     Step::EnterTan(EnterTan(suspended))

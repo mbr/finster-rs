@@ -114,7 +114,7 @@ pub struct EpaymentRegistrationReply {
 }
 
 /// Result of submitting an ePayment registration.
-#[must_use = "dropping an unanswered review abandons the dialog"]
+#[must_use = "dropping a review disables the client without notifying the bank"]
 pub enum Outcome<'a, T: Transport> {
     /// The bank did not require a declaration.
     Complete(EpaymentRegistrationReply),
@@ -124,8 +124,10 @@ pub enum Outcome<'a, T: Transport> {
 
 /// Single-use declaration for the registration just submitted in this dialog.
 ///
-/// Dropping this review has the same effect as [`Self::cancel`].
-#[must_use = "decide on the terms or cancel the review"]
+/// Dropping this review or the unpolled [`Operation`] returned by
+/// [`Self::decide`] or [`Self::cancel`] sends nothing to the bank.
+/// Further requests fail with [`Error::Poisoned`].
+#[must_use = "await `decide` or `cancel`; dropping a pending review poisons the client"]
 pub struct Pending<'a, T: Transport> {
     /// Declaration bound to this registration.
     declaration: Declaration<'a, T>,
@@ -164,10 +166,16 @@ impl<T: Transport> Pending<'_, T> {
         )
     }
 
-    /// Abandons the dialog locally without sending a declaration.
+    /// Reports [`CustomerDecision::Cancelled`] via `HKWEK` (code `3`).
     ///
-    /// To report [`CustomerDecision::Cancelled`] to the bank, use [`Self::decide`].
-    pub fn cancel(self) {}
+    /// Like [`Self::decide`], this returns the registration reply only after
+    /// the bank confirms the declaration. An error disables the client; do not
+    /// resubmit the registration.
+    pub fn cancel(
+        self,
+    ) -> Operation<impl Future<Output = Result<EpaymentRegistrationReply, Error>>> {
+        self.decide(CustomerDecision::Cancelled)
+    }
 }
 
 /// Explicit contract mutation; deregistration is permanent.
@@ -646,7 +654,7 @@ mod tests {
 
     use sec::Secret;
 
-    use super::{EpaymentAction, EpaymentRegistration, Outcome, valid_password};
+    use super::{EpaymentAction, EpaymentRegistration, Outcome, Pending, valid_password};
     use crate::{
         client::{Client, Error, services::flow_tests::reply},
         dialog::DialogConfig,
@@ -667,6 +675,10 @@ mod tests {
         required: bool,
         /// Confirmation text and optional declaration evidence.
         confirmation: &'static str,
+        /// Exact declaration expected after registration.
+        declaration: &'static str,
+        /// Feedback on the declaration, empty for a lost reply.
+        feedback: &'static str,
     }
 
     impl Transport for ContractBank {
@@ -705,10 +717,7 @@ mod tests {
                         self.confirmation
                     ),
                 ),
-                5 => (
-                    "HKWEK:3:1+1++@2@id+ref'",
-                    "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded'",
-                ),
+                5 => (self.declaration, self.feedback),
                 6 | 8 | 10 | 14 => (
                     "HKBVS:3:1+7'",
                     "HIRMG:2:2+0010::OK'HIBVS:3:1:3++::1234567::280:10020030::::++++++++++N+J+J'",
@@ -747,7 +756,10 @@ mod tests {
                 inner.windows(order.len()).any(|w| w == order.as_bytes()),
                 "unexpected request at {n}"
             );
-            if n == 15 {
+            if n == 5 {
+                assert_eq!(parse_message(inner).expect("signed declaration").len(), 3);
+            }
+            if response.is_empty() {
                 return Err(io::Error::other("reply lost"));
             }
             Ok(reply(n, response))
@@ -761,6 +773,8 @@ mod tests {
                 count: AtomicUsize::new(0),
                 required,
                 confirmation,
+                declaration: "HKWEK:3:1+3++@2@id+ref'",
+                feedback: "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::Recorded'",
             },
             DialogConfig {
                 bank_code: "10020030".into(),
@@ -849,25 +863,72 @@ mod tests {
         }
     }
 
-    /// Cancelling a review does not send a declaration or permit another order.
-    #[tokio::test]
-    async fn cancel_registration_locally() {
-        let mut client = client(true, "Terms+@2@id+ref");
-        let Outcome::Review(pending) = register(&mut client).await.expect("registration") else {
+    /// Stops after registration, before sending the required declaration.
+    async fn review(client: &mut Client<ContractBank>) -> Pending<'_, ContractBank> {
+        let Outcome::Review(pending) = register(client).await.expect("registration") else {
             panic!("missing review")
         };
-        pending.cancel();
-        assert!(matches!(client.epayment_status(7).await, Err(Error::State)));
-        assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
+        pending
+    }
+
+    /// Sends the cancellation with the original code and retains the redirect.
+    #[tokio::test]
+    async fn cancel_registration() {
+        let mut client = client(true, "Terms+@2@id+ref");
+        let pending = review(&mut client).await;
+        let reply = pending.cancel().await.expect("declaration");
+        assert_eq!(reply.declaration, Some(CustomerDecision::Cancelled));
+        assert_eq!(
+            reply.redirect_url.as_deref(),
+            Some("https://provider.invalid/start")
+        );
+        assert_eq!(reply.notice, None);
+        client
+            .epayment_status(7)
+            .await
+            .expect("status after cancellation");
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 6);
+    }
+
+    /// Losing the cancellation reply must not replay either order.
+    #[tokio::test]
+    async fn lost_registration_cancellation() {
+        let mut client = client(true, "Terms+@2@id+ref");
+        client.transport.feedback = "";
+        let result = review(&mut client).await.cancel().await;
+        assert!(matches!(result, Err(Error::Transport(_))));
+        assert!(matches!(
+            client.epayment_status(7).await,
+            Err(Error::Poisoned)
+        ));
+        assert_eq!(client.transport.count.load(Ordering::Relaxed), 5);
+    }
+
+    /// Dropping either the review or its unpolled cancellation is local only.
+    #[tokio::test]
+    async fn abandon_registration_review() {
+        for cancel in [false, true] {
+            let mut client = client(true, "Terms+@2@id+ref");
+            let pending = review(&mut client).await;
+            if cancel {
+                drop(pending.cancel());
+            } else {
+                drop(pending);
+            }
+            assert!(matches!(
+                client.epayment_status(7).await,
+                Err(Error::Poisoned)
+            ));
+            assert_eq!(client.transport.count.load(Ordering::Relaxed), 4);
+        }
     }
 
     /// Verifies the reviewed declaration and subsequent contract changes.
     #[tokio::test]
     async fn contract_workflow() {
         let mut client = client(true, "Terms+@2@id+ref");
-        let Outcome::Review(pending) = register(&mut client).await.expect("registration") else {
-            panic!("missing review")
-        };
+        client.transport.declaration = "HKWEK:3:1+1++@2@id+ref'";
+        let pending = review(&mut client).await;
         let consent = pending.terms();
         assert_eq!(consent.text, "Terms");
         assert!(consent.structured);
