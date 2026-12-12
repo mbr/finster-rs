@@ -27,7 +27,7 @@ The CLI never prompts. If your bank requests app approval, verify the request in
 
 ## Client API
 
-When the client needs a decision, it returns a single-use continuation that holds `&mut Client`. Dropping it poisons the client without cancelling the order. Only steps that support cancellation at the bank offer `cancel()`.
+The client uses the typestate pattern: each single-use continuation holds `&mut Client` and exposes only the actions valid at that step. Dropping it poisons the client without cancelling the order. `cancel()` is available only when the bank supports cancellation.
 
 ## Will it work with my bank?
 
