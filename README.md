@@ -1,6 +1,8 @@
 # finster
 
-Finster is a [FinTS 3.0](https://www.fints.org/) client and message codec for Rust. Its CLI lists account balances and exports booked transactions as the bank's original `camt.052` XML.
+Finster is a [FinTS 3.0](https://www.fints.org/) codec for Rust. It uses Serde to encode and decode FinTS segments without doing any I/O. You can use it to write a client or a server.
+
+Finster ships with a small HTTPS client and a CLI for checking balances and exporting booked transactions as `camt.052` XML.
 
 ## Quick start
 
