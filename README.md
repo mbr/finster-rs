@@ -25,6 +25,10 @@ finster personal.toml transactions export ./exports
 
 The CLI never prompts. If your bank requests app approval, verify the request in your banking app. Banks that require a typed TAN or manual status check need an interactive client.
 
+## Client API
+
+When the client needs a decision, it returns a single-use continuation that holds `&mut Client`. Dropping it poisons the client without cancelling the order. Only steps that support cancellation at the bank offer `cancel()`.
+
 ## Will it work with my bank?
 
 It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.
