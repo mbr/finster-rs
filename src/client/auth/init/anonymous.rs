@@ -131,6 +131,7 @@ fn reply(
             (_, code) => {
                 return Err(Error::BankRejected {
                     codes: vec![code.into()],
+                    explanations: Vec::new(),
                 });
             }
         }

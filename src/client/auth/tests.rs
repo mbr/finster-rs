@@ -194,6 +194,17 @@ fn decoupled_status_is_bounded_and_never_resubmits() {
         step(first()).receive(&body("HITAN:8:7:3+S++r1'HIRMS:9:2:3+0020::Done'"), 3, 3),
         Ok(AuthOutcome::Complete)
     ));
+    for (job, feedback) in [
+        ("HKIPZ", "HIRMG:9:2+3982::Notice'HIRMS:10:2:3+3045::Check'"),
+        (
+            "HKIPZ",
+            "HIRMS:9:2:3+3045::Check+3982::Notice+3983::Unknown'",
+        ),
+        ("HKCCS", "HIRMS:9:2:3+3982::Notice+0020::Executed'"),
+    ] {
+        let reply = body(&format!("HITAN:8:7:3+S++r1'{feedback}"));
+        assert!(step(first()).receive_job(&reply, 3, 3, Some(job)).is_err());
+    }
     for wire in [
         format!("{start}HIRMG:7:2+3957::Wait for push'"),
         start.replace("3955", "0030"),

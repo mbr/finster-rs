@@ -168,10 +168,20 @@ impl Reply {
         let mut codes = Codes::default();
         let mut warning_summary = false;
         let mut conflicting = false;
+        let mut status_advice = false;
         for s in segments {
-            for entry in feedback(s)? {
+            let bound = s.reference().is_some_and(|r| r == order || r == hktan);
+            let entries = feedback(s)?;
+            // Some banks attach repeated, undocumented 3982 notices to the
+            // 3045 status instruction. Only that same HIRMS can qualify.
+            let inquiry =
+                job == Some("HKIPZ") && bound && entries.iter().any(|e| e.message.code() == "3045");
+            for entry in entries {
+                if inquiry && entry.message.code() == "3982" {
+                    status_advice = true;
+                    continue;
+                }
                 let n = code(&entry)?;
-                let bound = s.reference().is_some_and(|r| r == order || r == hktan);
                 if matches!(n, 30 | 3076 | 3955 | 3956)
                     && (s.reference().is_some() || n == 30)
                     && !bound
@@ -202,7 +212,7 @@ impl Reply {
                     3920 => (),
                     3040 => codes.paginated = true,
                     3045 | 3046 if job == Some("HKIPZ") && bound && !codes.instant_follow_up => {
-                        codes.instant_follow_up = true
+                        codes.instant_follow_up = true;
                     }
                     3000..=3999 => return Err(AuthError::Feedback(n)),
                     _ => (),
@@ -219,6 +229,9 @@ impl Reply {
             return Err(AuthError::Feedback(3060));
         }
         let (process, details) = Self::hitan(segments, version, hktan)?;
+        if status_advice && process != Process::Status {
+            return Err(AuthError::Feedback(3982));
+        }
         Ok(Self {
             process,
             details,

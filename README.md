@@ -35,7 +35,9 @@ finster personal.toml transfer --to "$IBAN" --name "Alex Example" --amount 12.34
 
 Add `--send` to submit it. The bank may execute it without an app prompt. If the login has multiple accounts, specify `--from <IBAN>`. Payment details in command-line arguments can appear in shell history and process listings.
 
-Add `--instant` for SEPA Instant. Finster never requests conversion to a regular transfer. If the bank requests a status inquiry, Finster waits for the prescribed interval and checks once without resending the payment.
+Add `--instant` for SEPA Instant. Finster never requests conversion to a regular transfer. If the bank requests a status inquiry (`3045`), Finster waits for the prescribed interval and checks once without resending the payment. The status may not be available yet.
+
+Use `--show-bank-messages` with `--send` to see additional status notices (`3982`) and rejection explanations (`9210`) on stderr. These can contain private information.
 
 Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, read the notice. To authorize a new transfer with the same notice, add `--confirm-match <NOTICE>` to the `--send` command. Use the exact text as one argument, or an empty string if no notice was supplied. Finster never confirms a mismatch.
 

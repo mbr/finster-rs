@@ -97,6 +97,9 @@ pub enum Error {
     BankRejected {
         /// Received return codes without credential-bearing text or parameters.
         codes: Vec<String>,
+        /// Bank explanations for invalid orders (`9210`), without parameters.
+        /// May contain private data. Not included in `Display` or `Debug`.
+        explanations: Vec<crate::field::administration::feedback::FeedbackMessage>,
     },
     /// The outcome is partial or ambiguous and must be reconciled, not retried.
     #[error("unconfirmed order outcome; do not resubmit (bank codes: {codes:?})")]

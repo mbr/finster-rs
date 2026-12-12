@@ -90,8 +90,15 @@ fn receipt(
             ("HKIPZ", "3045" | "3046") | ("HKIPM" | "HKIPE", "3046" | "3047") | ("HKIPE", "3048")
         )
     };
+    let inquiry = job == "HKIPZ" && r.codes.iter().any(|c| c.message.code() == "3045");
+    if inquiry && (r.data.len() != 1 || r.codes.iter().any(|c| c.message.code() == "3046")) {
+        return Err(Error::Protocol(
+            "missing or ambiguous instant status reference; do not resubmit",
+        ));
+    }
     if r.codes.iter().any(|c| {
-        !matches!(c.message.code(), "0010" | "0020" | "3070") && !follow_up(c.message.code())
+        let code = c.message.code();
+        !(matches!(code, "0010" | "0020" | "3070") || follow_up(code) || inquiry && code == "3982")
     }) {
         return Err(Error::Unconfirmed {
             codes: r
@@ -189,11 +196,18 @@ fn receipt(
     if orders.is_empty()
         && r.codes
             .iter()
-            .any(|c| matches!(c.message.code(), "3045" | "3047" | "3048"))
+            .any(|c| matches!(c.message.code(), "3047" | "3048"))
     {
         return Err(Error::Protocol(
             "instant status requested without order ID; do not resubmit",
         ));
+    }
+    if inquiry && r.codes.iter().any(|c| c.message.code() == "3982") {
+        tracing::warn!(
+            job,
+            code = "3982",
+            "Bank supplied additional status notices with 3045; instant payment outcome pending"
+        );
     }
     Ok(TransferReceipt {
         feedback: r.codes,

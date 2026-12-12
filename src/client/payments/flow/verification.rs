@@ -121,7 +121,12 @@ impl Transport for Bank {
             }
             _ => panic!("unexpected order or replay"),
         };
-        let body = format!("HIRMG:2:2+0010::OK'{rows}");
+        let summary = if rows.contains("3982::") {
+            "3060::Warnings"
+        } else {
+            "0010::OK"
+        };
+        let body = format!("HIRMG:2:2+{summary}'{rows}");
         let end = parse_message(body.as_bytes()).expect("bank reply").len() + 2;
         let tail = format!(
             "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:2+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{end}:1+{n}'",
@@ -207,6 +212,18 @@ async fn instant_payment_after_review() {
             "HIRMS:3:2:3+3045::Check'HIIPZ:4:2:3+ID++3'HITAN:5:7:3+S++ref'",
             "3",
         ),
+        (
+            2,
+            false,
+            "HIRMS:3:2:3+3045::Check+3982::Status delayed+3982::Check account'HIIPZ:4:2:3+ID++3'HITAN:5:7:3+S++ref'",
+            "3",
+        ),
+        (
+            1,
+            false,
+            "HIRMS:3:2:4+3982::Status delayed+3045::Check+3982::Check account'HIIPZ:4:1:4+ID++3'HITAN:5:7:3+S++ref'",
+            "3",
+        ),
     ] {
         let mut client = instant(version, conversion, last);
         let id = *client.accounts().next().expect("account").0;
@@ -235,6 +252,15 @@ async fn instant_payment_after_review() {
         assert_eq!(receipt.orders[0].status.as_deref(), Some(expected));
         assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
         if expected == "3" {
+            if last.contains("3982") {
+                let notices: Vec<_> = receipt
+                    .feedback
+                    .iter()
+                    .filter(|c| c.message.code() == "3982")
+                    .map(|c| c.message.text())
+                    .collect();
+                assert_eq!(notices, [Some("Status delayed"), Some("Check account")]);
+            }
             assert!(
                 client
                     .instant_transfer_status_delay()
@@ -259,6 +285,53 @@ async fn instant_payment_after_review() {
     }
 }
 
+/// Bank explanations remain accessible without logging text or parameters.
+#[tokio::test]
+async fn rejected_approval_preserves_only_the_explanation() {
+    let mut client = instant(
+        1,
+        false,
+        "HIRMS:3:2:3+9050::Summary+9210::Private reason:parameter'",
+    );
+    let id = *client.accounts().next().expect("account").0;
+    let to = "DE79000000000000000002".parse().expect("test IBAN");
+    let payment = EuroTransfer::new(&to, "Receiver", 1, None)
+        .expect("one cent")
+        .instant();
+    let Outcome::Review(review) = client
+        .send_euro_transfer(&id, payment)
+        .await
+        .expect("match")
+    else {
+        panic!("expected review")
+    };
+    let Step::ConfirmOnDevice(step) = review
+        .confirm_after_review()
+        .start()
+        .await
+        .expect("challenge")
+    else {
+        panic!("expected approval")
+    };
+    let Err(error) = step.poll().await else {
+        panic!("expected rejection")
+    };
+    let display = format!("{error} {error:?}");
+    assert!(!display.contains("Private") && !display.contains("parameter"));
+    let Error::BankRejected {
+        codes,
+        explanations,
+    } = error
+    else {
+        panic!("expected bank rejection")
+    };
+    assert!(codes.iter().any(|c| c == "9210"));
+    assert_eq!(explanations.len(), 1);
+    assert_eq!(explanations[0].text(), Some("Private reason"));
+    assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
+}
+
 /// A failed poll, a conversion or conflicting references never trigger a retry.
 #[tokio::test]
 async fn instant_failures_stop_the_dialog() {
@@ -267,6 +340,15 @@ async fn instant_failures_stop_the_dialog() {
         "HIRMS:3:2:3+0020::OK+3270::Converted'HITAN:4:7:3+S++ref'",
         "HIRMS:3:2:3+0020::OK'HIIPZ:4:1:3+ID++7'HIIPZ:5:1:4+OTHER++6'HITAN:6:7:3+S++ref'",
         "HIRMS:3:2:3+3956::Pending+3045::Check'HITAN:4:7:3+S++ref'",
+        "HIRMS:3:2:3+0020::OK+3982::Advice'HIIPZ:4:1:3+ID++7'HITAN:5:7:3+S++ref'",
+        "HIRMS:3:2:3+3046::Check history+3982::Advice'HITAN:4:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check+3982::Advice'HITAN:4:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check+3982::Advice'HIIPZ:4:1:3+ID++3'HIIPZ:5:1:3+OTHER++3'HITAN:6:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check'HIRMS:4:2:4+3982::Advice'HIIPZ:5:1:3+ID++3'HITAN:6:7:3+S++ref'",
+        "HIRMS:3:2:4+3045::Check'HIRMS:4:2:3+3982::Advice'HIIPZ:5:1:4+ID++3'HITAN:6:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check+3982::Advice+3956::Pending'HIIPZ:4:1:3+ID++3'HITAN:5:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check+3982::Advice+3270::Converted'HIIPZ:4:1:3+ID++3'HITAN:5:7:3+S++ref'",
+        "HIRMS:3:2:3+3045::Check+3982::Advice'HIIPZ:4:1:3+ID++3'HITAN:5:7:3+S++other'",
     ] {
         let mut client = instant(1, false, last);
         let id = *client.accounts().next().expect("account").0;
@@ -322,6 +404,10 @@ async fn verified_payment() {
             false,
         ),
         ("HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++other'", false),
+        (
+            "HIRMS:3:2:3+3045::Check+3982::Advice'HITAN:4:7:3+S++ref'",
+            false,
+        ),
         (
             "HIRMS:3:2:3+0020::Executed'HIRMS:4:2:4+3040::Partial'HITAN:5:7:3+S++ref'",
             false,

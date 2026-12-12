@@ -260,6 +260,14 @@ pub(super) fn check_feedback(response: &Responses) -> Result<(), Error> {
     } else if unsupported && !denied {
         Error::NotSupported { codes }
     } else {
-        Error::BankRejected { codes }
+        let explanations = response
+            .feedback()
+            .filter(|(_, c)| c.message.code() == "9210")
+            .map(|(_, c)| c.message.clone())
+            .collect();
+        Error::BankRejected {
+            codes,
+            explanations,
+        }
     })
 }
