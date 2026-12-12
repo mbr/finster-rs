@@ -27,7 +27,7 @@ The CLI never prompts. If your bank requests app approval, verify the request in
 
 ## Client API
 
-The client uses the typestate pattern: each single-use continuation holds `&mut Client` and exposes only the actions valid at that step. Dropping it poisons the client without cancelling the order. `cancel()` is available only when the bank supports cancellation.
+The client uses the typestate pattern to model interactions with the bank. For example, a TAN challenge gives you a continuation that accepts a TAN, but can't be reused or mistaken for a device selection.
 
 ## Will it work with my bank?
 
