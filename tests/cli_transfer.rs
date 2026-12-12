@@ -38,6 +38,15 @@ fn preview_without_config() {
     assert!(preview.contains("DE79000000000000000002"));
 }
 
+/// Instant payment requires its own explicit selection, even for previews.
+#[test]
+fn instant_preview() {
+    let instant = transfer("0.01", &["--instant"]);
+    assert!(instant.status.success());
+    assert!(String::from_utf8_lossy(&instant.stdout).contains("SEPA Instant (no fallback)"));
+    assert!(!String::from_utf8_lossy(&transfer("0.01", &[]).stdout).contains("Instant"));
+}
+
 /// Approval is never implied and validation happens before login.
 #[test]
 fn invalid_payments_are_local() {

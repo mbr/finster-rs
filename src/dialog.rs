@@ -115,6 +115,29 @@ impl Responses {
         job: &str,
         final_hktan: Option<u16>,
     ) -> Result<ResponseSegments, DialogError> {
+        // A standalone final HKTAN may carry the instant transfer's HIIPZ.
+        // Never combine two competing sources of order data or acknowledgments.
+        let reference = if job == "HKIPZ"
+            && let Some(n) = final_hktan.filter(|n| *n != reference)
+            && let Some(status) = self.by_reference.get(&n)
+            && (status.data.iter().any(|s| s.seg_type() == "HIIPZ")
+                || status
+                    .codes
+                    .iter()
+                    .any(|c| matches!(c.message.code(), "3045" | "3046")))
+        {
+            if self.by_reference.contains_key(&reference)
+                || !status
+                    .codes
+                    .iter()
+                    .any(|c| matches!(c.message.code(), "0020" | "3045" | "3046"))
+            {
+                return Err(DialogError::InconsistentFrame);
+            }
+            n
+        } else {
+            reference
+        };
         if self.raw.iter().any(|s| {
             !matches!(
                 s.seg_type(),
@@ -279,13 +302,17 @@ impl MessageBuilder {
 
     /// Appends a segment payload, assigning the next segment number. Returns the assigned number.
     pub fn push<T: SegmentPayload>(&mut self, payload: T) -> Result<u16, WriteError> {
+        self.push_ref(&payload)
+    }
+
+    /// Appends a frozen order without copying or consuming its payment document.
+    pub(crate) fn push_ref<T: SegmentPayload>(&mut self, payload: &T) -> Result<u16, WriteError> {
         let seg_num = self.next_seg_num;
         // Leave positions for both trailers before the B.8 envelope (998/999).
         if seg_num > 995 {
             return Err(WriteError::InvalidHeader);
         }
-        let seg = Segment::new(seg_num, payload);
-        seg.write_to(&mut MessageWriter::new(&mut self.payload))?;
+        MessageWriter::new(&mut self.payload).write_payload(seg_num, None, payload)?;
         self.next_seg_num += 1;
         Ok(seg_num)
     }

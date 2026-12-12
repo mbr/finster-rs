@@ -247,6 +247,17 @@ impl AuthFlow {
         order_num: u16,
         hktan_num: u16,
     ) -> Result<AuthOutcome, AuthError> {
+        self.receive_job(segments, order_num, hktan_num, None)
+    }
+
+    /// Recognizes job-specific terminal instructions only for the submitted job.
+    fn receive_job(
+        self,
+        segments: &[ParsedSegment],
+        order_num: u16,
+        hktan_num: u16,
+        job: Option<&str>,
+    ) -> Result<AuthOutcome, AuthError> {
         let allow_cancellation = self.cancellation && self.reference.is_none();
         let reply = Reply::inspect(
             segments,
@@ -254,6 +265,7 @@ impl AuthFlow {
             order_num,
             hktan_num,
             allow_cancellation,
+            job,
         )?;
         if reply.codes.parameter_correction {
             return Err(AuthError::Feedback(3020));
@@ -268,7 +280,7 @@ impl AuthFlow {
         segments: &[ParsedSegment],
         hktan_num: u16,
     ) -> Result<AuthOutcome, AuthError> {
-        let reply = Reply::inspect(segments, self.version, 3, hktan_num, false)?;
+        let reply = Reply::inspect(segments, self.version, 3, hktan_num, false, None)?;
         if reply.codes.parameter_correction
             && !(self.reference.is_none()
                 && reply.codes.exempt
@@ -292,6 +304,10 @@ impl AuthFlow {
         } = reply;
         // Continuing can signify acceptance of a bank correction (B.4.2).
         // Never ask for a TAN on warnings the caller cannot review.
+        if codes.instant_follow_up && ((self.reference.is_none() && !codes.exempt) || codes.pending)
+        {
+            return Err(AuthError::Unexpected("premature instant payment status"));
+        }
         if codes.paginated && ((self.reference.is_none() && !codes.exempt) || codes.pending) {
             return Err(AuthError::Feedback(3040));
         }
@@ -348,7 +364,7 @@ impl AuthFlow {
                 }));
             }
             if codes.pending
-                || !codes.positive
+                || !(codes.positive || codes.instant_follow_up)
                 || details.hhd_uc.is_some()
                 || !matches!(text, None | Some("nochallenge"))
             {

@@ -3,15 +3,15 @@
 use super::matching;
 use crate::{
     client::{
-        Client, Error, auth::AuthFlow, banking_now,
-        payments::transfers::document::TransferDocument, session::Submission,
+        Client, Error, auth::AuthFlow, banking_now, payments::transfers::single::Single,
+        session::Submission,
     },
     dialog::{MessageBuilder, Responses, request::ResponseSegments},
     field::{extensions::Expiry, security::tan::Process},
     segments::{
         SegmentPayload,
         hi::{Hitan6, Hitan7, Hivpas1, Hivpp1},
-        hk::{Hkccs1, Hkvpa1, Hkvpp1},
+        hk::{Hkvpa1, Hkvpp1},
     },
     transport::Transport,
 };
@@ -19,7 +19,7 @@ use crate::{
 /// The exact order and bank token retained after invalidation of the first TAN.
 pub(in crate::client::payments) struct Verified {
     /// Original XML and debtor account, never regenerated.
-    payment: Hkccs1,
+    pub(in crate::client::payments) payment: Single,
     /// Bank-issued approval token.
     confirmation: Hkvpa1,
     /// Expiration in German bank time.
@@ -38,6 +38,8 @@ pub(in crate::client::payments) enum Checked {
 
 /// Keeps the builder-assigned references with the exact submitted message.
 struct Pair {
+    /// Payment type bound to this challenge.
+    job: &'static str,
     /// Companion order reference.
     companion: u16,
     /// Payment order reference.
@@ -107,7 +109,7 @@ impl Pair {
     /// Only the payment's own terminal status can confirm its submission.
     async fn finish<T: Transport>(self, client: &mut Client<T>) -> Result<ResponseSegments, Error> {
         client
-            .finish_authorization("HKCCS", self.flow, self.payment, self.tan, self.reply)
+            .finish_authorization(self.job, self.flow, self.payment, self.tan, self.reply)
             .await
     }
 }
@@ -117,24 +119,26 @@ impl<T: Transport> Client<T> {
     async fn paired_payment(
         &mut self,
         companion: impl SegmentPayload,
-        payment: Hkccs1,
+        payment: &Single,
     ) -> Result<Pair, Error> {
-        let flow = self.authorization_flow("HKCCS")?.ok_or(Error::Unsupported(
+        let (job, version) = payment.identity();
+        let flow = self.authorization_flow(job)?.ok_or(Error::Unsupported(
             "payee check requires two-step authorization",
         ))?;
         let mut builder = MessageBuilder::new();
         let companion = builder.push(companion)?;
-        let payment = builder.push(payment)?;
-        let tan = flow.start(&mut builder, "HKCCS")?;
+        let payment = payment.push(&mut builder)?;
+        let tan = flow.start(&mut builder, job)?;
         let reply = self
             .send(
                 builder,
                 &self.auth.function(),
-                Submission::Job("HKCCS", 1),
+                Submission::Job(job, version),
                 &[companion, payment, tan],
             )
             .await?;
         Ok(Pair {
+            job,
             companion,
             payment,
             tan,
@@ -147,9 +151,9 @@ impl<T: Transport> Client<T> {
     pub(in crate::client::payments) async fn check_payment(
         &mut self,
         check: Hkvpp1,
-        payment: Hkccs1,
+        payment: Single,
     ) -> Result<Checked, Error> {
-        let mut pair = self.paired_payment(check, payment.clone()).await?;
+        let mut pair = self.paired_payment(check, &payment).await?;
         let companion = pair.take(Some("HIVPP"))?;
         let [segment] = companion.data.as_slice() else {
             return Err(Error::Protocol(
@@ -158,7 +162,7 @@ impl<T: Transport> Client<T> {
         };
         let mut result = segment.decode_as::<Hivpp1>()?;
         let disclosure = result.disclosure.take();
-        let document = TransferDocument::new(&payment.0.descriptor, &payment.0.document)?;
+        let document = payment.document()?;
         let matched = matching::check(&result, document);
         let mut control = None;
         for code in &companion.codes {
@@ -218,7 +222,7 @@ impl<T: Transport> Client<T> {
             }
         }
         let mut pair = self
-            .paired_payment(verified.confirmation, verified.payment)
+            .paired_payment(verified.confirmation, &verified.payment)
             .await?;
         let confirmation = pair.take(None)?;
         if confirmation.codes.is_empty()

@@ -340,7 +340,7 @@ impl<T: Transport> Client<T> {
         let started = tokio::time::Instant::now();
         loop {
             let continuation = flow.reference.as_ref().map(|_| hktan);
-            match flow.receive(reply.raw(), order, hktan)? {
+            match flow.receive_job(reply.raw(), order, hktan, Some(job))? {
                 AuthOutcome::Complete => {
                     let mut result = reply.into_job_segments(order, job, continuation)?;
                     // A standalone continuation and the original order can have

@@ -6,6 +6,7 @@ use std::{
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Instant,
 };
 
 use sec::Secret;
@@ -54,6 +55,8 @@ struct Bank {
     sent: AtomicUsize,
     /// Original order for comparison with the reviewed submission.
     payment: OnceLock<Vec<u8>>,
+    /// Negotiated instant version and whether the bank offers conversion.
+    instant: Option<(u16, bool)>,
     /// Verification and authorization feedback.
     initial: String,
     /// Terminal business feedback.
@@ -67,18 +70,33 @@ impl Transport for Bank {
         let outer = parse_message(wire).expect("message");
         let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("signed payload");
         let jobs = &inner[1..inner.len() - 1];
+        if let [_, payment, tan] = jobs {
+            let job = if let Some((version, conversion)) = self.instant {
+                assert_eq!(payment.version(), version);
+                assert_eq!(payment.de(3, 0), conversion.then_some(b"N".as_slice()));
+                "HKIPZ"
+            } else {
+                "HKCCS"
+            };
+            assert_eq!(payment.seg_type(), job);
+            assert_eq!(tan.seg_type(), "HKTAN");
+            assert_eq!(tan.de(1, 0), Some(job.as_bytes()));
+        }
         let rows = match (n, jobs) {
-            (1, [spa]) if spa.seg_type() == "HKSPA" => {
+            (1 | 5, [spa]) if spa.seg_type() == "HKSPA" => {
                 "HIRMS:3:2:3+0020::OK'HISPA:4:1:3+J:DE09000000000000000001:TESTDEFFXXX:123::280:10020030'"
             }
-            (2, [check, payment, tan]) => {
-                assert_eq!(
-                    (check.seg_type(), payment.seg_type(), tan.seg_type()),
-                    ("HKVPP", "HKCCS", "HKTAN")
-                );
-                assert_eq!(tan.de(1, 0), Some(b"HKCCS".as_slice()));
+            (2, [check, payment, _]) => {
+                assert_eq!(check.seg_type(), "HKVPP");
                 let xml =
                     std::str::from_utf8(payment.de(2, 0).expect("payment document")).expect("XML");
+                assert_eq!(
+                    xml.contains("<LclInstrm><Cd>INST</Cd></LclInstrm>"),
+                    self.instant.is_some()
+                );
+                if self.instant.is_some() {
+                    assert!(xml.contains("pain.001.001.03"));
+                }
                 assert!(xml.contains("<InstdAmt Ccy=\"EUR\">0.01</InstdAmt>"));
                 assert!(xml.contains("<IBAN>DE79000000000000000002</IBAN>"));
                 self.payment
@@ -86,20 +104,20 @@ impl Transport for Bank {
                     .expect("first payment");
                 &self.initial
             }
-            (3, [confirm, payment, tan]) if self.initial == REVIEW => {
-                assert_eq!(
-                    (confirm.seg_type(), payment.seg_type(), tan.seg_type()),
-                    ("HKVPA", "HKCCS", "HKTAN")
-                );
+            (3, [confirm, payment, _]) if self.initial == REVIEW => {
+                assert_eq!(confirm.seg_type(), "HKVPA");
                 assert!(confirm.is_binary(0, 0));
                 assert_eq!(confirm.de(0, 0), Some(b"x".as_slice()));
                 assert_eq!(payment.de(2, 0), self.payment.get().map(Vec::as_slice));
-                assert_eq!(tan.de(1, 0), Some(b"HKCCS".as_slice()));
                 "HIRMS:3:2:3+0020::Confirmed'HIRMS:4:2:4+3955::Approve in app'HITAN:5:7:5+4++ref+Check amount'"
             }
             (3 | 4, [tan]) if tan.seg_type() == "HKTAN" => {
                 assert_eq!(tan.de(0, 0), Some(b"S".as_slice()));
                 self.last
+            }
+            (6, [query]) if query.seg_type() == "HKIPS" => {
+                assert_eq!(query.de(2, 0), Some(b"ID".as_slice()));
+                "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+++ID++7'"
             }
             _ => panic!("unexpected order or replay"),
         };
@@ -119,6 +137,7 @@ fn ready(initial: String, last: &'static str) -> Client<Bank> {
         Bank {
             sent: AtomicUsize::new(0),
             payment: OnceLock::new(),
+            instant: None,
             initial,
             last,
         },
@@ -141,6 +160,152 @@ fn ready(initial: String, last: &'static str) -> Client<Bank> {
         .expect("permitted method");
     client.activate();
     client
+}
+
+/// Overrides the general pain format and advertises only instant payments.
+fn instant(version: u16, conversion: bool, last: &'static str) -> Client<Bank> {
+    let mut client = ready(REVIEW.into(), last);
+    client.transport.instant = Some((version, conversion));
+    let field = match (version, conversion) {
+        (1, _) => "",
+        (_, true) => "J:",
+        (_, false) => "N:",
+    };
+    let payment = format!(
+        "HIIPZS:4:{version}:4+1+1+1+{field}ABCD:urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.001.001.03'"
+    );
+    let bpd = PARAMETERS
+        .replace("HKCCS", "HKIPZ")
+        .replace("HICCSS:4:1:4+1+1+1'", &payment)
+        .replace("HKSPA:N", "HKIPS:N:HKSPA:N")
+        .replace("HKSPA:1'", "HKSPA:1+HKIPS:1'HIIPSS:13:1:4+1+1+1+0'");
+    client.capabilities =
+        Capabilities::from_init(&parse_message(bpd.as_bytes()).expect("parameters"))
+            .expect("capabilities");
+    client
+}
+
+/// The verified order retains the instant instrument and refuses conversion.
+#[tokio::test]
+async fn instant_payment_after_review() {
+    for (version, conversion, last, expected) in [
+        (
+            1,
+            false,
+            "HIRMS:3:2:4+0020::OK'HIIPZ:4:1:4+ID++7'HITAN:5:7:3+S++ref'",
+            "7",
+        ),
+        (
+            2,
+            false,
+            "HIRMS:3:2:3+0020::OK'HIIPZ:4:2:3+ID++7'HITAN:5:7:3+S++ref'",
+            "7",
+        ),
+        (
+            2,
+            true,
+            "HIRMS:3:2:3+3045::Check'HIIPZ:4:2:3+ID++3'HITAN:5:7:3+S++ref'",
+            "3",
+        ),
+    ] {
+        let mut client = instant(version, conversion, last);
+        let id = *client.accounts().next().expect("account").0;
+        let to = "DE79000000000000000002".parse().expect("test IBAN");
+        let payment = EuroTransfer::new(&to, "Receiver", 1, None)
+            .expect("one cent")
+            .instant();
+        let Outcome::Review(review) = client
+            .send_euro_transfer(&id, payment)
+            .await
+            .expect("match")
+        else {
+            panic!("expected review")
+        };
+        let Step::ConfirmOnDevice(step) = review
+            .confirm_after_review()
+            .start()
+            .await
+            .expect("challenge")
+        else {
+            panic!("expected approval")
+        };
+        let Step::Complete(receipt) = step.poll().await.expect("receipt") else {
+            panic!("expected final feedback")
+        };
+        assert_eq!(receipt.orders[0].status.as_deref(), Some(expected));
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
+        if expected == "3" {
+            assert!(
+                client
+                    .instant_transfer_status_delay()
+                    .expect("minimum delay")
+                    .is_zero()
+            );
+            let order = receipt.orders[0].order_id.as_deref().expect("bank ID");
+            let status = client
+                .instant_transfer_status(&id, order, Instant::now())
+                .await
+                .expect("status inquiry");
+            assert_eq!(
+                status
+                    .details
+                    .expect("one result")
+                    .status_sepaauftrag
+                    .as_deref(),
+                Some("7")
+            );
+            assert_eq!(client.transport.sent.load(Ordering::Relaxed), 6);
+        }
+    }
+}
+
+/// A failed poll, a conversion or conflicting references never trigger a retry.
+#[tokio::test]
+async fn instant_failures_stop_the_dialog() {
+    for last in [
+        "HIRMS:3:2:3+9210::Rejected'",
+        "HIRMS:3:2:3+0020::OK+3270::Converted'HITAN:4:7:3+S++ref'",
+        "HIRMS:3:2:3+0020::OK'HIIPZ:4:1:3+ID++7'HIIPZ:5:1:4+OTHER++6'HITAN:6:7:3+S++ref'",
+        "HIRMS:3:2:3+3956::Pending+3045::Check'HITAN:4:7:3+S++ref'",
+    ] {
+        let mut client = instant(1, false, last);
+        let id = *client.accounts().next().expect("account").0;
+        let to = "DE79000000000000000002".parse().expect("test IBAN");
+        let payment = EuroTransfer::new(&to, "Receiver", 1, None)
+            .expect("one cent")
+            .instant();
+        let Outcome::Review(review) = client
+            .send_euro_transfer(&id, payment)
+            .await
+            .expect("match")
+        else {
+            panic!("expected review")
+        };
+        let Step::ConfirmOnDevice(step) = review
+            .confirm_after_review()
+            .start()
+            .await
+            .expect("challenge")
+        else {
+            panic!("expected approval")
+        };
+        assert!(step.poll().await.is_err());
+        assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
+    }
+}
+
+/// Unsupported instant payment must not fall through to permitted HKCCS.
+#[tokio::test]
+async fn no_implicit_conversion() {
+    let mut client = ready(MATCH.into(), "");
+    let id = *client.accounts().next().expect("account").0;
+    let to = "DE79000000000000000002".parse().expect("test IBAN");
+    let payment = EuroTransfer::new(&to, "Receiver", 1, None)
+        .expect("one cent")
+        .instant();
+    assert!(client.send_euro_transfer(&id, payment).await.is_err());
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 0);
 }
 
 /// No approval until the payee matches, no success without an order receipt.

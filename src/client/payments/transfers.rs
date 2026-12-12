@@ -1,6 +1,6 @@
 //! SEPA credit transfers with bank-specific limits and authorization.
 
-use self::{document::TransferDocument, policy::Policy};
+use self::{document::TransferDocument, policy::Policy, single::Single};
 use crate::{
     client::{
         Client, Error,
@@ -23,6 +23,7 @@ use crate::{
 pub mod document;
 pub mod euro;
 mod policy;
+pub(super) mod single;
 #[cfg(test)]
 mod tests;
 
@@ -378,7 +379,10 @@ impl<T: Transport> Client<T> {
         macro_rules! body {($ty:ident $(,$field:ident=$value:expr)*)=>{hk::$ty{kontoverbindung_international:k,sepa_descriptor:descriptor,sepa_pain_message:doc.bytes().to_vec(),$($field:$value,)*}}}
         macro_rules! batch {($ty:ident $(,$field:ident=$value:expr)*)=>{send!(body!($ty,summenfeld=total $(,$field=$value)*))}}
         let r = match (job, v) {
-            ("HKCCS", 1) => send!(hk::Hkccs1(order(k, doc)?)),
+            ("HKCCS" | "HKIPZ", _) => {
+                self.send_single(Single::new(job, v, k, doc, policy.conversion)?)
+                    .await?
+            }
             ("HKCSE", 1) => send!(hk::Hkcse1(order(k, doc)?)),
             ("HKCUM", 1) => send!(body!(Hkcum1)),
             ("HKCSU", 1) => send!(body!(Hkcsu1)),
@@ -404,11 +408,6 @@ impl<T: Transport> Client<T> {
             ("HKCCM", 1) => batch!(Hkccm1, einzelbuchung_gewuenscht = None),
             ("HKCMU", 1) => batch!(Hkcmu1, einzelbuchung_gewuenscht = None),
             ("HKCME", 1) => batch!(Hkcme1, einzelbuchung_gewuenscht = None),
-            ("HKIPZ", 1) => send!(hk::Hkipz1(order(k, doc)?)),
-            ("HKIPZ", 2) => send!(body!(
-                Hkipz2,
-                umwandlung_nach_sepaueberweisung_zulaessig = policy.conversion.then_some(false)
-            )),
             ("HKIPM", 1) => batch!(Hkipm1),
             ("HKIPM", 2) => batch!(
                 Hkipm2,

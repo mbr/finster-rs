@@ -27,6 +27,8 @@ pub(super) struct Codes {
     pub consumed: bool,
     /// Continuation of business data is legal only after approval.
     pub paginated: bool,
+    /// A terminal instruction to check the instant payment, not proof it settled.
+    pub instant_follow_up: bool,
     /// A correction was reported at the potential HKVVB reference, not an ack.
     pub parameter_correction: bool,
     /// A user parameter replacement was announced on that same reference.
@@ -161,6 +163,7 @@ impl Reply {
         order: u16,
         hktan: u16,
         allow_cancellation: bool,
+        job: Option<&str>,
     ) -> Result<Self, AuthError> {
         let mut codes = Codes::default();
         let mut warning_summary = false;
@@ -198,6 +201,9 @@ impl Reply {
                     90 | 900 | 3913 => codes.consumed = true,
                     3920 => (),
                     3040 => codes.paginated = true,
+                    3045 | 3046 if job == Some("HKIPZ") && bound && !codes.instant_follow_up => {
+                        codes.instant_follow_up = true
+                    }
                     3000..=3999 => return Err(AuthError::Feedback(n)),
                     _ => (),
                 }
@@ -207,7 +213,9 @@ impl Reply {
             if conflicting || !codes.required {
                 return Err(AuthError::Unexpected("ambiguous cancellation challenge"));
             }
-        } else if warning_summary && !(codes.exempt || codes.decoupled || codes.pending) {
+        } else if warning_summary
+            && !(codes.exempt || codes.decoupled || codes.pending || codes.instant_follow_up)
+        {
             return Err(AuthError::Feedback(3060));
         }
         let (process, details) = Self::hitan(segments, version, hktan)?;

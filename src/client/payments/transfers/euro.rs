@@ -2,7 +2,7 @@
 
 mod xml;
 
-use super::{TransferReceipt, document::TransferDocument, order, policy::Policy, receipt};
+use super::{Single, TransferReceipt, document::TransferDocument, policy::Policy, receipt};
 use crate::{
     client::{
         Client, Error,
@@ -16,7 +16,7 @@ use crate::{
         session::State,
     },
     field::{Bic, Iban},
-    segments::{hi::Hiupd6, hk::Hkccs1},
+    segments::hi::Hiupd6,
     transport::Transport,
 };
 
@@ -30,6 +30,8 @@ pub struct EuroTransfer<'a> {
     cents: u64,
     /// Unstructured remittance information.
     purpose: Option<&'a str>,
+    /// Whether only an instant transfer is acceptable.
+    instant: bool,
 }
 
 /// Restricts payment text to printable SEPA characters without transliteration.
@@ -83,7 +85,16 @@ impl<'a> EuroTransfer<'a> {
             name,
             cents,
             purpose,
+            instant: false,
         })
+    }
+
+    /// Requests an instant payment (`HKIPZ`) instead of a regular transfer.
+    /// Never authorizes conversion to regular SEPA if instant payment fails.
+    #[must_use]
+    pub fn instant(mut self) -> Self {
+        self.instant = true;
+        self
     }
 
     /// Binds the XML to the bank's selected account and negotiated layout.
@@ -108,6 +119,7 @@ impl<'a> EuroTransfer<'a> {
             return Err(Error::Unsupported("invalid debtor name"));
         }
         let bytes = xml::Payment {
+            instant: self.instant,
             debtor_name: name,
             debtor_iban: iban.as_str(),
             debtor_bic: bic.as_str(),
@@ -125,7 +137,8 @@ impl<'a> EuroTransfer<'a> {
 /// Result of the bank's initial handling of a single payment.
 #[must_use]
 pub enum Outcome<'a, T: Transport> {
-    /// The bank acknowledged the payment, not necessarily its settlement.
+    /// The bank responded to the payment. Check the receipt for rejection,
+    /// pending status or instructions to request an instant payment update.
     Accepted(TransferReceipt),
     /// The payee matched but the bank invalidated the original challenge.
     Review(MatchReview<'a, T>),
@@ -156,22 +169,25 @@ impl<T: Transport> MatchReview<'_, T> {
         self,
     ) -> Operation<impl Future<Output = Result<TransferReceipt, Error>>> {
         self.guard.resume(async move {
+            let (job, version) = self.verified.payment.identity();
             let response = self.client.confirm_payment(*self.verified).await?;
-            receipt("HKCCS", 1, None, response)
+            receipt(job, version, None, response)
         })
     }
 }
 
 impl<T: Transport> Client<T> {
-    /// Sends one immediate `HKCCS` transfer from the selected account using
-    /// its primary holder name and bank-confirmed IBAN and BIC.
+    /// Sends one regular (`HKCCS`) or [instant](EuroTransfer::instant) EUR
+    /// transfer using the account's primary holder name and verified IBAN and BIC.
     ///
     /// Requests verification when required by the bank. Returns a
     /// [`MatchReview`] only on an exact match requiring separate consent.
     /// A mismatch cannot be overridden.
     /// A bank may execute the transfer immediately without a challenge.
-    /// The receipt confirms submission, not settlement. Check the bank's
-    /// records before retrying an uncertain outcome.
+    /// The receipt confirms submission, not settlement. On `3045`, wait for
+    /// [`Self::instant_transfer_status_delay`] before querying
+    /// [`Self::instant_transfer_status`] with the returned order ID. On `3046`
+    /// or any uncertain outcome, check bank records before retrying.
     pub fn send_euro_transfer<'a>(
         &'a mut self,
         account: &AccountId,
@@ -179,13 +195,22 @@ impl<T: Transport> Client<T> {
     ) -> Operation<impl Future<Output = Result<Outcome<'a, T>, Error>>> {
         self.steps.clone().run(async move {
             let caps = self.capabilities();
-            let version = caps.negotiate(account, "HKCCS", "HICCSS", &[1])?;
+            let (job, parameter, versions): (_, _, &[u16]) = if transfer.instant {
+                ("HKIPZ", "HIIPZS", &[1, 2])
+            } else {
+                ("HKCCS", "HICCSS", &[1])
+            };
+            let version = caps.negotiate(account, job, parameter, versions)?;
             let segment = caps
-                .parameter("HICCSS", version)
+                .parameter(parameter, version)
                 .ok_or(Error::Unsupported("missing transfer parameters"))?;
-            let policy = Policy::decode("HKCCS", version, segment)?;
-            let verification = verification::request(caps)?;
-            let formats = self.pain_formats()?;
+            let policy = Policy::decode(job, version, segment)?;
+            let verification = verification::request(caps, job)?;
+            let formats = if policy.formats.is_empty() {
+                self.pain_formats()?
+            } else {
+                policy.formats.clone()
+            };
             let k = self.payment_account(account).await?;
             let iban = k
                 .iban
@@ -198,10 +223,10 @@ impl<T: Transport> Client<T> {
             let row = self.capabilities().account(account)?;
             let (descriptor, bytes) = transfer.encode(row, iban, bic, &formats)?;
             let doc = TransferDocument::new(descriptor, &bytes)?;
-            self.validate_credit(account, "HKCCS", &policy, &k, doc)?;
-            let payment = Hkccs1(order(k, doc)?);
+            self.validate_credit(account, job, &policy, &k, doc)?;
+            let payment = Single::new(job, version, k, doc, policy.conversion)?;
             let response = match verification {
-                None => self.exchange(payment).await?,
+                None => self.send_single(payment).await?,
                 Some(check) => match self.check_payment(check, payment).await? {
                     Checked::Submitted(response) => response,
                     Checked::Review(verified) => {
@@ -214,7 +239,7 @@ impl<T: Transport> Client<T> {
                     }
                 },
             };
-            receipt("HKCCS", 1, None, response)
+            receipt(job, version, None, response)
                 .map(Outcome::Accepted)
                 .inspect_err(|_| self.steps.set_state(State::Poisoned))
         })

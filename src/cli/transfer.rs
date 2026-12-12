@@ -1,13 +1,16 @@
 //! Previews or submits one immediate SEPA credit transfer.
 
-use std::{error::Error, path::Path};
+use std::{error::Error, path::Path, time::Instant};
 
 use clap::Args;
 use finster::{
     client::{
         Client, Error as ClientError,
         capabilities::AccountId,
-        payments::transfers::euro::{EuroTransfer, Outcome},
+        payments::transfers::{
+            TransferReceipt,
+            euro::{EuroTransfer, Outcome},
+        },
     },
     field::{Iban, extensions::vop::result::ResultCode},
     transport::Transport,
@@ -33,6 +36,9 @@ pub(super) struct Transfer {
     /// Optional remittance information, up to 140 characters.
     #[arg(long)]
     purpose: Option<String>,
+    /// Require instant payment. Never fall back to a regular transfer.
+    #[arg(long)]
+    instant: bool,
     /// Submit the transfer. Without this flag, preview locally without logging in.
     #[arg(long)]
     send: bool,
@@ -118,8 +124,16 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
     let amount = cents(&args.amount)
         .ok_or("expected 0.01 to 999999999.99 EUR with at most two decimal places")?;
     let payment = EuroTransfer::new(&to, &args.name, amount, args.purpose.as_deref())?;
+    let payment = if args.instant {
+        payment.instant()
+    } else {
+        payment
+    };
     if !args.send {
         println!("Preview only. No payment sent.");
+        if args.instant {
+            println!("Type: SEPA Instant (no fallback)");
+        }
         println!(
             "From: {}",
             from.as_ref()
@@ -140,11 +154,11 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
             return Err(error.into());
         }
     };
-    match session::headless::run(client.send_euro_transfer(&id, payment))
+    let receipt = match session::headless::run(client.send_euro_transfer(&id, payment))
         .await
         .map_err(failure)?
     {
-        Outcome::Accepted(_) => (),
+        Outcome::Accepted(receipt) => receipt,
         Outcome::Review(pending) => {
             review(Some(ResultCode::Match), pending.disclosure());
             if args.confirm_match.as_deref() != Some(pending.disclosure().unwrap_or_default()) {
@@ -152,14 +166,83 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
             }
             session::headless::run(pending.confirm_after_review())
                 .await
-                .map_err(failure)?;
+                .map_err(failure)?
         }
-    }
-    println!("Bank accepted the transfer. Settlement is not confirmed.");
+    };
+    let result = if args.instant {
+        instant_result(&mut client, &id, &receipt).await
+    } else {
+        Ok("Bank accepted the transfer. Settlement is not confirmed.")
+    };
     if let Err(error) = client.close().await {
-        eprintln!("finster: dialog close failed after acceptance: {error}; do not resubmit");
+        eprintln!("finster: dialog close failed after submission: {error}; do not resubmit");
     }
+    println!("{}", result?);
     Ok(())
+}
+
+/// Reports a single payment status. `3045` permits an inquiry, not a retry.
+async fn instant_result<T: Transport>(
+    client: &mut Client<T>,
+    account: &AccountId,
+    receipt: &TransferReceipt,
+) -> Result<&'static str, Box<dyn Error>> {
+    let has = |code: &str| receipt.feedback.iter().any(|c| c.message.code() == code);
+    let order = match receipt.orders.as_slice() {
+        [] => None,
+        [order] => Some(order),
+        _ => {
+            return Err(
+                "ambiguous instant transfer receipt; check bank status, do not resubmit".into(),
+            );
+        }
+    };
+    if has("3046") {
+        return Err("bank requests a transaction history check; do not resubmit".into());
+    }
+    if has("3045") {
+        let reference = order
+            .and_then(|r| r.order_id.as_deref())
+            .ok_or("missing instant order ID; do not resubmit")?;
+        let since = Instant::now();
+        let delay = client.instant_transfer_status_delay().map_err(failure)?;
+        tokio::time::sleep(delay).await;
+        let status =
+            session::headless::run(client.instant_transfer_status(account, reference, since))
+                .await
+                .map_err(failure)?;
+        if status
+            .feedback
+            .iter()
+            .any(|c| !matches!(c.message.code(), "0010" | "0020" | "3070"))
+        {
+            return Err("instant status unresolved; check bank status, do not resubmit".into());
+        }
+        return describe_instant(
+            status
+                .details
+                .as_ref()
+                .and_then(|r| r.status_sepaauftrag.as_deref()),
+            false,
+        )
+        .map_err(Into::into);
+    }
+    describe_instant(order.and_then(|r| r.status.as_deref()), has("0020")).map_err(Into::into)
+}
+
+/// Only status 7 explicitly confirms availability to the recipient.
+fn describe_instant(status: Option<&str>, executed: bool) -> Result<&'static str, &'static str> {
+    match status {
+        Some("7") => Ok("Bank reports the instant transfer is available to the recipient."),
+        Some("2" | "6" | "8" | "9") => Err(
+            "bank reports instant transfer failed or rejected; check bank status before resubmitting",
+        ),
+        Some("5") => Err("bank reports a return transaction; check bank status, do not resubmit"),
+        None if executed => {
+            Ok("Bank reports instant transfer executed. Recipient availability is not confirmed.")
+        }
+        _ => Err("instant transfer outcome pending or unknown; check bank status, do not resubmit"),
+    }
 }
 
 /// Reports uncertain outcomes without advising a retry.
@@ -172,7 +255,26 @@ fn failure(error: ClientError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cents, iban};
+    use super::{cents, describe_instant, iban};
+
+    /// A bank response to the request is not necessarily a successful payment.
+    #[test]
+    fn instant_execution_and_availability_are_distinct() {
+        assert!(
+            describe_instant(Some("7"), true)
+                .expect("settled")
+                .contains("available")
+        );
+        assert!(
+            describe_instant(None, true)
+                .expect("executed")
+                .contains("not confirmed")
+        );
+        assert!(describe_instant(None, false).is_err());
+        for status in ["1", "2", "3", "4", "5", "6", "8", "9"] {
+            assert!(describe_instant(Some(status), true).is_err());
+        }
+    }
 
     /// Neither extra precision nor an overflowing amount can change the payment.
     #[test]

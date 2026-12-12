@@ -242,6 +242,15 @@ impl<T: Transport> Client<T> {
         })
     }
 
+    /// Returns the bank's minimum wait after a submission or prior status inquiry
+    /// before calling [`Self::instant_transfer_status`].
+    pub fn instant_transfer_status_delay(&self) -> Result<Duration, Error> {
+        let params = self
+            .inventory_parameter::<hi::Hiipss1>()?
+            .parameter_sepainstant_payment_status;
+        Ok(Duration::from_secs(params.mindestwartezeit))
+    }
+
     /// Queries one instant transfer, observing the wait since submission or the preceding inquiry.
     pub fn instant_transfer_status(
         &mut self,

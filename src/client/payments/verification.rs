@@ -16,8 +16,8 @@ use crate::{
 const REPORT: &str = "urn:iso:std:iso:20022:tech:xsd:pain.002.001.10";
 
 /// Negotiates an opt-in check without treating opt-out as permission.
-pub(super) fn request(caps: &Capabilities) -> Result<Option<Hkvpp1>, Error> {
-    if !required(caps, "HKCCS")? {
+pub(super) fn request(caps: &Capabilities, job: &str) -> Result<Option<Hkvpp1>, Error> {
+    if !required(caps, job)? {
         return Ok(None);
     }
     let version = caps.negotiate_bank("HIVPPS", &[1])?;
@@ -25,10 +25,10 @@ pub(super) fn request(caps: &Capabilities) -> Result<Option<Hkvpp1>, Error> {
         .parameter("HIVPPS", version)
         .ok_or(Error::Unsupported("missing payee verification parameters"))?
         .decode_as::<Hivpps1>()?;
-    if !policy.payment_orders.iter().any(|id| id == "HKCCS")
+    if !policy.payment_orders.iter().any(|id| id == job)
         || !policy.report_formats.split(';').any(|s| s == REPORT)
         || caps.tan_required("HKVPP")? != Some(false)
-        || caps.tan_required("HKCCS")? != Some(true)
+        || caps.tan_required(job)? != Some(true)
     {
         return Err(Error::Unsupported("unsupported payee verification policy"));
     }

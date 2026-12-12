@@ -1,4 +1,4 @@
-//! Encodes a single immediate SEPA credit transfer for `HKCCS`.
+//! Encodes a single regular or instant SEPA credit transfer.
 
 use jiff::Timestamp;
 use rand::{TryRngCore, rngs::OsRng};
@@ -10,6 +10,8 @@ pub(super) const PAIN_03: &str = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03
 
 /// Holds validated transfer details for one debtor and one creditor.
 pub(super) struct Payment<'a> {
+    /// Selects the `INST` local instrument for instant payment only.
+    pub(super) instant: bool,
     /// Names both the initiating party and the debtor.
     pub(super) debtor_name: &'a str,
     /// Identifies the account to debit.
@@ -33,6 +35,11 @@ impl Payment<'_> {
             PAIN_09 => ("<Dt>1999-01-01</Dt>", "BICFI"),
             PAIN_03 => ("1999-01-01", "BIC"),
             _ => return Err("unsupported SEPA credit transfer descriptor"),
+        };
+        let instrument = if self.instant {
+            "<LclInstrm><Cd>INST</Cd></LclInstrm>"
+        } else {
+            ""
         };
         let mut nonce = [0; 16];
         OsRng
@@ -61,7 +68,7 @@ impl Payment<'_> {
       <PmtMtd>TRF</PmtMtd>
       <NbOfTxs>1</NbOfTxs>
       <CtrlSum>{amount}</CtrlSum>
-      <PmtTpInf><SvcLvl><Cd>SEPA</Cd></SvcLvl></PmtTpInf>
+      <PmtTpInf><SvcLvl><Cd>SEPA</Cd></SvcLvl>{instrument}</PmtTpInf>
       <ReqdExctnDt>{execution}</ReqdExctnDt>
       <Dbtr><Nm>{debtor}</Nm></Dbtr>
       <DbtrAcct><Id><IBAN>{debtor_iban}</IBAN></Id></DbtrAcct>
@@ -116,6 +123,7 @@ mod tests {
 
     /// Exercises XML quoting independently of payment text restrictions.
     const PAYMENT: Payment<'static> = Payment {
+        instant: false,
         debtor_name: "A & B",
         debtor_iban: "DE09000000000000000001",
         debtor_bic: "TESTDEFFXXX",
