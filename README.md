@@ -23,10 +23,6 @@ finster personal.toml transactions export ./exports
 
 The CLI never prompts. If your bank requests app approval, verify the request in your banking app. Banks that require a typed TAN or manual status check need an interactive client.
 
-## Rust library
-
-See the [API docs](https://docs.rs/finster), [balance example](https://github.com/mbr/finster-rs/blob/master/examples/hello.rs), and [operation coverage](https://github.com/mbr/finster-rs/blob/master/docs/client-coverage.md). Available operations depend on your bank and account. [python-fints](https://python-fints.readthedocs.io/) was a valuable protocol reference.
-
 ## Will it work with my bank?
 
 It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.
