@@ -9,7 +9,10 @@ use std::time::Duration;
 use sec::Secret;
 use tokio::time::Instant;
 
-use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged, reply::Reply};
+use super::{
+    AuthError, AuthFlow, AuthOutcome, Pending,
+    reply::{Reply, check_without_tan},
+};
 use crate::{
     client::{
         Client, Error,
@@ -229,6 +232,20 @@ pub(super) fn select(caps: &Capabilities, function: u16) -> Result<(u16, Method)
     Err(AuthError::NoMethod)
 }
 
+/// Keeps all code numbers for reconciliation without exposing bank prose.
+fn business_error(reply: &Responses, error: AuthError) -> Error {
+    if matches!(error, AuthError::Feedback(3040 | 3060)) {
+        let mut codes: Vec<_> = reply
+            .feedback()
+            .map(|(_, c)| c.message.code().to_owned())
+            .collect();
+        codes.sort();
+        Error::Unconfirmed { codes }
+    } else {
+        error.into()
+    }
+}
+
 impl<T: Transport> Client<T> {
     /// Sets authorization before the dialog's first signature is sent.
     pub fn set_authorization(&mut self, auth: Authorization) -> Result<(), Error> {
@@ -300,7 +317,8 @@ impl<T: Transport> Client<T> {
         let submission = Submission::Job(P::TYPE, P::VERSION);
         let Some(flow) = flow else {
             let reply = self.send(builder, &function, submission, &[order]).await?;
-            check_unchallenged(reply.raw())?;
+            check_without_tan(reply.raw(), Some((P::TYPE, order)))
+                .map_err(|error| business_error(&reply, error))?;
             let result = reply.into_job_segments(order, P::TYPE, None)?;
             self.activate();
             return Ok(result);
@@ -326,7 +344,10 @@ impl<T: Transport> Client<T> {
         let started = Instant::now();
         loop {
             let continuation = flow.reference.as_ref().map(|_| hktan);
-            match flow.receive_job(reply.raw(), order, hktan, Some(job))? {
+            match flow
+                .receive_job(reply.raw(), order, hktan, Some(job))
+                .map_err(|error| business_error(&reply, error))?
+            {
                 AuthOutcome::Complete => {
                     let mut result = reply.into_job_segments(order, job, continuation)?;
                     // A standalone continuation and the original order can have

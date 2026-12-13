@@ -25,10 +25,10 @@ pub(super) struct Codes {
     pub exempt: bool,
     /// Indicates the credential was consumed; does not establish order acceptance.
     pub consumed: bool,
-    /// Continuation of business data is legal only after approval.
-    pub paginated: bool,
-    /// A terminal instruction to check the instant payment, not proof it settled.
-    pub instant_follow_up: bool,
+    /// A job-specific result for the business parser, not proof of execution.
+    pub terminal: Option<u16>,
+    /// A processing reference accompanied by a disposition in the same `HIRMS`.
+    pub processing: bool,
     /// A correction was reported at the potential HKVVB reference, not an ack.
     pub parameter_correction: bool,
     /// A user parameter replacement was announced on that same reference.
@@ -63,16 +63,130 @@ fn code(entry: &FeedbackEntry) -> Result<u16, AuthError> {
     }
 }
 
-/// Checks that a message without HKTAN did not initiate or defer authorization.
+/// Identifies the inquiries whose handlers validate empty and partial pages.
+fn retrieval(job: &str) -> bool {
+    [
+        "HKCAZ", "HKCAN", "HKKAZ", "HKKAN", "HKVMK", "HKECA", "HKEKA", "HKEKP", "HKKAU", "HKKIF",
+        "HKSPA", "HKCDB", "HKCDA", "HKCSB", "HKCMB", "HKCVB", "HKCUB", "HKCTD", "HKSSR", "HKBAZ",
+        "HKDBS", "HKBBS", "HKDDB", "HKDDA", "HKDMB", "HKBMB", "HKDSB",
+    ]
+    .contains(&job)
+}
+
+/// Rejects partial results even when a payment also carries a success code.
+fn payment_mutation(job: &str) -> bool {
+    [
+        "HKCCS", "HKCCM", "HKCSU", "HKCMU", "HKCUM", "HKIPZ", "HKIPM", "HKIPE", "HKCTA", "HKCSE",
+        "HKCSA", "HKCSL", "HKCME", "HKCML", "HKCVE", "HKCVA", "HKCVL", "HKCDE", "HKCDU", "HKCDN",
+        "HKCDL", "HKZDL", "HKZDF", "HKZDA", "HKDSE", "HKDSC", "HKBSE", "HKDSA", "HKBSA", "HKDSL",
+        "HKBSL", "HKSCC", "HKDME", "HKDMC", "HKBME", "HKDML", "HKBML", "HKDSW", "HKDDE", "HKDDN",
+        "HKDDU", "HKDDL", "HKAOM", "HKAUP", "HKAUB", "HKEUE",
+    ]
+    .contains(&job)
+}
+
+/// Restricts instant-payment follow-ups to the corresponding order or inquiry.
+fn follow_up(job: &str, code: &str) -> bool {
+    matches!(
+        (job, code),
+        ("HKIPZ" | "HKIPS", "3045")
+            | ("HKIPZ" | "HKIPM" | "HKIPE", "3046")
+            | ("HKIPM" | "HKIPE" | "HKISS", "3047")
+            | ("HKIPE" | "HKISS", "3048")
+    )
+}
+
+/// Distinguishes a payment processing reference from security failure `3070`.
+fn processing_reference(job: &str, entries: &[FeedbackEntry]) -> bool {
+    if !matches!(
+        job,
+        "HKCCS"
+            | "HKCSU"
+            | "HKCUM"
+            | "HKIPZ"
+            | "HKIPM"
+            | "HKIPE"
+            | "HKIPS"
+            | "HKISS"
+            | "HKDSE"
+            | "HKDSC"
+            | "HKDMC"
+    ) {
+        return false;
+    }
+    let mut references = entries.iter().filter(|e| e.message.code() == "3070");
+    let Some(entry) = references.next() else {
+        return false;
+    };
+    references.next().is_none()
+        && entry.element.is_none()
+        && matches!(entry.parameters.as_slice(), [id] if !id.is_empty())
+        && entries.iter().any(|entry| {
+            let code = entry.message.code();
+            matches!(code, "0010" | "0020") || follow_up(job, code)
+        })
+}
+
+/// Validates an order-level result before deferring to the job's data parser.
+fn terminal(job: &str, entry: &FeedbackEntry) -> bool {
+    if entry.message.code() == "3030" {
+        return matches!(
+            job,
+            "HKCSE" | "HKCME" | "HKCDE" | "HKDSE" | "HKDSC" | "HKBSE" | "HKDME" | "HKDMC" | "HKBME"
+        ) && matches!(entry.parameters.as_slice(), [value] if !value.is_empty());
+    }
+    if entry.element.is_some() {
+        return false;
+    }
+    match entry.message.code() {
+        "3010" => retrieval(job) || matches!(job, "HKIPS" | "HKISS"),
+        "3040" => {
+            !payment_mutation(job)
+                && !matches!(job, "HKIPS" | "HKISS")
+                && matches!(entry.parameters.as_slice(), [cursor] if !cursor.is_empty())
+        }
+        code => follow_up(job, code),
+    }
+}
+
+/// Checks that a message without `HKTAN` did not initiate or defer authorization.
 pub(super) fn check_unchallenged(segments: &[ParsedSegment]) -> Result<(), AuthError> {
+    check_without_tan(segments, None)
+}
+
+/// Permits business advice only on the sole submitted order, never at login.
+pub(super) fn check_without_tan(
+    segments: &[ParsedSegment],
+    job: Option<(&str, u16)>,
+) -> Result<(), AuthError> {
     for s in segments {
         if s.seg_type() == "HITAN" {
             return Err(AuthError::Unexpected("unsolicited HITAN"));
         }
-        for entry in feedback(s)? {
-            let n = code(&entry)?;
+        let entries = feedback(s)?;
+        let order = job.filter(|(_, n)| s.reference() == Some(*n));
+        let processing = order.is_some_and(|(job, _)| processing_reference(job, &entries));
+        let mut instruction = false;
+        for entry in &entries {
+            if processing && entry.message.code() == "3070" {
+                continue;
+            }
+            let n = code(entry)?;
             if matches!(n, 30 | 90 | 900 | 3020 | 3076 | 3913 | 3955 | 3956) {
                 return Err(AuthError::Feedback(n));
+            }
+            let Some((job, _)) = job else { continue };
+            if n == 3920 || (n == 3060 && order.is_some() && payment_mutation(job)) {
+                return Err(AuthError::Feedback(n));
+            }
+            let page = matches!(n, 3010 | 3040)
+                && (retrieval(job) || payment_mutation(job) || matches!(job, "HKIPS" | "HKISS"));
+            let correction = n == 3030 && matches!(job, "HKCSE" | "HKCME" | "HKCDE");
+            if page || correction || matches!(n, 3045..=3048) {
+                if instruction || order.is_none() || !terminal(job, entry) {
+                    return Err(AuthError::Feedback(n));
+                }
+                instruction = true;
             }
         }
     }
@@ -162,6 +276,7 @@ impl Reply {
         allow_cancellation: bool,
         job: Option<&str>,
     ) -> Result<Self, AuthError> {
+        let (process, details) = Self::hitan(segments, version, hktan)?;
         let mut codes = Codes::default();
         let mut warning_summary = false;
         let mut conflicting = false;
@@ -169,11 +284,25 @@ impl Reply {
         for s in segments {
             let bound = s.reference().is_some_and(|r| r == order || r == hktan);
             let entries = feedback(s)?;
+            // A standalone continuation can carry the original payment result.
+            // Process 4 never makes the appended HKTAN an order reference.
+            let business = job.filter(|job| {
+                s.reference() == Some(order)
+                    || (bound && process != Process::Start && matches!(*job, "HKCCS" | "HKIPZ"))
+            });
+            let processing = business.is_some_and(|job| processing_reference(job, &entries));
+            let cancellable = allow_cancellation
+                && s.reference() == Some(order)
+                && entries.iter().any(|e| e.message.code() == "0030");
             // Some banks attach repeated, undocumented 3982 notices to the
             // 3045 status instruction. Only that same HIRMS can qualify.
             let inquiry =
-                job == Some("HKIPZ") && bound && entries.iter().any(|e| e.message.code() == "3045");
+                business == Some("HKIPZ") && entries.iter().any(|e| e.message.code() == "3045");
             for entry in entries {
+                if processing && entry.message.code() == "3070" && !codes.processing {
+                    codes.processing = true;
+                    continue;
+                }
                 if inquiry && entry.message.code() == "3982" {
                     status_advice = true;
                     continue;
@@ -188,7 +317,7 @@ impl Reply {
                 // PIN/TAN D: only an order-scoped warning, never the global
                 // summary or code 0030 alone, can permit a cancellation.
                 match (n, s.reference()) {
-                    (3020 | 3030, Some(r)) if allow_cancellation && r == order => {
+                    (3020 | 3030, _) if cancellable => {
                         codes.corrections.push(entry);
                         continue;
                     }
@@ -206,26 +335,38 @@ impl Reply {
                     3955 => codes.decoupled = true,
                     3956 => codes.pending = true,
                     90 | 900 | 3913 => codes.consumed = true,
-                    3920 => (),
-                    3040 => codes.paginated = true,
-                    3045 | 3046 if job == Some("HKIPZ") && bound && !codes.instant_follow_up => {
-                        codes.instant_follow_up = true;
+                    3920 if job.is_none() => (),
+                    3010 | 3030 | 3040 | 3045..=3048
+                        if codes.terminal.is_none()
+                            && business.is_some_and(|job| terminal(job, &entry)) =>
+                    {
+                        codes.terminal = Some(n)
                     }
                     3000..=3999 => return Err(AuthError::Feedback(n)),
                     _ => (),
                 }
             }
         }
+        // Only a retrieval with its own page validator may finish on a
+        // continuation alone. Other jobs still need independent feedback.
+        if codes.terminal == Some(3040)
+            && !(codes.exempt || job.is_some_and(retrieval) || codes.positive && !warning_summary)
+        {
+            return Err(AuthError::Feedback(3040));
+        }
         if !codes.corrections.is_empty() {
             if conflicting || !codes.required {
                 return Err(AuthError::Unexpected("ambiguous cancellation challenge"));
             }
         } else if warning_summary
-            && !(codes.exempt || codes.decoupled || codes.pending || codes.instant_follow_up)
+            && !(codes.exempt
+                || codes.decoupled
+                || codes.pending
+                || codes.terminal.is_some()
+                || codes.processing)
         {
             return Err(AuthError::Feedback(3060));
         }
-        let (process, details) = Self::hitan(segments, version, hktan)?;
         if status_advice && process != Process::Status {
             return Err(AuthError::Feedback(3982));
         }

@@ -159,13 +159,57 @@ impl Responses {
         // PIN/TAN B.4.2.1 and B.4.2.2: final feedback refers to the order
         // even when indexed by the standalone HKTAN. Only 0020 explicitly
         // reports execution; receipt of a segment or a valid TAN does not.
-        if segments.codes.is_empty()
-            && let Some(n) = final_hktan
-            && let Some(status) = self.by_reference.remove(&n)
-            && let [code] = status.codes.as_slice()
-            && code.message.code() == "0020"
+        if let Some(n) = final_hktan
+            && let Some(status) = self.by_reference.get_mut(&n)
+            && status.codes.iter().any(|c| c.message.code() == "0020")
         {
-            segments.codes = status.codes;
+            if !segments.codes.is_empty()
+                || status
+                    .codes
+                    .iter()
+                    .any(|c| !matches!(c.message.code(), "0020" | "3070"))
+            {
+                return Err(DialogError::InconsistentFrame);
+            }
+            segments.codes = std::mem::take(&mut status.codes);
+        }
+        // Never discard an order warning or a competing final disposition
+        // when selecting one reference. Authorization consumed the exemption.
+        let mut summary = false;
+        let mut exempt = false;
+        for (r, code) in self.feedback() {
+            match code.message.code() {
+                "3060" if r.is_none() => summary = true,
+                "3076"
+                    if final_hktan.is_none()
+                        && self.raw.iter().any(|s| s.seg_type() == "HITAN") =>
+                {
+                    exempt = true
+                }
+                "3913" if final_hktan.is_some() => (),
+                "0010" | "0020" if r.is_some() && r == final_hktan => {
+                    return Err(DialogError::InconsistentFrame);
+                }
+                _ if code.severity == request::Severity::Warning => {
+                    return Err(DialogError::InconsistentFrame);
+                }
+                _ => (),
+            }
+        }
+        let explained = exempt
+            || segments
+                .codes
+                .iter()
+                .any(|c| c.severity == request::Severity::Warning && c.message.code() != "3060");
+        if (summary && !explained)
+            || segments
+                .codes
+                .iter()
+                .filter(|c| matches!(c.message.code(), "0010" | "0020"))
+                .count()
+                > 1
+        {
+            return Err(DialogError::InconsistentFrame);
         }
         if job == "HKSZT" {
             segments.data.extend(

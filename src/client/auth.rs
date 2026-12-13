@@ -320,12 +320,10 @@ impl AuthFlow {
         } = reply;
         // Continuing can signify acceptance of a bank correction (B.4.2).
         // Never ask for a TAN on warnings the caller cannot review.
-        if codes.instant_follow_up && ((self.reference.is_none() && !codes.exempt) || codes.pending)
+        if (codes.terminal.is_some() || codes.processing)
+            && ((self.reference.is_none() && !codes.exempt) || codes.pending)
         {
-            return Err(AuthError::Unexpected("premature instant payment status"));
-        }
-        if codes.paginated && ((self.reference.is_none() && !codes.exempt) || codes.pending) {
-            return Err(AuthError::Feedback(3040));
+            return Err(AuthError::Unexpected("premature business feedback"));
         }
         if codes.consumed && (self.reference.is_none() || codes.pending) {
             return Err(AuthError::Unexpected(
@@ -390,7 +388,7 @@ impl AuthFlow {
                 }));
             }
             if codes.pending
-                || !(codes.positive || codes.instant_follow_up)
+                || !(codes.positive || codes.terminal.is_some())
                 || !self.terminal_echo(&details)
             {
                 return Err(AuthError::Unexpected("not a terminal acknowledgment"));

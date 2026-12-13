@@ -15,10 +15,11 @@ use crate::{
         auth::AuthError,
         capabilities::Capabilities,
         operation::{Operation, Step},
+        statements::turnover::{TurnoverFormat, TurnoverReport},
     },
     dialog::{DialogConfig, request::ResponseSegments},
     parse_message,
-    segments::hk::Hkccs1,
+    segments::hk::{Hkcan1, Hkccs1},
     transport::Transport,
 };
 
@@ -74,6 +75,8 @@ struct Peer {
     initial: Option<String>,
     /// When present, expect cancellation rather than approval.
     cancellation: Option<String>,
+    /// Expected request segment types and reply for each scripted exchange.
+    script: Vec<(&'static [&'static str], &'static str)>,
 }
 
 impl Transport for Peer {
@@ -89,6 +92,22 @@ impl Transport for Peer {
         };
         assert_eq!(signature.de(1, 0), Some(&b"900"[..]));
         let body = match (n, jobs) {
+            _ if !self.script.is_empty() => {
+                let (expected, reply) = self.script[n - 1];
+                assert!(
+                    jobs.iter()
+                        .map(|s| s.seg_type())
+                        .eq(expected.iter().copied())
+                );
+                if jobs[0].seg_type() == "HKCAN" {
+                    let order = jobs[0].decode_as::<Hkcan1>().expect("camt order");
+                    assert_eq!(order.aufsetzpunkt.as_deref(), (n > 1).then_some("next:+"));
+                } else if jobs[0].seg_type() == "HKTAN" {
+                    assert_eq!(jobs[0].de(0, 0), Some(b"S".as_slice()));
+                    assert_eq!(jobs[0].de(4, 0), Some(b"ref".as_slice()));
+                }
+                reply
+            }
             (1, [transfer, hktan]) => {
                 assert_eq!((transfer.seg_type(), transfer.seg_num()), ("HKCCS", 3));
                 assert_eq!(
@@ -146,21 +165,25 @@ impl Transport for Peer {
     }
 }
 
-/// Opens a synthetic business dialog with either interactive or app approval.
-fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
-    let parameters = if let Some(delays) = app {
+/// Advertises an interactive method or the supplied polling policy.
+fn parameters(app: Option<&str>) -> String {
+    if let Some(delays) = app {
         PARAMETERS.replace(
             "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N:1'",
             &format!("APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:{delays}'"),
         )
     } else {
         PARAMETERS.to_owned()
-    };
+    }
+}
+
+/// Opens a synthetic business dialog with either interactive or app approval.
+fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
     let peer = Peer {
         decoupled: app.is_some(),
         ..Default::default()
     };
-    configured(peer, &parameters, timeout)
+    configured(peer, &parameters(app), timeout)
 }
 
 /// Advertises cancellation for the selected method and scripts both replies.
@@ -493,6 +516,157 @@ async fn approval_wait_overlaps_each_poll_delay() {
     assert!(start.elapsed() >= Duration::from_millis(990));
     tokio::time::sleep(Duration::from_millis(1050)).await;
     assert!(matches!(next.poll().await, Ok(Step::Complete(_))));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
+}
+
+/// Scripts one payment sent without `HKTAN`.
+fn unchallenged(reply: &'static str) -> Client<Peer> {
+    configured(
+        Peer {
+            script: vec![(&["HKCCS"], reply)],
+            ..Default::default()
+        },
+        &PARAMETERS.replace("HKCCS:J", "HKCCS:N"),
+        Duration::from_secs(5),
+    )
+}
+
+/// The same order advice must survive extraction with or without an exemption.
+#[tokio::test]
+async fn processing_reference_requires_its_own_payment_disposition() {
+    let receipt = "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+0010::Received+3070::Processing:abc?:1'";
+    for exempt in [true, false] {
+        let mut client = if exempt {
+            let mut client = ready(None, Duration::from_secs(5));
+            client.transport.initial = Some(format!(
+                "{receipt}HIRMS:4:2:4+3076::Exempt'HITAN:5:7:4+4++noref+nochallenge'"
+            ));
+            client
+        } else {
+            unchallenged(receipt)
+        };
+        let result = payment(&mut client).await.expect("payment receipt");
+        assert_eq!(result.codes.len(), 2);
+        assert_eq!(result.codes[1].message.code(), "3070");
+        assert_eq!(result.codes[1].parameters, ["abc:1"]);
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 1);
+    }
+    for reply in [
+        "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+0020::OK'",
+        "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3070::Processing:abc'",
+        "HIRMG:2:2+3070::Processing:abc'HIRMS:3:2:3+0020::OK'",
+        "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::OK+3040::More:cursor'",
+        "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0010::Received+0020::Executed'",
+    ] {
+        let mut client = unchallenged(reply);
+        assert!(payment(&mut client).await.is_err());
+        assert_poisoned(&mut client, 1).await;
+    }
+}
+
+/// An exemption may return an empty result but cannot hide a continuation.
+#[tokio::test]
+async fn exempt_period_read_distinguishes_empty_from_misdirected_partial() {
+    let params = parameters(Some("0:0::J")).replace("HKCCS:J", "HKCAZ:J")
+        + concat!(
+            "HICAZS:6:1:4+1+1+1+90:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'",
+            "HISPAS:7:3:4+1+1+1+N:J:N:N:0'HIUPA:8:4:4+12345+4+0'",
+            "HIUPD:9:6:4+1234567::280:10020030++12345+1+EUR+Holder++Giro++HKCAZ:1'"
+        );
+    for (empty, reply) in [
+        (
+            true,
+            "HIRMG:2:2+3060::Warnings+3076::Exempt'HIRMS:3:2:3+3010::Empty'HITAN:4:7:4+4++noref+nochallenge'",
+        ),
+        (
+            false,
+            concat!(
+                "HIRMG:2:2+3076::Exempt'HIRMS:3:2:3+0020::OK'HIRMS:4:2:4+3040::More:cursor'",
+                "HITAN:5:7:4+4++noref+nochallenge'",
+                "HICAZ:6:1:3+::1234567::280:10020030+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+@1@x'"
+            ),
+        ),
+    ] {
+        let peer = Peer {
+            script: vec![(&["HKCAZ", "HKTAN"], reply)],
+            ..Default::default()
+        };
+        let mut client = configured(peer, &params, Duration::from_secs(5));
+        let id = *client.accounts().next().expect("fixture account").0;
+        let result = client
+            .transactions(
+                &id,
+                None,
+                None,
+                TurnoverFormat::Camt052("urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"),
+            )
+            .await;
+        if empty {
+            let pages = result.expect("empty result");
+            assert_eq!(pages.len(), 1);
+            assert!(pages[0].records.is_empty() && !pages[0].more);
+        } else {
+            assert!(matches!(result, Err(Error::Unconfirmed { .. })));
+            assert_poisoned(&mut client, 1).await;
+        }
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 1);
+    }
+}
+
+/// A polled first page leads to one exempt continuation with the exact cursor.
+#[tokio::test]
+async fn approved_turnover_pages_reach_the_statement_validator() {
+    let params = parameters(Some("0:0::J")).replace("HKCCS:J", "HKCAN:J")
+        + concat!(
+            "HICANS:6:7:4+1+1+1+90:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'",
+            "HIUPA:7:4:4+12345+4+0'HIUPD:8:6:4+1234567::280:10020030++12345+1+EUR+Holder++Giro++HKCAN:1'"
+        );
+    let peer = Peer {
+        script: vec![
+            (
+                &["HKCAN", "HKTAN"],
+                "HIRMG:2:2+3955::Approve'HITAN:3:7:4+4++ref+Check app'",
+            ),
+            (
+                &["HKTAN"],
+                concat!(
+                    "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+3040::More:next?:?+'HITAN:4:7:3+S++ref+Check app'",
+                    "HICAN:5:1:3+::1234567::280:10020030+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+@1@a'"
+                ),
+            ),
+            (
+                &["HKCAN", "HKTAN"],
+                concat!(
+                    "HIRMG:2:2+3076::Exempt'HIRMS:3:2:3+0020::OK'HITAN:4:7:4+4++noref+nochallenge'",
+                    "HICAN:5:1:3+::1234567::280:10020030+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+@1@b'"
+                ),
+            ),
+        ],
+        ..Default::default()
+    };
+    let mut client = configured(peer, &params, Duration::from_secs(5));
+    let id = *client.accounts().next().expect("fixture account").0;
+    let mut pages = Vec::new();
+    let Step::ConfirmOnDevice(step) = client
+        .new_transactions(
+            &id,
+            TurnoverFormat::Camt052("urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"),
+            |page| {
+                let [TurnoverReport::Camt052(row)] = page.records.as_slice() else {
+                    panic!("expected one camt field");
+                };
+                pages.push((row.booked[0][0], page.more));
+                Ok(())
+            },
+        )
+        .start()
+        .await
+        .expect("challenge")
+    else {
+        panic!("expected approval");
+    };
+    assert!(matches!(step.poll().await, Ok(Step::Complete(()))));
+    assert_eq!(pages, [(b'a', true), (b'b', false)]);
     assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
 }
 

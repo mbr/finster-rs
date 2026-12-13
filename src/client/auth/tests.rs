@@ -229,6 +229,105 @@ fn terminal_echo_is_bound_across_pending_status() {
     }
 }
 
+/// Only the corresponding job may interpret an empty page or a status instruction.
+#[test]
+fn job_instructions_are_terminal_only_for_their_own_order() {
+    for (job, code) in [
+        ("HKCAZ", "3010"),
+        ("HKCAN", "3010"),
+        ("HKCDB", "3010"),
+        ("HKIPS", "3045"),
+        ("HKIPS", "3010"),
+        ("HKIPM", "3047"),
+        ("HKIPE", "3047"),
+        ("HKIPE", "3048"),
+        ("HKISS", "3047"),
+        ("HKISS", "3048"),
+        ("HKISS", "3010"),
+        ("HKIPZ", "0020::Executed+3070"),
+        ("HKCSE", "0020::Executed+3030"),
+        ("HKCME", "0020::Executed+3030"),
+        ("HKCDE", "0020::Executed+3030"),
+        ("HKDSE", "0010::Received+3070"),
+        ("HKDSC", "0020::Executed+3070"),
+        ("HKDMC", "0010::Received+3070"),
+    ] {
+        let feedback = format!("HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+{code}::Advice:opaque'");
+        let exempt =
+            format!("{feedback}HIRMS:4:2:4+3076::Exempt'HITAN:5:7:4+4++noref+nochallenge'");
+        let final_reply = format!("{feedback}HITAN:4:7:3+S++ref'");
+        assert!(
+            matches!(
+                flow(APP).receive_job(&body(&exempt), 3, 4, Some(job)),
+                Ok(AuthOutcome::Complete)
+            ),
+            "{job} {code}"
+        );
+        assert!(
+            matches!(
+                status().receive_job(&body(&final_reply), 3, 3, Some(job)),
+                Ok(AuthOutcome::Complete)
+            ),
+            "{job} {code}"
+        );
+        let challenge = format!("{feedback}HIRMS:4:2:4+3955::Approve'HITAN:5:7:4+4++ref+Original'");
+        assert!(
+            flow(APP)
+                .receive_job(&body(&challenge), 3, 4, Some(job))
+                .is_err()
+        );
+        let pending = final_reply.replace("3060", "3956");
+        assert!(
+            status()
+                .receive_job(&body(&pending), 3, 3, Some(job))
+                .is_err()
+        );
+    }
+    for (job, codes) in [
+        ("HKCCS", "3010::Empty"),
+        ("HKCCS", "0020::Executed+3030::Changed:opaque"),
+        ("HKCSE", "0020::Executed+3030::Changed"),
+        ("HKCCS", "3070::Advice:id"),
+        ("HKCCS", "0010::Received+3070::No reference"),
+        ("HKCCS", "0020::Executed+3070::Ref:a+3070::Ref:b"),
+        ("HKCCM", "0020::Executed+3040::More:cursor"),
+        ("HKCAN", "3040::Missing cursor"),
+        ("HKIPZ", "3047::Batch"),
+        ("HKIPM", "3048::Scheduled"),
+        ("HKISS", "3047::Retry+3048::Later"),
+        ("HKCAN", "3010::Empty+3040::More:a"),
+        ("HKCAN", "3040::More:a+3040::More:b"),
+        ("HKCAZ", "0020::Done+3070::Advice:id"),
+        ("HKCCS", "0020::Done"),
+    ] {
+        let wire = format!("HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+{codes}'HITAN:4:7:3+S++ref'");
+        assert!(
+            status().receive_job(&body(&wire), 3, 3, Some(job)).is_err(),
+            "{job} {codes}"
+        );
+    }
+}
+
+/// An initial `HKTAN` never owns the business result, even if SCA was waived.
+#[test]
+fn misplaced_advice_cannot_disappear_on_exemption() {
+    for (job, warning) in [
+        ("HKCAZ", "3040::More:cursor"),
+        ("HKCAN", "3010::Empty"),
+        ("HKIPS", "3045::Retry"),
+        ("HKCCS", "3070::Reference:id"),
+    ] {
+        let wire = format!(
+            "HIRMG:2:2+3076::Exempt'HIRMS:3:2:3+0020::Done'HIRMS:4:2:4+0020::OK+{warning}'HITAN:5:7:4+4++noref+nochallenge'"
+        );
+        assert!(
+            flow(APP)
+                .receive_job(&body(&wire), 3, 4, Some(job))
+                .is_err()
+        );
+    }
+}
+
 /// Pending status cannot override query limits, change the reference or trigger a TAN prompt.
 #[test]
 fn decoupled_status_is_bounded_and_never_resubmits() {

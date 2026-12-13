@@ -121,7 +121,7 @@ impl Transport for Bank {
             }
             _ => panic!("unexpected order or replay"),
         };
-        let summary = if rows.contains("3982::") {
+        let summary = if rows.contains("3982::") || rows.contains("3070::") {
             "3060::Warnings"
         } else {
             "0010::OK"
@@ -203,7 +203,7 @@ async fn instant_payment_after_review() {
         (
             2,
             false,
-            "HIRMS:3:2:3+0020::OK'HIIPZ:4:2:3+ID++7'HITAN:5:7:3+S++ref'",
+            "HIRMS:3:2:3+0020::OK+3070::Processing:abc?:1'HIIPZ:4:2:3+ID++7'HITAN:5:7:3+S++ref+Check amount'",
             "7",
         ),
         (
@@ -250,6 +250,10 @@ async fn instant_payment_after_review() {
             panic!("expected final feedback")
         };
         assert_eq!(receipt.orders[0].status.as_deref(), Some(expected));
+        if last.contains("3070") {
+            assert_eq!(receipt.feedback[1].message.code(), "3070");
+            assert_eq!(receipt.feedback[1].parameters, ["abc:1"]);
+        }
         assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
         if expected == "3" {
             if last.contains("3982") {
@@ -398,6 +402,14 @@ async fn verified_payment() {
     for (last, accepted) in [
         ("HIRMS:3:2:4+0020::Executed'HITAN:4:7:3+S++ref'", true),
         ("HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++ref'", true),
+        (
+            "HIRMS:3:2:3+0020::Executed+3070::Processing:id'HITAN:4:7:3+S++ref+Check amount'",
+            true,
+        ),
+        (
+            "HIRMS:3:2:4+0010::Received+3070::Processing:id'HITAN:4:7:3+S++ref'",
+            true,
+        ),
         ("HIRMS:3:2:3+0010::Status only'HITAN:4:7:3+S++ref'", false),
         (
             "HIRMS:3:2:3+0900::Approval valid'HITAN:4:7:3+S++ref'",
@@ -409,7 +421,19 @@ async fn verified_payment() {
             false,
         ),
         (
-            "HIRMS:3:2:3+0020::Executed'HIRMS:4:2:4+3040::Partial'HITAN:5:7:3+S++ref'",
+            "HIRMS:3:2:3+0020::Executed'HIRMS:4:2:4+3040::Partial:cursor'HITAN:5:7:3+S++ref'",
+            false,
+        ),
+        (
+            "HIRMS:3:2:4+0020::Executed'HIRMS:4:2:3+3040::Partial:cursor'HITAN:5:7:3+S++ref'",
+            false,
+        ),
+        (
+            "HIRMS:3:2:4+0010::Received+0020::Executed'HITAN:4:7:3+S++ref'",
+            false,
+        ),
+        (
+            "HIRMS:3:2:4+0020::Executed'HIRMS:4:2:3+3070::Processing:id'HITAN:5:7:3+S++ref'",
             false,
         ),
     ] {
@@ -423,10 +447,22 @@ async fn verified_payment() {
         else {
             panic!("missing challenge");
         };
-        assert_eq!(
-            matches!(approval.poll().await, Ok(Step::Complete(_))),
-            accepted
-        );
+        match approval.poll().await {
+            Ok(Step::Complete(Outcome::Accepted(receipt))) if accepted => {
+                if last.contains("3070") {
+                    assert_eq!(receipt.feedback[1].message.code(), "3070");
+                    assert_eq!(receipt.feedback[1].parameters, ["id"]);
+                }
+            }
+            Err(Error::Unconfirmed { codes }) if last.contains("3040") => {
+                assert_eq!(codes, ["0010", "0020", "3040"]);
+            }
+            Err(_) if !accepted && !last.contains("3040") => (),
+            _ => panic!("unexpected outcome for {last}"),
+        }
+        if !accepted {
+            assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+        }
         assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
     }
     for invalid in [
