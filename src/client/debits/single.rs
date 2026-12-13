@@ -114,14 +114,9 @@ fn inventory_page(
     version: u16,
     formats: &[String],
 ) -> Result<Vec<ScheduledDebit>, Error> {
-    let target = match inventory {
-        DebitInventory::Consumer => "HIDBS",
-        DebitInventory::Corporate => "HIBBS",
-    };
     response
         .data
         .iter()
-        .filter(|s| s.seg_type() == target)
         .map(|s| {
             macro_rules! fields {
                 ($p:expr, $del:expr, $cancel:expr, $status:expr) => {{
@@ -659,8 +654,13 @@ mod tests {
 
     use sec::Secret;
 
-    use super::{Client, DebitInventory, Pain008};
-    use crate::{dialog::DialogConfig, parse_message, transport::Transport};
+    use super::{Client, DebitInventory, Pain008, inventory_page};
+    use crate::{
+        client::capabilities::Capabilities,
+        dialog::{DialogConfig, request::ResponseSegments},
+        parse_message,
+        transport::Transport,
+    };
 
     /// Canonical schema supported by the fixture bank.
     const FORMAT: &str = "urn:iso:std:iso:20022:tech:xsd:pain.008.001.02";
@@ -676,6 +676,38 @@ mod tests {
         format!(
             r#"<Document xmlns="{FORMAT}"><CstmrDrctDbtInitn><GrpHdr><NbOfTxs>1</NbOfTxs></GrpHdr><PmtInf><PmtMtd>DD</PmtMtd><PmtTpInf><LclInstrm><Cd>{instrument}</Cd></LclInstrm><SeqTp>OOFF</SeqTp></PmtTpInf><ReqdColltnDt>{date}</ReqdColltnDt><CdtrAcct><Id><IBAN>{IBAN}</IBAN></Id></CdtrAcct><CdtrAgt><FinInstnId><BIC>COBADEFFXXX</BIC></FinInstnId></CdtrAgt><DrctDbtTxInf><InstdAmt Ccy="EUR">12.34</InstdAmt><DrctDbtTx><MndtRltdInf><MndtId>mandate</MndtId><DtOfSgntr>2020-12-01</DtOfSgntr></MndtRltdInf></DrctDbtTx><Dbtr><Nm>Example</Nm></Dbtr><DbtrAcct><Id><IBAN>{IBAN}</IBAN></Id></DbtrAcct></DrctDbtTxInf></PmtInf></CstmrDrctDbtInitn></Document>"#
         )
+    }
+
+    /// A valid consumer row must not hide a second row from another job.
+    #[test]
+    fn mixed_inventory_families_fail_the_page() {
+        let caps = Capabilities::from_init(&parse_message(
+            b"HIUPD:9:6:4+1234567::280:10020030+DE89370400440532013000+12345+1+EUR+Holder++Merchant'",
+        ).expect("account")).expect("UPD");
+        let id = *caps.accounts().next().expect("inventory account").0;
+        let xml = xml("CORE");
+        let doc = Pain008::parse(xml.as_bytes().to_vec(), FORMAT.into()).expect("document");
+        let row = format!(
+            "+{IBAN}:COBADEFFXXX+{}+@{}@{xml}+id+J+J'",
+            FORMAT.replace(':', "?:"),
+            xml.len()
+        );
+        let mut r = ResponseSegments::new();
+        r.data = parse_message(format!("HIDBS:4:1:3{row}HIBBS:5:1:3{row}").as_bytes())
+            .expect("inventory");
+        let read = |r: &ResponseSegments| {
+            inventory_page(
+                r,
+                (id, 1),
+                &doc.metadata().creditor,
+                DebitInventory::Consumer,
+                1,
+                &[FORMAT.into()],
+            )
+        };
+        assert!(read(&r).is_err());
+        r.data.pop();
+        assert_eq!(read(&r).expect("consumer page").len(), 1);
     }
 
     /// Peer returning one complete scheduled collection workflow.
