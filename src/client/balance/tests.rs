@@ -97,7 +97,7 @@ async fn negotiated_layout_controls_the_exchange_and_result() {
         );
         assert!(matches!(
             client.login().await.expect("initialized dialog"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         assert_eq!(
             (

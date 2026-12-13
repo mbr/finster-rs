@@ -105,7 +105,7 @@ async fn lost_transfer_acknowledgement_is_not_replayed() {
         );
         assert!(matches!(
             client.login().await.expect("test login"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         let id = *client.accounts().next().expect("account").0;
         let doc = TransferDocument::new(

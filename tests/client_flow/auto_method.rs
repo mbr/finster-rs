@@ -158,7 +158,7 @@ async fn logged_in(calls: &Arc<AtomicUsize>) -> Client<Peer> {
     );
     assert!(matches!(
         client.login().await.expect("login"),
-        LoginStep::Ready
+        LoginStep::Ready(_)
     ));
     client
 }
@@ -266,7 +266,7 @@ async fn sync_method_serves_exempt_orders_and_stops_on_challenge() {
         } else {
             assert!(matches!(
                 client.login().await.expect("exempt login"),
-                LoginStep::Ready
+                LoginStep::Ready(_)
             ));
             let id = *client.accounts().next().expect("authenticated account").0;
             assert_eq!(

@@ -75,7 +75,7 @@ async fn lost_block_reply_is_not_replayed() {
     );
     assert!(matches!(
         client.login().await.expect("init"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     let account = *client
         .capabilities()

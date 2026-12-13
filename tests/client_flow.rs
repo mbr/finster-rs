@@ -7,11 +7,11 @@ mod named_medium;
 #[path = "client_flow/peer.rs"]
 mod peer;
 
-use std::{env, io, process::Command};
+use std::{env, io, process::Command, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use finster::{
-    client::{Client, Error, login::LoginStep},
+    client::{Client, Error, capabilities::Capabilities, login::LoginStep},
     dialog::DialogConfig,
 };
 use peer::Peer;
@@ -19,7 +19,7 @@ use sec::Secret;
 use tracing_subscriber::EnvFilter;
 
 /// Opens a synthetic dialog whose peer will identify `account` in its report.
-async fn login(account: &str) -> (Client<Peer>, Peer) {
+async fn login(account: &str) -> (Client<Peer>, Arc<Capabilities>, Peer) {
     let peer = Peer::reporting(account);
     let mut client = Client::new(
         peer.clone(),
@@ -30,28 +30,26 @@ async fn login(account: &str) -> (Client<Peer>, Peer) {
             system_id: Some("2".into()),
         },
     );
-    assert!(matches!(
-        client.login().await.expect("dialog initialized"),
-        LoginStep::Ready
-    ));
-    (client, peer)
+    let LoginStep::Ready(caps) = client.login().await.expect("dialog initialized") else {
+        panic!("expected login without a challenge")
+    };
+    (client, caps, peer)
 }
 
 /// The same dialog must keep its account permissions, negotiated job version,
 /// dialog ID and sequence number through the final `HKEND` acknowledgement.
 #[tokio::test]
 async fn cached_accounts_govern_the_signed_balance_exchange() {
-    let (mut client, peer) = login("1234567").await;
-    let caps = client.capabilities();
+    let (mut client, caps, peer) = login("1234567").await;
+    assert!(Arc::ptr_eq(&caps, client.capabilities()));
     assert_eq!((caps.bpd_version(), caps.upd_version()), (3, 4));
     let [(current, giro), (restricted, savings)] = caps.accounts().collect::<Vec<_>>()[..] else {
         panic!("expected both account records from the init reply")
     };
     assert_eq!(giro.product.as_deref(), Some("Giro Spezial"));
     assert_eq!(savings.product.as_deref(), Some("Sparen"));
-    let (current, restricted) = (*current, *restricted);
     assert!(matches!(
-        client.balance(&restricted).await,
+        client.balance(restricted).await,
         Err(Error::NotAllowed { codes }) if codes.is_empty()
     ));
     assert_eq!(
@@ -59,7 +57,7 @@ async fn cached_accounts_govern_the_signed_balance_exchange() {
         1,
         "preflight rejection must not send a request"
     );
-    let balance = client.balance(&current).await.expect("permitted balance");
+    let balance = client.balance(current).await.expect("permitted balance");
     assert_eq!(balance.booked.to_string(), "-42.07 EUR");
     assert_eq!(
         balance.pending.expect("pending credit").to_string(),
@@ -80,13 +78,15 @@ async fn trace_disclosure_boundary() {
             .with_writer(io::stderr)
             .with_ansi(false)
             .init();
-        let (mut client, _) = login("1234567").await;
-        let ids: Vec<_> = client.accounts().map(|(id, _)| *id).collect();
+        let (mut client, caps, _) = login("1234567").await;
+        let mut accounts = caps.accounts();
+        let (current, _) = accounts.next().expect("current account");
+        let (restricted, _) = accounts.next().expect("restricted account");
         assert!(matches!(
-            client.balance(&ids[1]).await,
+            client.balance(restricted).await,
             Err(Error::NotAllowed { .. })
         ));
-        client.balance(&ids[0]).await.expect("permitted balance");
+        client.balance(current).await.expect("permitted balance");
         client.close().await.expect("orderly close");
         return;
     }
@@ -154,10 +154,10 @@ async fn trace_disclosure_boundary() {
 /// another account's report to the account that was queried.
 #[tokio::test]
 async fn a_success_reply_for_another_account_is_not_a_balance() {
-    let (mut client, peer) = login("1234568").await;
-    let requested = *client.accounts().next().expect("current account").0;
+    let (mut client, caps, peer) = login("1234568").await;
+    let (requested, _) = caps.accounts().next().expect("current account");
     assert!(matches!(
-        client.balance(&requested).await,
+        client.balance(requested).await,
         Err(Error::Protocol(_))
     ));
     assert_eq!(peer.count(), 2);

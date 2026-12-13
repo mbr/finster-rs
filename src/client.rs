@@ -1,6 +1,10 @@
 //! Stateful async PIN/TAN client for one FinTS dialog.
 //!
-//! [`Client::login`] returns a [`login::LoginStep`]. For business calls, use
+//! [`Client::login`] returns a [`login::LoginStep`]. Once you reach
+//! [`login::LoginStep::Ready`], you can iterate over the shared account
+//! snapshot while making requests on the client.
+//!
+//! For business calls, use
 //! `client.balance(&id).await?` to run unattended or
 //! `client.balance(&id).start().await?` to handle [`operation::Step`]s.
 //! Choose before submitting: a challenge cannot be recovered by retrying.
@@ -26,6 +30,8 @@ mod session;
 #[cfg(test)]
 mod session_tests;
 pub mod statements;
+
+use std::sync::Arc;
 
 use auth::{AuthError, integration::Authorization};
 use capabilities::{Capabilities, CapabilityError};
@@ -168,7 +174,7 @@ pub struct Client<T: Transport> {
     /// Wire envelope, credentials and sequence numbers.
     dialog: Dialog,
     /// Bank and customer parameter snapshot from this initialization.
-    capabilities: Capabilities,
+    capabilities: Arc<Capabilities>,
     /// PIN/TAN method and medium bound to this dialog.
     auth: Authorization,
     /// Tracks dialog state and hands challenges to the current operation.

@@ -1,6 +1,6 @@
 //! Drives login until the caller must act or the business dialog is ready.
 
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use sec::Secret;
 
@@ -21,8 +21,11 @@ use crate::{
 /// The next decision for this login. Dropping an unanswered step abandons the client.
 #[must_use = "only Ready permits business jobs"]
 pub enum LoginStep<'a, T: Transport> {
-    /// Login completed and the client accepts business jobs.
-    Ready,
+    /// Login completed. The client accepts business jobs.
+    ///
+    /// The snapshot is shared with [`Client::capabilities`]. Its account IDs
+    /// are valid only for this login.
+    Ready(Arc<Capabilities>),
     /// Select a device from a closed inventory dialog.
     ChooseDevice(ChooseDevice<'a, T>),
     /// Enter the TAN for this initialization.
@@ -34,7 +37,7 @@ pub enum LoginStep<'a, T: Transport> {
 impl<T: Transport> fmt::Debug for LoginStep<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Ready => "Ready",
+            Self::Ready(_) => "Ready",
             Self::ChooseDevice(_) => "ChooseDevice",
             Self::EnterTan(_) => "EnterTan",
             Self::ConfirmOnDevice(_) => "ConfirmOnDevice",
@@ -232,10 +235,10 @@ impl<'a, T: Transport> Driver<'a, T> {
                 Phase::Cached => {}
             }
             self.client.auth.ingest(&caps)?;
-            self.client.capabilities = *caps;
+            self.client.capabilities = caps.into();
             self.client.activate();
             tracing::info!("FinTS login complete");
-            return Ok(LoginStep::Ready);
+            return Ok(LoginStep::Ready(Arc::clone(&self.client.capabilities)));
         }
     }
 }

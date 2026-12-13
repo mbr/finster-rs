@@ -1,5 +1,7 @@
 //! Runs dialog lifecycle transitions and serializes authenticated exchanges.
 
+use std::sync::Arc;
+
 use super::{
     Client, Error, auth,
     capabilities::{AccountId, Capabilities},
@@ -58,8 +60,13 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    /// Returns the bank and user parameter snapshot from initialization.
-    pub fn capabilities(&self) -> &Capabilities {
+    /// Returns the bank and user parameters from login, or an empty snapshot
+    /// before login completes.
+    ///
+    /// Clone the [`Arc`] to inspect accounts while making requests on this
+    /// client. The snapshot is the same one returned by
+    /// [`LoginStep::Ready`](super::login::LoginStep::Ready).
+    pub fn capabilities(&self) -> &Arc<Capabilities> {
         &self.capabilities
     }
 

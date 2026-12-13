@@ -107,7 +107,7 @@ async fn login(peer: &Peer) -> (Client<Peer>, AccountId) {
     );
     assert!(matches!(
         client.login().await.expect("initialization"),
-        LoginStep::Ready
+        LoginStep::Ready(_)
     ));
     let id = *client
         .capabilities()

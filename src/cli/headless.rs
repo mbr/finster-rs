@@ -109,7 +109,7 @@ async fn login(client: &mut Client<HttpsTransport>) -> Result<(), ClientError> {
     let mut deadline = None;
     loop {
         step = match step {
-            LoginStep::Ready => return Ok(()),
+            LoginStep::Ready(_) => return Ok(()),
             LoginStep::ChooseDevice(_) => return Err(MEDIUM.into()),
             LoginStep::EnterTan(_) => return Err(TAN.into()),
             LoginStep::ConfirmOnDevice(approval) => {

@@ -83,7 +83,7 @@ async fn quoted_branch_order_uses_negotiated_account_after_paged_rates() {
     );
     assert!(matches!(
         client.login().await.expect("init"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     let euro = "EUR".parse().expect("currency");
     assert!(

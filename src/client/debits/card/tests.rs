@@ -115,7 +115,7 @@ async fn lost_merchant_acknowledgement_is_never_retried() {
     );
     assert!(matches!(
         client.login().await.expect("initialized dialog"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     let id = *client.capabilities().accounts().next().expect("merchant").0;
     let today = crate::client::banking_now().expect("bank timezone").date();

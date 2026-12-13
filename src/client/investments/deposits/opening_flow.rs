@@ -106,7 +106,7 @@ async fn client() -> Client<Peer> {
     );
     assert!(matches!(
         client.login().await.expect("offline login"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     client
 }

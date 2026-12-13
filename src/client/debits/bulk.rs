@@ -648,7 +648,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("login"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         let id = *client.capabilities().accounts().next().expect("creditor").0;
         let descriptor = SUPPORTED_DESCRIPTORS[0];

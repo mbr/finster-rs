@@ -85,7 +85,7 @@ async fn selects_current_offer_and_requires_job_level_receipt() {
     );
     assert!(matches!(
         client.login().await.expect("initialize"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     assert_eq!(
         client

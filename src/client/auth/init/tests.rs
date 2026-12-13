@@ -211,7 +211,7 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
     ] {
         let mut client = Client::new(Once(body, AtomicUsize::default()), config(Some("owned")));
         match client.login().await {
-            Ok(LoginStep::Ready) => assert!(accepted),
+            Ok(LoginStep::Ready(_)) => assert!(accepted),
             Err(_) => assert!(!accepted),
             Ok(_) => panic!("unexpected login challenge"),
         }
@@ -354,7 +354,7 @@ async fn negotiates_method_before_issuing_login_tan() {
         );
         if let Some(tan) = answer {
             match step.submit(Secret::new(tan.to_owned())).await {
-                Ok(LoginStep::Ready) => assert_eq!(tan, "123456"),
+                Ok(LoginStep::Ready(_)) => assert_eq!(tan, "123456"),
                 Err(Error::Authorization(AuthError::InvalidTan)) => assert_eq!(tan, "abc123"),
                 _ => panic!("unexpected TAN result"),
             }

@@ -82,7 +82,7 @@ async fn respects_depot_permissions_and_assembles_binary_continuations() {
     );
     assert!(matches!(
         client.login().await.expect("offline login"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     let depot = *client
         .capabilities()

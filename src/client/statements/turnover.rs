@@ -549,7 +549,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("fixture initialization"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         let id = *client.accounts().next().expect("fixture account").0;
         client

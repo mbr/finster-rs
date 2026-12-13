@@ -131,7 +131,7 @@ async fn sync_then_reinitialize_and_refuse_stale_close() {
         });
         assert!(matches!(
             c.login().await.expect("synchronization and initialization"),
-            LoginStep::Ready
+            LoginStep::Ready(_)
         ));
         assert_eq!(c.system_id(), Some("customer-system"));
         assert_eq!(c.close().await.is_err(), stale);

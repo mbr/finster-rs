@@ -93,7 +93,7 @@ async fn only_permitted_payment_is_sent_and_reporting_warning_survives() {
     );
     assert!(matches!(
         client.login().await.expect("test login"),
-        crate::client::login::LoginStep::Ready
+        crate::client::login::LoginStep::Ready(_)
     ));
     let id = *client.accounts().next().expect("test account").0;
     let mut invalid = transfer();

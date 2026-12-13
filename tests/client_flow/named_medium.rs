@@ -365,7 +365,7 @@ async fn manual_login_requests_confirmation_even_after_pending() {
         if retry {
             assert!(matches!(
                 next.poll().await.expect("bank acknowledged approval"),
-                LoginStep::Ready
+                LoginStep::Ready(_)
             ));
             let id = if case == Case::CachedManual {
                 "owned-system"

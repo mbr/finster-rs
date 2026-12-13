@@ -1062,7 +1062,7 @@ mod tests {
             );
             assert!(matches!(
                 client.login().await.expect("offline initialization"),
-                crate::client::login::LoginStep::Ready
+                crate::client::login::LoginStep::Ready(_)
             ));
             let depot = *client
                 .capabilities()

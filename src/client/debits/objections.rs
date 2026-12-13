@@ -447,7 +447,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("synthetic login"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         let id = *client.accounts().next().expect("fixture account").0;
         let inventory = client

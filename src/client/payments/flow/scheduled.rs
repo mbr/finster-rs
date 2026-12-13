@@ -110,7 +110,7 @@ async fn open(jobs: &'static [&'static str]) -> (Client<Bank>, AccountId) {
     );
     assert!(matches!(
         client.login().await.expect("login"),
-        LoginStep::Ready
+        LoginStep::Ready(_)
     ));
     let id = *client.accounts().next().expect("debtor").0;
     (client, id)

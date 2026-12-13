@@ -740,7 +740,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("test login"),
-            LoginStep::Ready
+            LoginStep::Ready(_)
         ));
         client
     }

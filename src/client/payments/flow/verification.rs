@@ -215,7 +215,8 @@ fn ready(initial: String, last: &'static str) -> Client<Bank> {
         .expect("new client");
     client.capabilities =
         Capabilities::from_init(&parse_message(PARAMETERS.as_bytes()).expect("parameters"))
-            .expect("capabilities");
+            .expect("capabilities")
+            .into();
     client
         .auth
         .ingest(&client.capabilities)
@@ -243,7 +244,8 @@ fn instant(version: u16, conversion: bool, last: &'static str) -> Client<Bank> {
         .replace("HKSPA:1'", "HKSPA:1+HKIPS:1'HIIPSS:13:1:4+1+1+1+0'");
     client.capabilities =
         Capabilities::from_init(&parse_message(bpd.as_bytes()).expect("parameters"))
-            .expect("capabilities");
+            .expect("capabilities")
+            .into();
     client
 }
 

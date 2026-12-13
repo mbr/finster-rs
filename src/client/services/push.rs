@@ -290,7 +290,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("dialog"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         assert!(client.registered_push_products(Some(8)).await.is_err());
         let products = client

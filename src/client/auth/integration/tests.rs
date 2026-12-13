@@ -220,7 +220,8 @@ fn configured(peer: Peer, parameters: &str, timeout: Duration) -> Client<Peer> {
         .expect("new client");
     client.capabilities =
         Capabilities::from_init(&parse_message(parameters.as_bytes()).expect("parameters"))
-            .expect("capabilities");
+            .expect("capabilities")
+            .into();
     client
         .auth
         .ingest(&client.capabilities)

@@ -7,39 +7,25 @@ use finster::{
 
 /// Prints the product and account identifier even when balances are unavailable.
 pub(super) async fn run<T: Transport>(client: &mut Client<T>) -> Result<(), Error> {
-    let accounts: Vec<_> = client
-        .accounts()
-        .map(|(id, account)| {
-            let identifier = account
-                .iban
-                .as_ref()
-                .map(|iban| iban.as_str().to_owned())
-                .or_else(|| {
-                    account
-                        .account
-                        .as_ref()
-                        .map(|national| match &national.subaccount {
-                            Some(subaccount) => format!("{}/{}", national.number, subaccount),
-                            None => national.number.clone(),
-                        })
-                });
-            (*id, account.product.clone(), identifier)
-        })
-        .collect();
-    if accounts.is_empty() {
+    let caps = client.capabilities().clone();
+    let mut accounts = caps.accounts().peekable();
+    if accounts.peek().is_none() {
         println!("The bank returned no accounts.");
     }
-    for (index, (id, product, identifier)) in accounts.into_iter().enumerate() {
-        print!(
-            "{}. {}",
-            index + 1,
-            product.as_deref().unwrap_or("Account").escape_debug()
-        );
-        if let Some(identifier) = identifier {
-            print!(" ({})", identifier.escape_debug());
+    for (index, (id, account)) in accounts.enumerate() {
+        let product = account.product.as_deref().unwrap_or("Account");
+        print!("{}. {}", index + 1, product.escape_debug());
+        if let Some(iban) = &account.iban {
+            print!(" ({})", iban.as_str().escape_debug());
+        } else if let Some(national) = &account.account {
+            print!(" ({}", national.number.escape_debug());
+            if let Some(subaccount) = &national.subaccount {
+                print!("/{}", subaccount.escape_debug());
+            }
+            print!(")");
         }
         println!();
-        match super::session::headless::run(client.balance(&id)).await {
+        match super::session::headless::run(client.balance(id)).await {
             Ok(balance) => println!("   Booked balance: {}", balance.booked),
             Err(Error::NotAllowed { codes }) if codes.is_empty() => {
                 println!("   Balance unavailable: not permitted.")
@@ -138,7 +124,7 @@ mod tests {
                     system_id: Some("2".into()),
                 },
             );
-            assert!(matches!(client.login().await, Ok(LoginStep::Ready)));
+            assert!(matches!(client.login().await, Ok(LoginStep::Ready(_))));
             match (denial, run(&mut client).await) {
                 (None, Ok(())) => (),
                 (Some("9380"), Err(Error::NotAllowed { codes })) => {

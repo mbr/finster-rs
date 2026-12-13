@@ -122,11 +122,11 @@ pub(super) async fn run(
     directory: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     prepare(directory).map_err(|e| format!("export directory {}: {e}", directory.display()))?;
-    let accounts: Vec<_> = client.accounts().map(|(id, _)| *id).collect();
+    let caps = client.capabilities().clone();
     let mut eligible = false;
-    for (index, id) in accounts.into_iter().enumerate() {
+    for (index, (id, details)) in caps.accounts().enumerate() {
         let account = index + 1;
-        let schema = match descriptor(client.capabilities(), &id) {
+        let schema = match descriptor(&caps, id) {
             Ok(s) => s,
             Err(
                 e @ (Error::Unsupported(_)
@@ -141,15 +141,14 @@ pub(super) async fn run(
         };
         eligible = true;
         let pages = super::session::headless::run(client.transactions(
-            &id,
+            id,
             None,
             None,
             TurnoverFormat::Camt052(&schema),
         ))
         .await
         .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
-        let expected = client.capabilities().account(&id)?.iban.clone();
-        let docs = booked_documents(pages, &schema, expected)
+        let docs = booked_documents(pages, &schema, details.iban.clone())
             .map_err(|e| format!("account {account}: {e}"))?;
         for (i, bytes) in docs.iter().enumerate() {
             let path = directory.join(format!("account-{account}-report-{}.xml", i + 1));

@@ -791,7 +791,7 @@ mod tests {
     ) -> Result<Outcome<'_, ContractBank>, Error> {
         assert!(matches!(
             client.login().await.expect("test login"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         assert!(client.epayment_status(99).await.is_err());
         let before = client

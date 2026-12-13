@@ -820,7 +820,7 @@ mod tests {
             );
             assert!(matches!(
                 client.login().await.expect("initialization"),
-                crate::client::login::LoginStep::Ready
+                crate::client::login::LoginStep::Ready(_)
             ));
             let id = *client
                 .capabilities()

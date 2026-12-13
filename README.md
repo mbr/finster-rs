@@ -41,9 +41,25 @@ Review any approval requests in your banking app. If you need to enter a TAN or 
 
 ## Client API
 
-The client uses the typestate pattern to model interactions with the bank. For example, a TAN challenge gives you a continuation that accepts a TAN, but can't be reused or mistaken for a device selection.
+`LoginStep::Ready` gives you an `Arc<Capabilities>` with your accounts and permissions. After login, you can clone the same `Arc` from the client:
 
-Finster uses [Buchfink](https://docs.rs/buchfink/0.2/) for ISO 20022 files. Payment status reports expose the original XML alongside a `buchfink::pain002::Header` and the payment groups. Finster negotiates the format with the bank and keeps the original payment bytes through verification and authorization. The CLI exports booked CAMT documents without rewriting them.
+```rust
+use finster::client::{Client, Error};
+use finster::transport::Transport;
+
+async fn balances(client: &mut Client<impl Transport>) -> Result<(), Error> {
+    let caps = client.capabilities().clone();
+    for (id, _) in caps.accounts() {
+        let balance = client.balance(id).await?;
+        println!("{}: {}", balance.product, balance.booked);
+    }
+    Ok(())
+}
+```
+
+To handle TAN challenges, use `client.balance(id).start().await?` instead. Finster uses the typestate pattern to give you a single-use continuation for each step.
+
+Finster uses [Buchfink](https://docs.rs/buchfink/0.2/) for ISO 20022 files.
 
 ## Will it work with my bank?
 

@@ -651,7 +651,7 @@ mod tests {
         );
         assert!(matches!(
             client.login().await.expect("initialize"),
-            crate::client::login::LoginStep::Ready
+            crate::client::login::LoginStep::Ready(_)
         ));
         let account = *client
             .capabilities()
