@@ -187,7 +187,9 @@ impl<T: Transport> Client<T> {
         let disclosure = result.disclosure.take();
         let matched = matching::check(&result, payment.document()?);
         result.disclosure = disclosure;
-        if control == Some("3090")
+        // 3945 alone invalidates the TAN. Without 3090 require an explicit
+        // check acknowledgment as well as a complete, correlated RCVC.
+        if (control == Some("3090") || (control.is_none() && success == Some("0025")))
             && pair.invalidated()
             && let Ok(group_notices) = matched
         {

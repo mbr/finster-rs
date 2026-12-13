@@ -637,6 +637,13 @@ async fn exact_match_with_invalidated_challenge() {
     for (initial, disclosure, approve) in [
         (REVIEW.into(), Some("Notice"), false),
         (REVIEW.into(), Some("Notice"), true),
+        (
+            REVIEW
+                .replace("3090::Review", "0025::Match")
+                .replace("+Notice", ""),
+            None,
+            true,
+        ),
     ] {
         // After HKVPA:3 + HKCCS:4 + HKTAN:5 the poll contains only HKTAN:3.
         let mut client = ready(initial, "HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++ref'");
