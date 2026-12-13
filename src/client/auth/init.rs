@@ -71,12 +71,10 @@ fn discovery_closed(
     Ok(closed)
 }
 
-/// Requires a positive, unchallenged acknowledgment of one-step identification.
-fn check_one_step_login(reply: &Responses, settings_reference: u16) -> Result<(), Error> {
-    check_unchallenged(reply.raw())?;
+/// Requires positive feedback for the message or an identification order.
+fn check_login_acknowledgment(reply: &Responses, orders: &[u16]) -> Result<(), Error> {
     if !reply.feedback().any(|(r, c)| {
-        r.is_none_or(|r| r == 3 || r == settings_reference)
-            && matches!(c.message.code(), "0010" | "0020")
+        r.is_none_or(|r| orders.contains(&r)) && matches!(c.message.code(), "0010" | "0020")
     }) {
         return Err(AuthError::Unexpected("missing initialization acknowledgment").into());
     }
@@ -150,7 +148,8 @@ impl<T: Transport> Client<T> {
             && reply.raw().iter().any(|s| s.seg_type() == "HIUPA")
         {
             check_feedback(&reply)?;
-            check_one_step_login(&reply, settings_reference)?;
+            check_unchallenged(reply.raw())?;
+            check_login_acknowledgment(&reply, &[3, settings_reference])?;
             if reply
                 .feedback()
                 .any(|(_, c)| matches!(c.message.code(), "0100" | "3040"))
@@ -296,8 +295,13 @@ impl<T: Transport> Client<T> {
                     not_before,
                 }));
             }
+            // PIN/TAN B.3: 3076 waives SCA, not the identification result.
+            if sync.is_none() && reply.feedback().any(|(_, c)| c.message.code() == "3076") {
+                check_login_acknowledgment(&reply, &[3])?;
+            }
         } else {
-            check_one_step_login(&reply, references.settings)?;
+            check_unchallenged(reply.raw())?;
+            check_login_acknowledgment(&reply, &[3, references.settings])?;
         }
         let caps = Capabilities::from_init_for(reply.raw(), references.settings)?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;

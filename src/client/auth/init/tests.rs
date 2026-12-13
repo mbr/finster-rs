@@ -52,12 +52,19 @@ fn permission_probe_rejects_mixed_failures_and_personal_data() {
 
 /// Responds to a permission probe, its end, a fresh login, and its continuation.
 #[derive(Default)]
-struct Peer(AtomicUsize);
+struct Peer {
+    /// Number of messages sent, including dialog ends.
+    calls: AtomicUsize,
+    /// Overrides the initial synchronization challenge.
+    sync: Option<&'static str>,
+    /// Overrides the final business login response.
+    login: Option<&'static str>,
+}
 
 impl Transport for Peer {
     type Error = Infallible;
     async fn exchange(&self, request: &[u8]) -> Result<Vec<u8>, Self::Error> {
-        let call = self.0.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let outer = parse_message(request).expect("outer message");
         let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("payload");
         let (function, jobs, request_id, reply_id, number, body) = match call {
@@ -87,7 +94,9 @@ impl Transport for Peer {
                 "0",
                 "sync",
                 1,
-                "HIRMG:2:2+0010::OK'HIRMS:3:2:5+0030::Approve'HITAN:4:7:5+4++ref+Approve login'",
+                self.sync.unwrap_or(
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:5+0030::Approve'HITAN:4:7:5+4++ref+Approve login'",
+                ),
             ),
             3 => (
                 "900",
@@ -111,7 +120,9 @@ impl Transport for Peer {
                 "0",
                 "business",
                 1,
-                "HIRMG:2:2+0010::OK'HIRMS:3:2:5+3076::Exempt'HITAN:4:7:5+4++noref+nochallenge'HIUPA:5:4:4+12345+4+0'",
+                self.login.unwrap_or(
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:5+3076::Exempt'HITAN:4:7:5+4++noref+nochallenge'HIUPA:5:4:4+12345+4+0'",
+                ),
             ),
             _ => panic!("unexpected request"),
         };
@@ -172,6 +183,16 @@ impl Transport for Once {
     }
 }
 
+/// Supplies the synthetic identity shared by the login peers.
+fn config(system_id: Option<&str>) -> DialogConfig {
+    DialogConfig {
+        bank_code: "10020030".into(),
+        user_id: "12345".into(),
+        pin: Secret::new("test".into()),
+        system_id: system_id.map(str::to_owned),
+    }
+}
+
 /// A cached ID allows one identification; success requires personalized data.
 #[tokio::test]
 async fn cached_pin_login_requires_positive_personalized_reply() {
@@ -187,13 +208,7 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
             false,
         ),
     ] {
-        let config = DialogConfig {
-            bank_code: "10020030".into(),
-            user_id: "12345".into(),
-            pin: Secret::new("test".into()),
-            system_id: Some("owned".into()),
-        };
-        let mut client = Client::new(Once(body, AtomicUsize::default()), config);
+        let mut client = Client::new(Once(body, AtomicUsize::default()), config(Some("owned")));
         match client.login().await {
             Ok(LoginStep::Ready) => assert!(accepted),
             Err(_) => assert!(!accepted),
@@ -210,20 +225,102 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
     }
 }
 
+/// Starts without a system ID and requests the peer's interactive method.
+fn two_step(peer: Peer) -> Client<Peer> {
+    let mut client = Client::new(peer, config(None));
+    client
+        .set_authorization(Authorization::two_step(900).expect("function"))
+        .expect("new client");
+    client
+}
+
+/// A waiver or an acknowledgment of HKTAN alone is not a login result.
+#[tokio::test]
+async fn exempt_login_needs_independent_identification_feedback() {
+    for login in [
+        "HIRMG:2:2+3076::Exempt'HITAN:3:7:5+4++noref+nochallenge'",
+        "HIRMG:2:2+3076::Exempt'HIRMS:3:2:5+0020::OK'HITAN:4:7:5+4++noref+nochallenge'",
+    ] {
+        let mut client = two_step(Peer {
+            login: Some(login),
+            ..Default::default()
+        });
+        let LoginStep::EnterTan(step) = client.login().await.expect("sync challenge") else {
+            panic!("expected sync TAN")
+        };
+        assert!(matches!(
+            step.submit(Secret::new("123456".into())).await,
+            Err(Error::Authorization(AuthError::Unexpected(
+                "missing initialization acknowledgment"
+            )))
+        ));
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
+        assert_eq!(client.transport.calls.load(Ordering::SeqCst), 6);
+    }
+}
+
+/// Returns a device inventory under an exemption without a login result.
+#[derive(Default)]
+struct InventoryPeer(AtomicUsize);
+
+impl Transport for InventoryPeer {
+    type Error = Infallible;
+
+    async fn exchange(&self, request: &[u8]) -> Result<Vec<u8>, Self::Error> {
+        let outer = parse_message(request).expect("message");
+        let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("orders");
+        Ok(match self.0.fetch_add(1, Ordering::Relaxed) {
+            0 => response(
+                "probe",
+                1,
+                1,
+                concat!(
+                    "HIRMG:2:2+0010::OK'HIRMS:3:2:4+3920::Allowed:921'",
+                    "HIBPA:4:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
+                    "HITANS:5:7:4+1+1+1+N:N:0:921:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:2:N:N:00:2:N:9:2:15:3::J'",
+                ),
+            ),
+            1 => response("probe", 2, 1, "HIRMG:2:2+0100::Closed'"),
+            2 => {
+                assert_eq!(inner[3].seg_type(), "HKTAN");
+                assert_eq!(inner[3].de(1, 0), Some(b"HKTAB".as_slice()));
+                response(
+                    "media",
+                    1,
+                    2,
+                    concat!(
+                        "HIRMG:2:2+3076::Exempt'HITAN:3:7:5+4++noref+nochallenge'",
+                        "HITAB:4:5:5+0+B:1:921:::::::::::Phone+B:1:921:::::::::::Tablet'",
+                    ),
+                )
+            }
+            3 => {
+                assert_eq!(inner[1].seg_type(), "HKEND");
+                response("media", 2, 2, "HIRMG:2:2+0100::Closed'")
+            }
+            _ => panic!("login before device selection"),
+        })
+    }
+}
+
+/// The inventory dialog can return names without authorizing business jobs.
+#[tokio::test]
+async fn inventory_exemption_only_allows_device_selection() {
+    let mut client = Client::new(InventoryPeer::default(), config(Some("owned")));
+    let LoginStep::ChooseDevice(step) = client.login().await.expect("inventory") else {
+        panic!("expected a device selection")
+    };
+    assert_eq!(step.candidates().len(), 2);
+    drop(step);
+    assert!(matches!(client.close().await, Err(Error::Poisoned)));
+    assert_eq!(client.transport.0.load(Ordering::Relaxed), 4);
+}
+
 /// No manual BPD preload or retransmission of identification is needed.
 #[tokio::test]
 async fn negotiates_method_before_issuing_login_tan() {
     for answer in [Some("123456"), Some("abc123"), None] {
-        let config = DialogConfig {
-            bank_code: "10020030".into(),
-            user_id: "12345".into(),
-            pin: Secret::new("test".into()),
-            system_id: None,
-        };
-        let mut client = Client::new(Peer::default(), config);
-        client
-            .set_authorization(Authorization::two_step(900).expect("function"))
-            .expect("new client");
+        let mut client = two_step(Peer::default());
         let LoginStep::EnterTan(step) = client.login().await.expect("login challenge") else {
             panic!("expected a TAN prompt")
         };
@@ -247,11 +344,12 @@ async fn negotiates_method_before_issuing_login_tan() {
         if answer == Some("123456") {
             assert_eq!(client.capabilities().upd_version(), 4);
             assert_eq!(client.system_id(), Some("system"));
-            assert_eq!(client.transport.0.load(Ordering::SeqCst), 6);
+            assert_eq!(client.accounts().count(), 0);
+            assert_eq!(client.transport.calls.load(Ordering::SeqCst), 6);
         } else {
             assert!(matches!(client.close().await, Err(Error::Poisoned)));
             assert!(matches!(client.login().await, Err(Error::Poisoned)));
-            assert_eq!(client.transport.0.load(Ordering::SeqCst), 3);
+            assert_eq!(client.transport.calls.load(Ordering::SeqCst), 3);
         }
     }
 }
