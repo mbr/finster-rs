@@ -20,6 +20,7 @@ use crate::{
             codes::ScheduleUnit,
             layouts::{
                 AussetzungV3, KontoverbindungInternationalV1,
+                ParameterSepadauereinzellastschriftAendernV1,
                 ParameterSepadauereinzellastschriftAussetzenV1,
                 SepadauereinzellastschriftdetailsV1, UnterstuetzteSepaPainMessagesV1,
             },
@@ -108,6 +109,51 @@ fn validate_collection(
         ));
     }
     Ok(())
+}
+
+/// Compares the complete collections after removing only permitted differences.
+fn editable_changes(
+    original: &Pain008,
+    replacement: &Pain008,
+    p: &ParameterSepadauereinzellastschriftAendernV1,
+) -> bool {
+    if original.xml() == replacement.xml() {
+        return true;
+    }
+    let (Ok((mut header, mut group)), Ok((new_header, new_group))) =
+        (original.group(), replacement.group())
+    else {
+        return false;
+    };
+    let ([tx], [new_tx]) = (
+        group.transactions.as_mut_slice(),
+        new_group.transactions.as_slice(),
+    ) else {
+        return false;
+    };
+    if p.betrag_aenderbar {
+        // Both totals already reconcile with the sole transaction.
+        header.control_sum = new_header.control_sum;
+        group.control_sum = new_group.control_sum;
+        tx.amount = new_tx.amount;
+    }
+    if p.name_zahlungspflichtiger_aenderbar
+        && let (Some(debtor), Some(new)) = (&mut tx.debtor, &new_tx.debtor)
+    {
+        debtor.name.clone_from(&new.name);
+    }
+    if p.kontoverbindung_zahlungspflichtiger_aenderbar {
+        if let (Some(account), Some(new)) = (&mut tx.debtor_account, &new_tx.debtor_account) {
+            account.id.clone_from(&new.id);
+        }
+        if let (Some(agent), Some(new)) = (&mut tx.debtor_agent, &new_tx.debtor_agent) {
+            agent.institution.bic.clone_from(&new.institution.bic);
+        }
+    }
+    if p.verwendungszweck_aenderbar {
+        tx.remittance.clone_from(&new_tx.remittance);
+    }
+    header == new_header && group == new_group
 }
 
 /// Converts an inventory state while binding it to the dialog which returned it.
@@ -527,6 +573,10 @@ fn date_key(d: &crate::field::schema::VirtualDate) -> (u16, u8, u8) {
 impl<T: Transport> Client<T> {
     /// Replaces the collection and optionally changes its execution schedule.
     ///
+    /// Only changes to the amount and its totals, debtor name, IBAN and BIC,
+    /// and remittance are supported, each subject to the bank's permissions.
+    /// Keep all other document fields, including mandate and message IDs, intact.
+    ///
     /// When changes can be queued, supply the sole state returned by
     /// [`Self::recurring_debit_pending_changes`] for immediate amendment.
     /// Later snapshots require separate review and prevent immediate amendment.
@@ -574,6 +624,9 @@ impl<T: Transport> Client<T> {
                 }
             }
             validate_collection(&row.account, replacement)?;
+            if !editable_changes(&row.document, replacement, &p) {
+                return Err(Error::Unsupported("restricted changes to collection XML"));
+            }
             if row.order_id.is_none()
                 || effective.is_some() && p.anzahl_terminierter_aenderungen == 0
                 || row.document.metadata().instrument != replacement.metadata().instrument
@@ -585,14 +638,6 @@ impl<T: Transport> Client<T> {
                 return Err(Error::Unsupported(
                     "unsupported recurring amendment date, identifier or schema",
                 ));
-            }
-            if row.document.xml() != replacement.xml()
-                && !(p.kontoverbindung_zahlungspflichtiger_aenderbar
-                    && p.name_zahlungspflichtiger_aenderbar
-                    && p.verwendungszweck_aenderbar
-                    && p.betrag_aenderbar)
-            {
-                return Err(Error::Unsupported("restricted changes to collection XML"));
             }
             let original = &row.schedule;
             if let Some(s) = &schedule
@@ -774,6 +819,8 @@ mod tests {
         jobs: &'static [&'static str],
         /// Override the mutation's confirmation data.
         reply: Option<&'static str>,
+        /// Permit only an amount change and expect its exact original bytes.
+        amount_only: bool,
         /// Send a future amount change on a continuation page.
         pending: bool,
         /// Allow scheduled suspensions by interval instead of immediate by count.
@@ -811,6 +858,9 @@ mod tests {
                 body += &format!(
                     "HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:4+12345+4+1'HIUPD:5:6:4+1234567::280:10020030+DE12500105170648489890+12345+1+EUR+Holder++Giro'HIDDBS:6:1:4+1+1+1+N:{quoted}'HIDDAS:7:1:4+1+1+1+N:{quoted}'HIDDES:8:1:4+1+1+1+CORE:0:9999:00:00::::{quoted}'HIDDNS:9:1:4+1+1+1+1:0:9999:J:J:J:J:J:J:J:J:J:00:00::::{quoted}'HIDDUS:10:1:4+1+1+1+0:0:9999:2:N:N:{quoted}'HIDDLS:11:1:4+1+1+1+0:9999:N:N:{quoted}'HIPINS:12:1:4+1+1+0+:::::HKDDB:N:HKDDA:N:HKDDE:N:HKDDN:N:HKDDL:N:HKDDU:N'"
                 );
+                if self.amount_only {
+                    body = body.replace("9999:J:J:J:J:J", "9999:N:N:J:N:J");
+                }
                 if self.scheduled {
                     body = body.replace("0:0:9999:2:N:N", "1:0:9999:3:N:N");
                 }
@@ -824,7 +874,12 @@ mod tests {
                 }
                 match job.seg_type() {
                     "HKDDE" | "HKDDU" | "HKDDN" => {
-                        assert_eq!(job.de(2, 0), Some(xml.as_bytes()));
+                        let expected = if self.amount_only {
+                            xml.replace("11.05", "12.34")
+                        } else {
+                            xml
+                        };
+                        assert_eq!(job.de(2, 0), Some(expected.as_bytes()));
                         let hi = match job.seg_type() {
                             "HKDDE" => "HIDDE",
                             "HKDDN" => "HIDDN",
@@ -915,6 +970,45 @@ mod tests {
     fn collection() -> Pain008 {
         let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
         Pain008::parse(xml(ns).into_bytes(), ns.into()).expect("fixture document")
+    }
+
+    /// An amount permission cannot change the debtor or mandate.
+    #[tokio::test]
+    async fn applies_individual_collection_permissions() {
+        for change in [
+            None,
+            Some(("Example", "Other")),
+            Some(("A1</MndtId>", "A2</MndtId>")),
+        ] {
+            let (mut client, id, row) = listed(Peer {
+                jobs: if change.is_none() {
+                    &["HKDDA", "HKDDN"]
+                } else {
+                    &["HKDDA"]
+                },
+                amount_only: true,
+                ..Default::default()
+            })
+            .await;
+            let ns = &row.document.metadata().descriptor;
+            let mut amended = xml(ns).replace("11.05", "12.34");
+            if let Some((from, to)) = change {
+                amended = amended.replace(from, to);
+            }
+            let replacement =
+                Pain008::parse(amended.into_bytes(), ns.clone()).expect("valid document");
+            let result = client
+                .amend_recurring_debit(&id, row, Some(&replacement), None, None)
+                .await;
+            if change.is_some() {
+                assert!(matches!(
+                    result,
+                    Err(Error::Unsupported("restricted changes to collection XML"))
+                ));
+            } else {
+                result.expect("amount-only amendment");
+            }
+        }
     }
 
     /// Rejects unreviewed and future states before any immediate amendment.

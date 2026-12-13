@@ -172,6 +172,11 @@ impl Pain008 {
         Ok((reader.header().clone(), payment))
     }
 
+    /// Decodes the retained bytes for field-level amendment checks.
+    pub(super) fn group(&self) -> Result<(pain008::Header, Record), DocumentError> {
+        Self::read_group(&self.xml, &self.metadata.descriptor)
+    }
+
     /// Returns the unmodified binary data element.
     pub fn xml(&self) -> &[u8] {
         &self.xml
