@@ -34,7 +34,11 @@ enum Command {
     #[command(override_usage = "finster <CONFIG> accounts")]
     Accounts,
     /// Preview or send a single immediate EUR SEPA transfer.
+    ///
+    /// Finster only contacts the bank if you pass --send.
+    /// Payment details can appear in shell history and process listings.
     #[command(
+        verbatim_doc_comment,
         override_usage = "finster <CONFIG> transfer --to <IBAN> --name <NAME> --amount <EUR> [OPTIONS]"
     )]
     Transfer(transfer::Transfer),

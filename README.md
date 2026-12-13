@@ -30,27 +30,14 @@ finster personal.toml accounts
 
 # Export booked transactions as the bank's original camt.052 XML files.
 finster personal.toml transactions export ./exports
+
+# Preview a SEPA transfer locally. Add --send to submit it.
+finster personal.toml transfer --to "$IBAN" --name "Alex Example" --amount 12.34
 ```
+
+If you have multiple accounts, select one with `--from <IBAN>`. See `finster personal.toml transfer --help` for SEPA Instant and other options.
 
 Review any approval requests in your banking app. If you need to enter a TAN or check the approval status manually, use an interactive client.
-
-## SEPA transfers
-
-Preview a single EUR transfer locally, without contacting the bank:
-
-```sh
-finster personal.toml transfer --to "$IBAN" --name "Alex Example" --amount 12.34 --purpose "Invoice 42"
-```
-
-Add `--send` to submit it. The bank may execute it without an app prompt. If the login has multiple accounts, specify `--from <IBAN>`. Payment details in command-line arguments can appear in shell history and process listings.
-
-Add `--instant` for SEPA Instant. Finster never requests conversion to a regular transfer. If the bank requests a status inquiry (`3045`), Finster waits for the prescribed interval and checks once without resending the payment. The status may not be available yet.
-
-Use `--show-bank-messages` with `--send` to see additional status notices (`3982`) and rejection explanations (`9210`) on stderr. These can contain private information.
-
-Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, review the disclosure and every report notice printed on stderr. These can contain private information. To authorize a new transfer with the same notices, add `--confirm-match <DISCLOSURE>` to the `--send` command (use `--confirm-match ''` if there was no disclosure). Repeat `--confirm-match <NOTICE>` once for each report notice in order, including duplicates. Pass the exact text, not the surrounding display quotes. Finster will not confirm changed notices, a mismatch or a missing result.
-
-Each `--send` starts a new payment, not a verification preview. A bank may waive the payee check and execute immediately. Finster reports an unverified submission as a warning with a nonzero exit status, not a rejection. A rejected confirmation can also mean the payment already executed. In either case, or if the outcome is uncertain, do not resubmit. Check your bank records first.
 
 ## Client API
 

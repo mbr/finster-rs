@@ -26,10 +26,10 @@ use super::session;
 /// One payment. No command-line option permits overriding a payee mismatch.
 #[derive(Args)]
 pub(super) struct Transfer {
-    /// Debtor IBAN. Required if the login has more than one account.
+    /// Account to pay from. Required if the login has multiple accounts.
     #[arg(long, value_name = "IBAN")]
     from: Option<String>,
-    /// Creditor IBAN, optionally grouped with spaces.
+    /// Recipient's IBAN, with or without spaces.
     #[arg(long, value_name = "IBAN")]
     to: String,
     /// Recipient's account holder name.
@@ -41,18 +41,42 @@ pub(super) struct Transfer {
     /// Optional remittance information, up to 140 characters.
     #[arg(long)]
     purpose: Option<String>,
-    /// Require instant payment. Never fall back to a regular transfer.
-    #[arg(long)]
+    /// Require SEPA Instant. Never fall back to a regular transfer.
+    ///
+    /// If the bank requests a status check (3045), Finster waits as
+    /// instructed and checks once without resending the payment. The
+    /// result may still be pending.
+    #[arg(long, verbatim_doc_comment)]
     instant: bool,
-    /// Submit the transfer. Without this flag, preview locally without logging in.
-    #[arg(long)]
+    /// Submit a new payment instead of previewing it.
+    ///
+    /// The bank may execute the transfer without app approval or a payee
+    /// check. If it waives verification, Finster warns and exits with a
+    /// nonzero status. That doesn't mean the payment failed.
+    ///
+    /// The bank may reject a confirmation if it already sent the money.
+    /// If in doubt, check your bank records. Don't repeat --send: each
+    /// invocation starts a new payment.
+    #[arg(long, verbatim_doc_comment)]
     send: bool,
-    /// Show bank notices and rejection text on stderr. May contain private data.
-    #[arg(long, requires = "send")]
+    /// Show status notices (3982) and rejection messages (9210) on stderr.
+    ///
+    /// Requires --send. Bank messages may contain private information.
+    #[arg(long, requires = "send", verbatim_doc_comment)]
     show_bank_messages: bool,
-    /// Confirm an exact match with the reviewed disclosure (empty if absent),
-    /// then repeat once for each report notice in order.
-    #[arg(long, requires = "send", value_name = "NOTICE")]
+    /// Confirm an exact payee match after reviewing the bank's notices.
+    ///
+    /// Use only if Finster reports that the bank invalidated the initial
+    /// approval. Review the disclosure and all report notices on stderr.
+    /// These may contain private information.
+    ///
+    /// On a new --send, pass --confirm-match with the disclosure first
+    /// (use --confirm-match '' if absent). Repeat the flag for each report
+    /// notice in order, including duplicates. Use the exact text without
+    /// the surrounding display quotes.
+    ///
+    /// Finster won't confirm changed notices, a mismatch or a missing result.
+    #[arg(long, requires = "send", value_name = "NOTICE", verbatim_doc_comment)]
     confirm_match: Vec<String>,
 }
 
