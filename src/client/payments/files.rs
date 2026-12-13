@@ -2,7 +2,7 @@
 
 use jiff::civil::Date;
 
-use super::{Pages, verification};
+use super::{Pages, transfers::deletion_disposition, verification};
 use crate::{
     client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments},
@@ -133,16 +133,7 @@ fn lead(date: Date, max: u64) -> Result<(), Error> {
 
 /// Requires an explicit correlated acceptance or completion, preserving feedback.
 fn acknowledged(r: ResponseSegments) -> Result<Vec<ResponseCode>, Error> {
-    if !r.data.is_empty()
-        || r.codes.is_empty()
-        || r.codes
-            .iter()
-            .any(|c| !matches!(c.message.code(), "0010" | "0020"))
-    {
-        return Err(Error::Protocol(
-            "unconfirmed payment file order; check inventory before retrying",
-        ));
-    }
+    deletion_disposition(&r, &[])?;
     Ok(r.codes)
 }
 
@@ -213,14 +204,14 @@ impl<T: Transport> Client<T> {
             self.check_payment_file(file, "HKZDL")?;
             self.file_parameters::<hi::Hizdls1>(&file.account, "HKZDL")?;
             let r = &file.report;
-            acknowledged(
-                self.exchange(hk::Hkzdl1 {
+            let reply = self
+                .exchange(hk::Hkzdl1 {
                     kontoverbindung_international: address(&r.account),
                     auftragsidentifikation: r.order_id.clone(),
                     dateiinformation: metadata(r, None),
                 })
-                .await?,
-            )
+                .await?;
+            self.confirm_mutation(acknowledged(reply))
         })
     }
 
@@ -243,14 +234,14 @@ impl<T: Transport> Client<T> {
                         .maximale_vorlaufzeit,
                 )?;
             }
-            acknowledged(
-                self.exchange(hk::Hkzdf1 {
+            let reply = self
+                .exchange(hk::Hkzdf1 {
                     kontoverbindung_international: address(&r.account),
                     auftragsidentifikation: r.order_id.clone(),
                     dateiinformation: metadata(r, r.file.new_execution),
                 })
-                .await?,
-            )
+                .await?;
+            self.confirm_mutation(acknowledged(reply))
         })
     }
 
@@ -272,14 +263,14 @@ impl<T: Transport> Client<T> {
                     .parameter_aendern_ausfuehrungsdatum_zahlungsverkehrsdatei
                     .maximale_vorlaufzeit,
             )?;
-            acknowledged(
-                self.exchange(hk::Hkzda1 {
+            let reply = self
+                .exchange(hk::Hkzda1 {
                     kontoverbindung_international: address(&r.account),
                     auftragsidentifikation: r.order_id.clone(),
                     dateiinformation: metadata(r, Some(date)),
                 })
-                .await?,
-            )
+                .await?;
+            self.confirm_mutation(acknowledged(reply))
         })
     }
 
@@ -329,7 +320,7 @@ mod tests {
     /// Partial execution or contradictory feedback requires reconciliation.
     #[test]
     fn mixed_mutation_feedback_is_not_success() {
-        for extra in ["3000", "3001", "9010"] {
+        for extra in ["0010", "0020", "3000", "3001", "9010"] {
             let codes = ["0020", extra].map(|s| ResponseCode::new(s.into(), "fixture".into()));
             assert!(
                 acknowledged(ResponseSegments {
