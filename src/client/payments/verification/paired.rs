@@ -145,9 +145,9 @@ impl Pair {
 
 impl<T: Transport> Client<T> {
     /// Pairs the payee job, payment and first authorization in one message.
-    async fn paired_payment(
+    async fn paired_payment<C: SegmentPayload>(
         &mut self,
-        companion: impl SegmentPayload,
+        companion: C,
         payment: &Single,
     ) -> Result<Pair, Error> {
         let (job, version) = payment.identity();
@@ -158,6 +158,7 @@ impl<T: Transport> Client<T> {
         let companion = builder.push(companion)?;
         let payment = payment.push(&mut builder)?;
         let tan = flow.start(&mut builder, job)?;
+        let message = self.dialog.message_number();
         let reply = self
             .send(
                 builder,
@@ -165,7 +166,25 @@ impl<T: Transport> Client<T> {
                 Submission::Job(job, version),
                 &[companion, payment, tan],
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                // The session has already flattened feedback references. On
+                // this frame 9210 may mean already executed (VOP C.10.7.1.2).
+                Error::BankRejected { codes, .. }
+                | Error::NotAllowed { codes }
+                | Error::NotSupported { codes }
+                | Error::Unconfirmed { codes }
+                    if C::TYPE == Hkvpa1::TYPE && codes.iter().any(|c| c == "9210") =>
+                {
+                    Error::PayeeConfirmationUncertain {
+                        codes,
+                        dialog: sec::Secret::new(self.dialog.id().to_owned()),
+                        message,
+                        payment,
+                    }
+                }
+                other => other,
+            })?;
         Ok(Pair {
             job,
             companion,

@@ -397,6 +397,35 @@ async fn report_notices_block_unreviewed_approval() {
     assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
 }
 
+/// Rejection of the confirmation may mean execution of the payment.
+#[tokio::test]
+async fn confirmation_9210_is_not_payment_rejection() {
+    let mut client = ready(REVIEW.into(), "");
+    client.transport.confirmation = "HIRMS:3:2:3+9210::Private reason:parameter'";
+    let review = review(&mut client).await;
+    let Err(error) = review.confirm_after_review(Some("Notice"), &[]).await else {
+        panic!("expected uncertainty");
+    };
+    let display = format!("{error} {error:?}");
+    assert!(
+        !display.contains("Private") && !display.contains("parameter") && !display.contains("4711")
+    );
+    let Error::PayeeConfirmationUncertain {
+        codes,
+        dialog,
+        message,
+        payment,
+    } = error
+    else {
+        panic!("must not infer payment rejection");
+    };
+    assert!(codes.iter().any(|c| c == "9210"));
+    assert_eq!(dialog.reveal(), "4711");
+    assert_eq!((message, payment), (3, 4));
+    assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
+}
+
 /// The verified order retains the instant instrument and refuses conversion.
 #[tokio::test]
 async fn instant_payment_after_review() {

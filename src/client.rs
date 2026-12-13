@@ -110,6 +110,21 @@ pub enum Error {
     /// Bank parameters are ambiguous or require capabilities not implemented.
     #[error("{0}")]
     Capability(#[source] CapabilityError),
+    /// A rejected `HKVPA` may mean that the bank already executed the transfer.
+    /// Retains the identifiers of the submission for reconciliation, not replay.
+    #[error(
+        "payee confirmation failed; payment may already have executed; do not resubmit (bank codes: {codes:?})"
+    )]
+    PayeeConfirmationUncertain {
+        /// Feedback codes without bank prose or parameters.
+        codes: Vec<String>,
+        /// Bank dialog identifier, excluded from error messages.
+        dialog: sec::Secret<String>,
+        /// Customer message containing the confirmation.
+        message: u32,
+        /// Original payment segment within that message.
+        payment: u16,
+    },
     /// The bank returned a payee check requiring review. Display notices as
     /// untrusted text. No override or approval was sent.
     #[error("payee verification requires review; no approval sent")]
