@@ -1,5 +1,6 @@
 //! Scripted end-to-end transfer exchanges, including a lost acknowledgement.
 
+mod scheduled;
 mod verification;
 
 use std::{

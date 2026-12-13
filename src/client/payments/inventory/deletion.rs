@@ -1,20 +1,25 @@
 //! Single-shot deletion using the exact order identity retained from inventory.
 
 use super::{
-    AccountId, Client, Error, Kti, PreparedTransfer, ResponseCode, ResponseSegments,
-    ScheduledBatch, ScheduledDetails, ScheduledTransfer, SepaCancellation, Transport, hi, hk,
+    Client, Error, Kti, PreparedTransfer, ResponseCode, ResponseSegments, ScheduledBatch,
+    ScheduledDetails, ScheduledTransfer, SepaCancellation, Source, Transport, hi, hk,
 };
 use crate::client::{operation::Operation, payments::transfers::deletion_disposition};
 
 /// Validates the current permission without re-querying an account after a mutation.
 fn deletion_account<T: Transport>(
     client: &Client<T>,
-    id: &AccountId,
+    source: &Source,
     job: &str,
     parameter: &str,
     original: &Kti,
 ) -> Result<Kti, Error> {
-    client.capabilities().negotiate(id, job, parameter, &[1])?;
+    if source.message != client.dialog.message_number() {
+        return Err(Error::Protocol("refresh payment inventory before deletion"));
+    }
+    client
+        .capabilities()
+        .negotiate(&source.account, job, parameter, &[1])?;
     if original.iban.is_none() || original.bic.is_none() {
         return Err(Error::Protocol("incomplete inventory account"));
     }
@@ -85,7 +90,7 @@ fn scheduled_fields(record: &ScheduledDetails) -> Result<ScheduledFields<'_>, Er
 }
 
 impl<T: Transport> Client<T> {
-    /// Deletes the identified prepared payment once, preserving the original skeleton when required.
+    /// Deletes a freshly listed prepared payment, preserving the skeleton when required.
     pub fn delete_prepared_transfer(
         &mut self,
         order: &PreparedTransfer,
@@ -107,7 +112,7 @@ impl<T: Transport> Client<T> {
         })
     }
 
-    /// Requests deletion of a scheduled single order once, not reversal or recall.
+    /// Requests deletion of a freshly listed single order, not reversal or recall.
     pub fn cancel_scheduled_transfer(
         &mut self,
         order: &ScheduledTransfer,
@@ -135,7 +140,7 @@ impl<T: Transport> Client<T> {
         })
     }
 
-    /// Requests deletion of the entire scheduled batch, including its original summary for comparison.
+    /// Requests deletion of a freshly listed batch, including its original summary.
     pub fn cancel_scheduled_transfer_batch(
         &mut self,
         order: &ScheduledBatch,

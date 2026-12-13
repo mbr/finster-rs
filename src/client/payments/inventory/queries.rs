@@ -90,7 +90,10 @@ impl<T: Transport> Client<T> {
                     },
                 )
                 .await?;
-            Ok(rows.into_iter().map(|r| PreparedTransfer(r, *id)).collect())
+            Ok(rows
+                .into_iter()
+                .map(|r| PreparedTransfer(r, self.inventory_source(*id)))
+                .collect())
         })
     }
 
@@ -133,7 +136,12 @@ impl<T: Transport> Client<T> {
                         .await?;
                     Ok(rows
                         .into_iter()
-                        .map(|r| ScheduledTransfer(ScheduledDetails::$variant(r), *id))
+                        .map(|r| {
+                            ScheduledTransfer(
+                                ScheduledDetails::$variant(r),
+                                self.inventory_source(*id),
+                            )
+                        })
                         .collect())
                 }};
             }
@@ -166,7 +174,10 @@ impl<T: Transport> Client<T> {
                     |r: &hi::Hicmb1| account_matches(&r.kontoverbindung_international, &account),
                 )
                 .await?;
-            Ok(rows.into_iter().map(|r| ScheduledBatch(r, *id)).collect())
+            Ok(rows
+                .into_iter()
+                .map(|r| ScheduledBatch(r, self.inventory_source(*id)))
+                .collect())
         })
     }
 

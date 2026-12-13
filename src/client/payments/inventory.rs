@@ -26,8 +26,16 @@ mod queries;
 #[cfg(test)]
 mod tests;
 
+/// Identifies the login, account and final page of a completed inventory.
+struct Source {
+    /// Account in the active login snapshot.
+    account: AccountId,
+    /// Dialog position after all pages were read.
+    message: u32,
+}
+
 /// A prepared payment with the original bank-supplied skeleton for deletion.
-pub struct PreparedTransfer(hi::Hicvb1, AccountId);
+pub struct PreparedTransfer(hi::Hicvb1, Source);
 
 impl PreparedTransfer {
     /// Returns inventory metadata and the untouched payment skeleton.
@@ -45,7 +53,7 @@ pub enum ScheduledDetails {
 }
 
 /// A scheduled payment with the original bank-supplied order for deletion.
-pub struct ScheduledTransfer(ScheduledDetails, AccountId);
+pub struct ScheduledTransfer(ScheduledDetails, Source);
 
 impl ScheduledTransfer {
     /// Returns the bank's version-specific inventory information.
@@ -55,7 +63,7 @@ impl ScheduledTransfer {
 }
 
 /// A scheduled batch identified by the bank's inventory, not individual transfers.
-pub struct ScheduledBatch(hi::Hicmb1, AccountId);
+pub struct ScheduledBatch(hi::Hicmb1, Source);
 
 impl ScheduledBatch {
     /// Returns the order identifier, dates, count and total.
@@ -184,6 +192,14 @@ fn has_code(response: &ResponseSegments, code: &str) -> bool {
 }
 
 impl<T: Transport> Client<T> {
+    /// Binds every row to the point at which the whole inventory was available.
+    fn inventory_source(&self, account: AccountId) -> Source {
+        Source {
+            account,
+            message: self.dialog.message_number(),
+        }
+    }
+
     /// Resolves an account in the active login snapshot and checks its job permission.
     async fn inventory_account(
         &mut self,
