@@ -41,7 +41,7 @@ fn acknowledge(reply: &ResponseSegments) -> Result<(), Error> {
     let mut accepted = false;
     for feedback in &reply.codes {
         match feedback.message.code() {
-            "0010" | "0020" => accepted = true,
+            "0010" | "0020" if !accepted => accepted = true,
             "0900" | "0901" | "0090" => (),
             _ => return Err(unconfirmed(reply)),
         }

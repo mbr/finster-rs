@@ -88,6 +88,7 @@ fn reporting_warning_is_not_acceptance_or_permission_to_resubmit() {
     };
     assert!(receipt(reply(&["3710"])).is_err());
     assert!(receipt(reply(&["0010", "3040"])).is_err());
+    assert!(receipt(reply(&["0020", "0010", "3710"])).is_err());
     assert!(
         receipt(reply(&["0010", "3710"]))
             .expect("accepted")

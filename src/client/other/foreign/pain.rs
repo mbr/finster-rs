@@ -225,7 +225,8 @@ impl<T: Transport> Client<T> {
             verification::guard(self, "HKAUP")?;
             let account = self.payment_account(id).await?;
             let request = order(account, params, document)?;
-            receipt(self.exchange(request).await?)
+            let reply = self.exchange(request).await?;
+            self.confirm_mutation(receipt(reply))
         })
     }
 }

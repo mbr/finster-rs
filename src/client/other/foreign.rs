@@ -84,7 +84,8 @@ impl<T: Transport> Client<T> {
             let order = transfer
                 .order(account.clone(), &bpd)
                 .map_err(Error::Unsupported)?;
-            receipt(self.exchange(order).await?)
+            let reply = self.exchange(order).await?;
+            self.confirm_mutation(receipt(reply))
         })
     }
 }
