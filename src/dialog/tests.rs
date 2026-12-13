@@ -124,6 +124,74 @@ fn push_token_is_not_diagnostic_prose() {
     }
 }
 
+/// A bank may frame its feedback with a PIN header and an empty trailer.
+const SIGNED: &str = concat!(
+    "HNSHK:2:4+PIN:1+999+R42+1+1+1::2+42+1:20240229:010203+1:999:1+6:10:16+280:12345678:tester:S:0:0'",
+    "HIRMG:3:2+0100::Closed'HNSHA:4:2+R42'",
+);
+
+/// The signature profile, unlike the plaintext container, follows the request.
+#[test]
+fn accepts_optional_bank_signature_with_matching_controls() {
+    for (profile, inner) in [
+        (1, SIGNED.to_owned()),
+        (2, SIGNED.replace("PIN:1+999", "PIN:2+921")),
+        (2, "HIRMG:2:2+0100::Closed'".into()),
+    ] {
+        let mut d = dialog(None);
+        let reply = d.handle_profile(&wrapped(&inner), profile).expect("close");
+        assert_eq!(reply.global_codes[0].message.code(), "0100");
+        assert_eq!(d.message_number(), 2);
+    }
+}
+
+/// A different two-step function is not a match even within PIN:2.
+#[test]
+fn bank_signature_follows_the_negotiated_function() {
+    let mut d = dialog(None);
+    let (builder, _) = d
+        .identification_builder(&InitRequest::new(), 0)
+        .expect("login");
+    d.wrap_with_auth(builder, &mut rand::rng(), &jiff::Zoned::now(), "921", None)
+        .expect("two-step request");
+    let other = SIGNED.replace("PIN:1+999", "PIN:2+900");
+    assert!(matches!(
+        d.handle_profile(&wrapped(&other), 2),
+        Err(DialogError::InconsistentFrame)
+    ));
+    assert_initial(&d);
+    let matching = SIGNED.replace("PIN:1+999", "PIN:2+921");
+    d.handle_profile(&wrapped(&matching), 2)
+        .expect("matching signature");
+    d.restart();
+    d.handle(&wrapped(SIGNED)).expect("fresh one-step dialog");
+}
+
+/// Invalid bank framing must not confirm close or advance either counter.
+#[test]
+fn rejects_orphan_misplaced_or_invalid_bank_signatures() {
+    for inner in [
+        "HIRMG:2:2+0100::Closed'HNSHA:3:2+R42'".to_owned(),
+        SIGNED.replace("HNSHA:4:2+R42'", ""),
+        SIGNED.replace("HNSHA:4:2+R42'", "HNSHA:4:2+R42'HIRMS:5:2:3+0020::OK'"),
+        SIGNED.replace("HNSHA:4:2+R42'", "HNSHA:4:2+R42'HNSHA:5:2+R42'"),
+        SIGNED.replace("HNSHK:2:4", "HNSHK:2:3"),
+        SIGNED.replace("PIN:1+999", "RDH:1+1"),
+        SIGNED.replace("PIN:1+999", "PIN:2+921"),
+        SIGNED.replace("HNSHA:4:2+R42", "HNSHA:4:2+R43"),
+        SIGNED.replace("HNSHA:4:2", "HNSHA:4:2:3"),
+        SIGNED.replace("R42'", "R42++pin:tan'"),
+        SIGNED.replace("R42'", "R42+@3@abc'"),
+    ] {
+        let mut d = dialog(None);
+        assert!(matches!(
+            d.handle(&wrapped(&inner)),
+            Err(DialogError::InconsistentFrame | DialogError::InvalidEnvelope(_))
+        ));
+        assert_initial(&d);
+    }
+}
+
 /// The plaintext bank wrapper need not mirror a two-step request's profile.
 #[test]
 fn two_step_accepts_both_pin_reply_profiles() {

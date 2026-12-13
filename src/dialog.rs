@@ -37,7 +37,7 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
-    field::administration::feedback::FeedbackMessage,
+    field::{administration::feedback::FeedbackMessage, security::envelope::Authentication},
     parse_message,
     segments::{
         DecodeError, Segment, SegmentPayload,
@@ -401,6 +401,8 @@ pub struct Dialog {
     feedback_warnings: crate::diagnostics::FeedbackWarnings,
     /// Whether a nonconforming inbound `HNVSK` profile has been reported.
     warned_reply_profile: bool,
+    /// Negotiated two-step function for an optional bank signature.
+    signature_function: Option<String>,
     /// Outstanding low-level initialization, including cached-ID logins.
     pending_init: Option<init::Pending>,
     /// Message and security reference sequencing.
@@ -417,6 +419,7 @@ impl Dialog {
             system_id: config.system_id,
             dialog_id: "0".to_owned(),
             pending_init: None,
+            signature_function: None,
             feedback_warnings: Default::default(),
             warned_reply_profile: false,
             sequencer: Sequencer::new(),
@@ -428,6 +431,7 @@ impl Dialog {
         self.dialog_id = "0".into();
         self.feedback_warnings = Default::default();
         self.warned_reply_profile = false;
+        self.signature_function = None;
         self.sequencer = Sequencer::new();
         self.pending_init = None;
     }
@@ -538,11 +542,25 @@ impl Dialog {
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> Result<Secret<Message>, WriteError> {
-        self.wrap_with_auth(msg, rng, now, "999", None)
+        self.render(msg, rng, now, "999", None)
+    }
+
+    /// Records the selected method for checking the bank's signature header.
+    pub(crate) fn wrap_with_auth<R: Rng>(
+        &mut self,
+        msg: MessageBuilder,
+        rng: &mut R,
+        now: &jiff::Zoned,
+        function: &str,
+        tan: Option<&str>,
+    ) -> Result<Secret<Message>, WriteError> {
+        let message = self.render(msg, rng, now, function, tan)?;
+        self.signature_function = (function != "999").then(|| function.to_owned());
+        Ok(message)
     }
 
     /// Signs an order using the negotiated PIN/TAN method.
-    pub(crate) fn wrap_with_auth<R: Rng>(
+    fn render<R: Rng>(
         &self,
         msg: MessageBuilder,
         rng: &mut R,
@@ -611,6 +629,46 @@ impl Dialog {
             "wrapped signed FinTS message"
         );
         Ok(Secret::new(Message(bytes)))
+    }
+
+    /// Checks optional PIN/TAN signature framing, not cryptographic authenticity.
+    fn validate_signature(
+        &self,
+        segments: &[ParsedSegment],
+        profile: u16,
+    ) -> Result<(), DialogError> {
+        let body = match segments {
+            [first, body @ .., last]
+                if first.seg_type() == Hnshk4::TYPE && last.seg_type() == Hnsha2::TYPE =>
+            {
+                let header = first
+                    .decode_as::<Hnshk4>()
+                    .map_err(DialogError::InvalidEnvelope)?;
+                let trailer = last
+                    .decode_as::<Hnsha2>()
+                    .map_err(DialogError::InvalidEnvelope)?;
+                if header.profile.method != "PIN"
+                    || header.profile.version != u32::from(profile)
+                    || self
+                        .signature_function
+                        .as_ref()
+                        .is_some_and(|f| f != &header.function)
+                    || header.control_reference != trailer.control_reference
+                    || trailer.authentication != Authentication::NoInlineAuthentication
+                {
+                    return Err(DialogError::InconsistentFrame);
+                }
+                body
+            }
+            _ => segments,
+        };
+        if body
+            .iter()
+            .any(|s| matches!(s.seg_type(), Hnshk4::TYPE | Hnsha2::TYPE))
+        {
+            return Err(DialogError::InconsistentFrame);
+        }
+        Ok(())
     }
 
     /// Handles a response from the bank, returning parsed responses.
@@ -696,6 +754,7 @@ impl Dialog {
         {
             return Err(DialogError::InconsistentFrame);
         }
+        self.validate_signature(&segments, profile)?;
         let mut global_codes = Vec::new();
         let mut by_reference: HashMap<u16, ResponseSegments> = HashMap::new();
         let mut unref_segments = Vec::new();
