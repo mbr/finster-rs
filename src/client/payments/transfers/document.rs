@@ -1,21 +1,21 @@
 //! Checks supplied ISO 20022 credit transfer documents without rewriting them.
 
+use buchfink::{
+    code::Currency,
+    pain001::{Code, Execution, Header, Method, Reader, Record, Version},
+};
 use jiff::civil::Date;
-use roxmltree::{Document, Node, ParsingOptions};
+use rust_decimal::Decimal;
 
 use crate::client::Error;
 
 /// Returns whether a descriptor has an implemented credit transfer layout.
 pub fn supported_descriptor(value: &str) -> bool {
-    matches!(
-        value,
-        "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"
-            | "urn:iso:std:iso:20022:tech:xsd:pain.001.001.09"
-    )
+    value.parse::<Version>().is_ok()
 }
 
 /// An externally schema-validated UTF-8 transfer document and its FinTS URN.
-/// The client checks envelope agreement, not the complete ISO or DFU schema.
+/// The client checks the supported profile, not the complete ISO or DFU schema.
 #[derive(Clone, Copy)]
 pub struct TransferDocument<'a> {
     /// Bank format identifier.
@@ -47,204 +47,155 @@ fn invalid() -> Error {
     Error::Protocol("invalid or unsupported credit transfer document")
 }
 
-/// Looks up an unambiguous direct child in its parent's namespace.
-fn optional<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Result<Option<Node<'a, 'i>>, Error> {
-    let mut children = n
-        .children()
-        .filter(|x| x.is_element() && x.tag_name().name() == name);
-    let first = children.next();
-    if children.next().is_some()
-        || first.is_some_and(|x| x.tag_name().namespace() != n.tag_name().namespace())
-    {
-        return Err(invalid());
-    }
-    Ok(first)
-}
-
-/// Requires a unique direct child.
-fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Result<Node<'a, 'i>, Error> {
-    optional(n, name)?.ok_or_else(invalid)
-}
-
-/// Extracts an unmixed scalar value.
-fn text<'a>(n: Node<'a, '_>) -> Result<&'a str, Error> {
-    if n.children().count() != 1 {
-        return Err(invalid());
-    }
-    n.text().ok_or_else(invalid)
-}
-
-/// Converts decimal euros to minor units without floating point or rounding.
-fn cents(s: &str) -> Result<u64, Error> {
-    let (a, b) = s.split_once('.').unwrap_or((s, ""));
-    if a.is_empty() || b.len() > 2 || !s.bytes().all(|c| c == b'.' || c.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    let minor = match b.len() {
-        0 => 0,
-        1 => b.parse::<u64>().map_err(|_| invalid())? * 10,
-        _ => b.parse().map_err(|_| invalid())?,
-    };
-    a.parse::<u64>()
+/// Converts decimal euros without rounding, including trailing fractional zeros.
+fn cents(value: Decimal) -> Result<u64, Error> {
+    let shift = 2u32.checked_sub(value.scale()).ok_or_else(invalid)?;
+    u64::try_from(value.mantissa())
         .ok()
-        .and_then(|n| n.checked_mul(100))
-        .and_then(|n| n.checked_add(minor))
+        .and_then(|n| n.checked_mul(10u64.pow(shift)))
         .ok_or_else(invalid)
 }
 
+/// A proprietary value is not a standard code, even when spelled identically.
+fn standard(code: &Code) -> Result<String, Error> {
+    match code {
+        Code::Standard(value) => Ok(value.clone()),
+        Code::Proprietary(_) => Err(invalid()),
+    }
+}
+
+impl Summary {
+    /// Binds the debtor and reconciles declared totals against actual transfers.
+    pub(crate) fn check(
+        header: &Header,
+        group: &Record,
+        iban: &str,
+        bic: Option<&str>,
+    ) -> Result<Self, Error> {
+        if group.debtor_account.iban() != Some(iban)
+            || group.debtor_agent.bic.as_deref() != bic
+            || group.method != Method::Transfer
+        {
+            return Err(invalid());
+        }
+        let Execution::Date(date) = group.execution else {
+            return Err(invalid());
+        };
+        let count = u64::try_from(group.transactions.len()).map_err(|_| invalid())?;
+        if count == 0
+            || header.transaction_count != count
+            || group.transaction_count.is_some_and(|n| n != count)
+        {
+            return Err(invalid());
+        }
+        let mut sum = 0u64;
+        let mut purposes = Vec::new();
+        for tx in &group.transactions {
+            if tx.payment_type.is_some() || tx.amount.currency != Currency::EUR {
+                return Err(invalid());
+            }
+            if let Some(purpose) = &tx.purpose {
+                purposes.push(standard(purpose)?);
+            }
+            let value = cents(tx.amount.value)?;
+            if value == 0 {
+                return Err(invalid());
+            }
+            sum = sum.checked_add(value).ok_or_else(invalid)?;
+        }
+        for total in [header.control_sum, group.control_sum]
+            .into_iter()
+            .flatten()
+        {
+            if cents(total)? != sum {
+                return Err(invalid());
+            }
+        }
+        let ty = group.payment_type.as_ref();
+        let service = match ty.map(|p| p.service_levels.as_slice()) {
+            None | Some([]) => None,
+            Some([code]) => Some(standard(code)?),
+            _ => return Err(invalid()),
+        };
+        let instrument = ty
+            .and_then(|p| p.local_instrument.as_ref())
+            .map(standard)
+            .transpose()?;
+        Ok(Self {
+            separate_bookings: group.batch_booking == Some(false),
+            count,
+            cents: sum,
+            date,
+            purposes,
+            instrument,
+            service,
+        })
+    }
+}
+
 impl<'a> TransferDocument<'a> {
-    /// Checks the XML root and exact format URN before accepting a document.
+    /// Checks the format URN and requires one complete payment group.
     pub fn new(descriptor: &'a str, bytes: &'a [u8]) -> Result<Self, Error> {
         let doc = Self { descriptor, bytes };
         doc.parse()?;
         Ok(doc)
     }
+
     /// Returns the original format identifier.
     pub fn descriptor(&self) -> &'a str {
         self.descriptor
     }
+
     /// Returns the original unmodified document bytes.
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
-    /// Parses a bounded UTF-8 document with external entities disabled.
-    pub(crate) fn parse(&self) -> Result<Document<'a>, Error> {
+
+    /// Parses one bounded UTF-8 group and checks the trailer through EOF.
+    pub(crate) fn parse(&self) -> Result<(Header, Record), Error> {
         if !supported_descriptor(self.descriptor) || self.bytes.len() > 16 * 1024 * 1024 {
             return Err(invalid());
         }
-        let xml = std::str::from_utf8(self.bytes).map_err(|_| invalid())?;
-        let doc = Document::parse_with_options(
-            xml,
-            ParsingOptions {
-                nodes_limit: 500_000,
-                ..Default::default()
-            },
-        )
-        .map_err(|_| invalid())?;
-        let root = doc.root_element();
-        if !root.has_tag_name((self.descriptor, "Document"))
-            || root.children().filter(Node::is_element).count() != 1
-        {
+        let mut reader = Reader::new(self.bytes).map_err(|_| invalid())?;
+        if reader.version().namespace() != self.descriptor {
             return Err(invalid());
         }
-        child(root, "CstmrCdtTrfInitn")?;
-        Ok(doc)
+        let group = reader
+            .records()
+            .next()
+            .ok_or_else(invalid)?
+            .map_err(|_| invalid())?;
+        if reader.records().next().is_some() {
+            return Err(invalid());
+        }
+        Ok((reader.header().clone(), group))
     }
+
     /// Checks one payment group and derives totals from individual transactions.
     pub(crate) fn inspect(&self, iban: &str, bic: Option<&str>) -> Result<Summary, Error> {
-        let doc = self.parse()?;
-        let init = child(doc.root_element(), "CstmrCdtTrfInitn")?;
-        let p = child(init, "PmtInf")?;
-        let h = child(init, "GrpHdr")?;
-        if text(child(child(child(p, "DbtrAcct")?, "Id")?, "IBAN")?)? != iban
-            || text(child(p, "PmtMtd")?)? != "TRF"
-        {
-            return Err(invalid());
-        }
-        let agent = child(child(p, "DbtrAgt")?, "FinInstnId")?;
-        let id = optional(
-            agent,
-            if self.descriptor.ends_with(".09") {
-                "BICFI"
-            } else {
-                "BIC"
-            },
-        )?
-        .map(text)
-        .transpose()?;
-        if id != bic {
-            return Err(invalid());
-        }
-        let d = child(p, "ReqdExctnDt")?;
-        let calendar = text(if self.descriptor.ends_with(".09") {
-            child(d, "Dt")?
-        } else {
-            d
-        })?;
-        let date: Date = calendar.parse().map_err(|_| invalid())?;
-        if date.to_string() != calendar {
-            return Err(invalid());
-        }
-        let ty = optional(p, "PmtTpInf")?;
-        let code = |name| -> Result<Option<String>, Error> {
-            ty.map(|t| optional(t, name))
-                .transpose()?
-                .flatten()
-                .map(|n| Ok(text(child(n, "Cd")?)?.to_owned()))
-                .transpose()
-        };
-        let mut sum = 0u64;
-        let mut count = 0u64;
-        let mut purposes = Vec::new();
-        for tx in p
-            .children()
-            .filter(|x| x.has_tag_name((self.descriptor, "CdtTrfTxInf")))
-        {
-            if optional(tx, "PmtTpInf")?.is_some() {
-                return Err(invalid());
-            }
-            if let Some(purpose) = optional(tx, "Purp")? {
-                purposes.push(text(child(purpose, "Cd")?)?.to_owned());
-            }
-            let amt = child(child(tx, "Amt")?, "InstdAmt")?;
-            if amt.attribute("Ccy") != Some("EUR") {
-                return Err(invalid());
-            }
-            let value = cents(text(amt)?)?;
-            if value == 0 {
-                return Err(invalid());
-            }
-            sum = sum.checked_add(value).ok_or_else(invalid)?;
-            count += 1;
-        }
-        if count == 0 || text(child(h, "NbOfTxs")?)?.parse::<u64>() != Ok(count) {
-            return Err(invalid());
-        }
-        for node in [h, p] {
-            if let Some(ctrl) = optional(node, "CtrlSum")?
-                && cents(text(ctrl)?)? != sum
-            {
-                return Err(invalid());
-            }
-        }
-        if let Some(n) = optional(p, "NbOfTxs")?
-            && text(n)?.parse::<u64>() != Ok(count)
-        {
-            return Err(invalid());
-        }
-        let separate_bookings = match optional(p, "BtchBookg")?.map(text).transpose()? {
-            Some("false" | "0") => true,
-            Some("true" | "1") | None => false,
-            _ => return Err(invalid()),
-        };
-        Ok(Summary {
-            separate_bookings,
-            count,
-            cents: sum,
-            date,
-            purposes,
-            instrument: code("LclInstrm")?,
-            service: code("SvcLvl")?,
-        })
+        let (header, group) = self.parse()?;
+        Summary::check(&header, &group, iban, bic)
     }
+
     /// Reads the unique creditor account and bank for a recipient-bound order.
     pub(super) fn recipient(&self) -> Result<(String, String), Error> {
-        let d = self.parse()?;
-        let tx = child(
-            child(child(d.root_element(), "CstmrCdtTrfInitn")?, "PmtInf")?,
-            "CdtTrfTxInf",
-        )?;
-        let iban = text(child(child(child(tx, "CdtrAcct")?, "Id")?, "IBAN")?)?;
-        let bic = text(child(
-            child(child(tx, "CdtrAgt")?, "FinInstnId")?,
-            if self.descriptor.ends_with(".09") {
-                "BICFI"
-            } else {
-                "BIC"
-            },
-        )?)?;
-        Ok((iban.to_owned(), bic.to_owned()))
+        let (_, group) = self.parse()?;
+        let [tx] = group.transactions.as_slice() else {
+            return Err(invalid());
+        };
+        let iban = tx
+            .creditor_account
+            .as_ref()
+            .and_then(|a| a.iban())
+            .ok_or_else(invalid)?;
+        let bic = tx
+            .creditor_agent
+            .as_ref()
+            .and_then(|a| a.bic.as_ref())
+            .ok_or_else(invalid)?;
+        Ok((iban.to_owned(), bic.clone()))
     }
+
     /// Requires a single transaction on the supplied debtor account.
     pub fn single_account(&self, iban: &str, bic: Option<&str>) -> Result<(), Error> {
         if self.inspect(iban, bic)?.count != 1 {

@@ -47,6 +47,8 @@ Each `--send` starts a new payment. If the outcome is uncertain, check with your
 
 The client uses the typestate pattern to model interactions with the bank. For example, a TAN challenge gives you a continuation that accepts a TAN, but can't be reused or mistaken for a device selection.
 
+Finster uses [Buchfink](https://docs.rs/buchfink/0.2/) for ISO 20022 files. Payment status reports expose the original XML alongside a `buchfink::pain002::Header` and the payment groups. Finster negotiates the format with the bank and keeps the original payment bytes through verification and authorization. The CLI exports booked CAMT documents without rewriting them.
+
 ## Will it work with my bank?
 
 It depends. FinTS 3.0 is a large specification, and parts of it contradict each other. Implementing and refining most of this library used about half a month's worth of tokens on a maxed-out AI subscription.

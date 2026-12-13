@@ -1,11 +1,13 @@
 //! Reads the payment terms of a single SEPA standing transfer.
 
 use jiff::civil::Date;
-use roxmltree::Node;
 
 use super::StandingOrder;
 use crate::{
-    client::{Error, payments::transfers::document::TransferDocument},
+    client::{
+        Error,
+        payments::transfers::document::{Summary, TransferDocument},
+    },
     field::{Iban, schema::layouts::KontoverbindungInternationalV1},
 };
 
@@ -22,36 +24,10 @@ pub struct PaymentTerms {
     pub document_date: Date,
     /// Instructed amount in euro cents.
     pub cents: u64,
-    /// Unstructured remittance lines, if any. The original XML retains structured remittance.
+    /// Unstructured remittance lines. The original XML retains structured data.
     pub remittance: Vec<String>,
     /// Whether the original document also has structured remittance information.
     pub structured_remittance: bool,
-}
-
-/// Finds an unambiguous element along a direct, namespace-bound XML path.
-fn path<'a, 'b>(mut node: Node<'a, 'b>, names: &[&str]) -> Result<Node<'a, 'b>, Error> {
-    for &name in names {
-        let mut matches = node
-            .children()
-            .filter(|n| n.has_tag_name((node.tag_name().namespace().unwrap_or(""), name)));
-        let child = matches
-            .next()
-            .ok_or(Error::Protocol("missing standing transfer field"))?;
-        if matches.next().is_some() {
-            return Err(Error::Protocol("duplicate standing transfer field"));
-        }
-        node = child;
-    }
-    Ok(node)
-}
-
-/// Requires an unmixed scalar without accepting truncated or nested names.
-fn text<'a>(n: Node<'a, '_>) -> Result<&'a str, Error> {
-    if n.children().count() != 1 {
-        return Err(Error::Protocol("invalid standing transfer field"));
-    }
-    n.text()
-        .ok_or(Error::Protocol("empty standing transfer field"))
 }
 
 /// Reads creditor identity and validates the ordinary SEPA credit transfer profile.
@@ -59,7 +35,10 @@ pub(super) fn read(
     doc: TransferDocument<'_>,
     account: &KontoverbindungInternationalV1,
 ) -> Result<PaymentTerms, Error> {
-    let summary = doc.inspect(
+    let (header, group) = doc.parse()?;
+    let summary = Summary::check(
+        &header,
+        &group,
         account
             .iban
             .as_ref()
@@ -75,36 +54,30 @@ pub(super) fn read(
             "standing order requires an ordinary SEPA single transfer",
         ));
     }
-    let xml = doc.parse()?;
-    let tx = path(
-        xml.root_element(),
-        &["CstmrCdtTrfInitn", "PmtInf", "CdtTrfTxInf"],
-    )?;
-    let recipient = text(path(tx, &["Cdtr", "Nm"])?)?.to_owned();
-    let recipient_iban = text(path(tx, &["CdtrAcct", "Id", "IBAN"])?)?
+    let tx = group
+        .transactions
+        .into_iter()
+        .next()
+        .ok_or(Error::Protocol("missing standing transfer"))?;
+    let recipient = tx
+        .creditor
+        .and_then(|party| party.name)
+        .ok_or(Error::Protocol("missing standing order creditor name"))?;
+    let recipient_iban = tx
+        .creditor_account
+        .as_ref()
+        .and_then(|a| a.iban())
+        .ok_or(Error::Protocol("missing standing order creditor IBAN"))?
         .parse()
         .map_err(|_| Error::Protocol("invalid standing order creditor IBAN"))?;
-    let mut remittance = Vec::new();
-    let mut structured_remittance = false;
-    for r in tx
-        .children()
-        .filter(|n| n.has_tag_name((doc.descriptor(), "RmtInf")))
-    {
-        for n in r.children().filter(|n| n.is_element()) {
-            if n.has_tag_name((doc.descriptor(), "Ustrd")) {
-                remittance.push(text(n)?.to_owned());
-            } else {
-                structured_remittance = true;
-            }
-        }
-    }
+    let remittance = tx.remittance.unwrap_or_default();
     Ok(PaymentTerms {
         recipient,
         recipient_iban,
         document_date: summary.date,
         cents: summary.cents,
-        remittance,
-        structured_remittance,
+        remittance: remittance.unstructured,
+        structured_remittance: !remittance.structured.is_empty(),
     })
 }
 

@@ -1,12 +1,17 @@
 //! Immediate NURG payments using an externally schema-validated AZV document.
 
+use buchfink::iso20022::Element;
+
 use super::{ForeignTransferReceipt, receipt};
 use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
         operation::Operation,
-        payments::{transfers::document::TransferDocument, verification},
+        payments::{
+            transfers::document::{Summary, TransferDocument},
+            verification,
+        },
     },
     field::{Amount, Decimal, schema::layouts::KontoverbindungInternationalV1},
     segments::hk::Hkaup1,
@@ -97,6 +102,30 @@ fn policy(seg: &ParsedSegment, descriptor: &str) -> Result<Policy, Error> {
     })
 }
 
+/// Rejects unsupported AZV instructions even inside retained subtrees.
+fn check_profile(field: &Element) -> Result<(), Error> {
+    match field.name() {
+        "XchgRateInf" | "EqvtAmt" => {
+            return Err(Error::Unsupported(
+                "AZV currency conversion is not supported",
+            ));
+        }
+        "Ccy" if field.text() != Some("EUR") => {
+            return Err(Error::Unsupported(
+                "AZV currency conversion is not supported",
+            ));
+        }
+        "Purp" | "CtgyPurp" | "ChqInstr" | "InstrForCdtrAgt" | "InstrForDbtrAgt"
+        | "InstrForNxtAgt" | "SplmtryData" => {
+            return Err(Error::Unsupported(
+                "unsupported AZV instruction or purpose code",
+            ));
+        }
+        _ => {}
+    }
+    field.children().try_for_each(check_profile)
+}
+
 /// Builds the binary wrapper only after comparing the document with the BPD
 /// and both bank-confirmed debtor identifiers. Never changes the document.
 fn order(
@@ -112,7 +141,8 @@ fn order(
         .bic
         .as_ref()
         .ok_or(Error::Unsupported("missing debtor BIC"))?;
-    let summary = document.inspect(iban.as_str(), Some(bic.as_str()))?;
+    let (header, group) = document.parse()?;
+    let summary = Summary::check(&header, &group, iban.as_str(), Some(bic.as_str()))?;
     if summary.count > policy.maximum
         || summary.service.as_deref() != Some("NURG")
         || summary.instrument.is_some()
@@ -132,33 +162,13 @@ fn order(
             "AZV amount exceeds the supported reporting threshold",
         ));
     }
-    let xml = document.parse()?;
-    let profile = xml
-        .descendants()
-        .filter(|n| n.is_element() && n.tag_name().namespace() == Some(document.descriptor()));
-    for node in profile {
-        if matches!(node.tag_name().name(), "XchgRateInf" | "EqvtAmt")
-            || (node.tag_name().name() == "Ccy" && node.text() != Some("EUR"))
-        {
-            return Err(Error::Unsupported(
-                "AZV currency conversion is not supported",
-            ));
-        }
-        if matches!(
-            node.tag_name().name(),
-            "Purp"
-                | "CtgyPurp"
-                | "ChqInstr"
-                | "InstrForCdtrAgt"
-                | "InstrForDbtrAgt"
-                | "InstrForNxtAgt"
-                | "SplmtryData"
-        ) {
-            return Err(Error::Unsupported(
-                "unsupported AZV instruction or purpose code",
-            ));
-        }
-    }
+    let invalid = |_| Error::Protocol("invalid AZV payment");
+    let version = document
+        .descriptor()
+        .parse()
+        .map_err(|()| Error::Protocol("unsupported AZV payment version"))?;
+    check_profile(&header.to_element(version).map_err(invalid)?)?;
+    check_profile(&group.to_element(version).map_err(invalid)?)?;
     let summenfeld = if summary.count > 1 && policy.sum {
         Some(Amount {
             value: Decimal::from_parts(summary.cents, 2)

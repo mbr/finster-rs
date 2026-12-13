@@ -43,9 +43,15 @@ fn wraps_original_batch_and_derives_sum_from_amounts() {
             "20.25</InstdAmt></Amt>",
             "20.25</InstdAmt></Amt><XchgRateInf><XchgRate>1.2</XchgRate></XchgRateInf>",
         ),
+        ("</SvcLvl>", "</SvcLvl><CtgyPurp><Cd>SALA</Cd></CtgyPurp>"),
+        ("</CdtrAcct>", "</CdtrAcct><Purp><Cd>SALA</Cd></Purp>"),
         (
-            "20.25</InstdAmt></Amt>",
-            "20.25</InstdAmt><EqvtAmt><Amt Ccy=\"EUR\">20.25</Amt><CcyOfTrf>USD</CcyOfTrf></EqvtAmt></Amt>",
+            "</CdtrAcct>",
+            "</CdtrAcct><InstrForDbtrAgt>Notes</InstrForDbtrAgt>",
+        ),
+        (
+            "</InitgPty>",
+            "<PstlAdr><Ccy>USD</Ccy></PstlAdr></InitgPty>",
         ),
         ("</Id></DbtrAcct>", "</Id><Ccy>USD</Ccy></DbtrAcct>"),
     ] {
@@ -53,4 +59,9 @@ fn wraps_original_batch_and_derives_sum_from_amounts() {
         let doc = TransferDocument::new(FORMAT, xml.as_bytes()).expect("XML");
         assert!(order(account(), policy(&rows[0], FORMAT).expect("policy"), doc).is_err());
     }
+    let mixed = XML.replace(
+        "20.25</InstdAmt></Amt>",
+        "20.25</InstdAmt><EqvtAmt><Amt Ccy=\"EUR\">20.25</Amt><CcyOfTrf>USD</CcyOfTrf></EqvtAmt></Amt>",
+    );
+    assert!(TransferDocument::new(FORMAT, mixed.as_bytes()).is_err());
 }

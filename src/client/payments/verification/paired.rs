@@ -164,6 +164,9 @@ impl<T: Transport> Client<T> {
         let disclosure = result.disclosure.take();
         let document = payment.document()?;
         let matched = matching::check(&result, document);
+        if matched.as_ref().is_ok_and(|notices| !notices.is_empty()) {
+            return Err(Error::Unsupported("payee report requires customer review"));
+        }
         let mut control = None;
         for code in &companion.codes {
             match code.message.code() {

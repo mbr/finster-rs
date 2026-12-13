@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Status report version supported for an individual transfer.
-const REPORT: &str = "urn:iso:std:iso:20022:tech:xsd:pain.002.001.10";
+const REPORT: &str = buchfink::pain002::Version::V10.namespace();
 
 /// Negotiates an opt-in check without treating opt-out as permission.
 pub(super) fn request(caps: &Capabilities, job: &str) -> Result<Option<Hkvpp1>, Error> {

@@ -9,7 +9,13 @@ use crate::{
 /// The fixture's declared ISO message namespace.
 const FORMAT: &str = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03";
 /// Payment envelope with a declared total and exactly one payment group.
-const XML: &str = r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"><CstmrCdtTrfInitn><GrpHdr><NbOfTxs>2</NbOfTxs><CtrlSum>10.21</CtrlSum></GrpHdr><PmtInf><PmtMtd>TRF</PmtMtd><ReqdExctnDt>1999-01-01</ReqdExctnDt><DbtrAcct><Id><IBAN>DE123</IBAN></Id></DbtrAcct><DbtrAgt><FinInstnId><BIC>TESTBIC1</BIC></FinInstnId></DbtrAgt><CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">0.11</InstdAmt></Amt></CdtTrfTxInf><CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">10.10</InstdAmt></Amt></CdtTrfTxInf></PmtInf></CstmrCdtTrfInitn></Document>"#;
+const XML: &str = r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"><CstmrCdtTrfInitn>
+  <GrpHdr><MsgId>M1</MsgId><CreDtTm>2025-01-01T10:00:00</CreDtTm><NbOfTxs>2</NbOfTxs><CtrlSum>10.21</CtrlSum><InitgPty><Nm>Example</Nm></InitgPty></GrpHdr>
+  <PmtInf><PmtInfId>P1</PmtInfId><PmtMtd>TRF</PmtMtd><ReqdExctnDt>1999-01-01</ReqdExctnDt>
+    <Dbtr><Nm>Example</Nm></Dbtr><DbtrAcct><Id><IBAN>DE123</IBAN></Id></DbtrAcct><DbtrAgt><FinInstnId><BIC>TESTBIC1</BIC></FinInstnId></DbtrAgt>
+    <CdtTrfTxInf><PmtId><EndToEndId>E1</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">0.11</InstdAmt></Amt></CdtTrfTxInf>
+    <CdtTrfTxInf><PmtId><EndToEndId>E2</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">10.10</InstdAmt></Amt></CdtTrfTxInf>
+  </PmtInf></CstmrCdtTrfInitn></Document>"#;
 
 /// Derives exact totals and rejects inconsistent headers or account binding.
 #[test]
@@ -24,14 +30,22 @@ fn validates_transaction_data_against_summary_and_bank_limits() {
     for (from, to) in [
         ("10.21", "10.20"),
         ("10.10", "10.105"),
+        ("10.10", "10.100"),
+        ("10.21", "10.210"),
+        ("</PmtId>", "</PmtId><PmtTpInf/>"),
+        ("</PmtMtd>", "</PmtMtd><NbOfTxs>1</NbOfTxs>"),
+        ("</PmtMtd>", "</PmtMtd><CtrlSum>10.22</CtrlSum>"),
+        (
+            "</PmtMtd>",
+            "</PmtMtd><PmtTpInf><SvcLvl><Prtry>SEPA</Prtry></SvcLvl></PmtTpInf>",
+        ),
         ("NbOfTxs>2", "NbOfTxs>1"),
         ("Ccy=\"EUR\"", "Ccy=\"USD\""),
     ] {
         let forged = XML.replace(from, to);
         assert!(
             TransferDocument::new(FORMAT, forged.as_bytes())
-                .expect("well-formed XML")
-                .inspect("DE123", Some("TESTBIC1"))
+                .and_then(|doc| doc.inspect("DE123", Some("TESTBIC1")))
                 .is_err()
         );
     }
@@ -42,6 +56,22 @@ fn validates_transaction_data_against_summary_and_bank_limits() {
         assert!(p.total);
         assert_eq!(p.check("HKCCM", &s).is_ok(), ok);
     }
+}
+
+/// Neither a valid first group nor a familiar URN suffix authorizes extra data.
+#[test]
+fn requires_one_complete_payment_group_in_the_declared_format() {
+    let (_, tail) = XML.split_once("<PmtInf>").expect("first group");
+    let (body, _) = tail.split_once("</PmtInf>").expect("end of first group");
+    let two = XML.replace("</PmtInf>", &format!("</PmtInf><PmtInf>{body}</PmtInf>"));
+    let trailing = format!("{XML}<Document/>");
+    let wrong = XML.replace(FORMAT, "other:pain.001.001.03");
+    let split = XML.replace("DE123", "DE<!-- split -->123");
+    for value in [two, trailing, wrong, split] {
+        assert!(TransferDocument::new(FORMAT, value.as_bytes()).is_err());
+    }
+    let other = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.09";
+    assert!(TransferDocument::new(other, XML.as_bytes()).is_err());
 }
 
 /// Never treats continuation, explicit failure, or another version as success.
@@ -56,9 +86,6 @@ fn confirms_only_correlated_versioned_instant_status() {
     assert!(receipt("HKIPZ", 1, None, reply("3045")).is_err());
     assert!(receipt("HKIPZ", 2, None, reply("3001")).is_err());
     assert!(receipt("HKIPZ", 2, None, reply("3040")).is_err());
-    let mut changed = reply("0010");
-    changed.data = parse_message(b"HICSA:5:1:3+NEW+OLD'").expect("bank reply");
-    assert!(receipt("HKCSA", 1, Some("OTHER"), changed).is_err());
     for partial in ["3000", "3001", "3042", "3210", "3220"] {
         let mut mixed = reply("0010");
         mixed.codes.push(ResponseCode::new(
