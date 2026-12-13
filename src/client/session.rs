@@ -129,6 +129,11 @@ impl<T: Transport> Client<T> {
         self.steps.set_state(State::Active);
     }
 
+    /// Quarantines the dialog if a submitted mutation has no reliable receipt.
+    pub(super) fn confirm_mutation<R>(&self, result: Result<R, Error>) -> Result<R, Error> {
+        result.inspect_err(|_| self.steps.set_state(State::Poisoned))
+    }
+
     /// Negotiates the highest version of a same-version bank parameter layout.
     pub(super) fn version(&self, job: &'static str, supported: &[u16]) -> Result<u16, Error> {
         self.ensure_active()?;

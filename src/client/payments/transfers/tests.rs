@@ -2,6 +2,7 @@
 
 use super::{document::TransferDocument, policy::Policy, receipt};
 use crate::{
+    client::Error,
     dialog::request::{ResponseCode, ResponseSegments},
     parse_message,
 };
@@ -96,6 +97,27 @@ fn scheduled_batch_limits_distinguish_zero_and_one() {
         summary.has_control_sum = false;
         assert!(policy.check("HKCME", &summary).is_err());
         summary.has_control_sum = true;
+    }
+}
+
+/// A confirmed amendment requires a single disposition.
+#[test]
+fn scheduled_amendment_needs_one_disposition() {
+    let reply = |fields: &str| ResponseSegments {
+        codes: vec![ResponseCode::new("0010".into(), "accepted".into())],
+        data: parse_message(format!("HICSA:5:1:3+{fields}'").as_bytes()).expect("confirmation"),
+    };
+    for (fields, id) in [("A", "A"), ("B+A", "B")] {
+        let r = receipt("HKCSA", 1, Some("A"), reply(fields)).expect("confirmed");
+        assert_eq!(r.orders[0].order_id.as_deref(), Some(id));
+    }
+    for extra in ["0010", "0020"] {
+        let mut r = reply("A");
+        r.codes.push(ResponseCode::new(extra.into(), String::new()));
+        assert!(matches!(
+            receipt("HKCSA", 1, Some("A"), r),
+            Err(Error::Unconfirmed { .. })
+        ));
     }
 }
 

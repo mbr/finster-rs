@@ -13,7 +13,6 @@ use crate::{
             self,
             paired::{Checked, Verified},
         },
-        session::State,
     },
     field::{Bic, Iban},
     segments::hi::Hiupd6,
@@ -239,9 +238,8 @@ impl<T: Transport> Client<T> {
                     }
                 },
             };
-            receipt(job, version, None, response)
+            self.confirm_mutation(receipt(job, version, None, response))
                 .map(Outcome::Accepted)
-                .inspect_err(|_| self.steps.set_state(State::Poisoned))
         })
     }
 }

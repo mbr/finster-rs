@@ -77,6 +77,30 @@ fn check_limit(limit: &Limit, cents: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Preserves only the feedback codes for reconciliation after submission.
+fn unconfirmed(codes: &[ResponseCode]) -> Error {
+    Error::Unconfirmed {
+        codes: codes.iter().map(|c| c.message.code().to_owned()).collect(),
+    }
+}
+
+/// Returns the sole disposition, if present, separately from job-specific advice.
+fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Option<bool>, Error> {
+    let mut executed = None;
+    for entry in &r.codes {
+        match entry.message.code() {
+            code @ ("0010" | "0020") => {
+                if executed.replace(code == "0020").is_some() {
+                    return Err(unconfirmed(&r.codes));
+                }
+            }
+            code if notice(code) => (),
+            _ => return Err(unconfirmed(&r.codes)),
+        }
+    }
+    Ok(executed)
+}
+
 /// Requires an explicit correlated acceptance or follow-up instruction.
 fn receipt(
     job: &str,
@@ -96,32 +120,18 @@ fn receipt(
             "missing or ambiguous instant status reference; do not resubmit",
         ));
     }
-    if r.codes.iter().any(|c| {
-        let code = c.message.code();
-        !(matches!(code, "0010" | "0020" | "3070") || follow_up(code) || inquiry && code == "3982")
-    }) {
-        return Err(Error::Unconfirmed {
-            codes: r
-                .codes
-                .iter()
-                .map(|c| c.message.code().to_owned())
-                .collect(),
-        });
-    }
-    if !r
-        .codes
-        .iter()
-        .any(|c| matches!(c.message.code(), "0010" | "0020") || follow_up(c.message.code()))
-    {
-        return Err(Error::Protocol(
-            "transfer not confirmed; review bank status before resubmission",
-        ));
+    let outcome = disposition(&r, |code| {
+        code == "3070"
+            || follow_up(code)
+            || inquiry && code == "3982"
+            || code == "3030" && matches!(job, "HKCSE" | "HKCME")
+    })?;
+    if outcome.is_none() && !r.codes.iter().any(|c| follow_up(c.message.code())) {
+        return Err(unconfirmed(&r.codes));
     }
     let mut orders = Vec::new();
     if matches!(job, "HKCVE" | "HKCSE" | "HKCSA" | "HKCME") && r.data.len() != 1 {
-        return Err(Error::Protocol(
-            "missing or ambiguous transfer confirmation; do not resubmit",
-        ));
+        return Err(unconfirmed(&r.codes));
     }
     for seg in r.data {
         macro_rules! read {
@@ -434,6 +444,6 @@ impl<T: Transport> Client<T> {
             ),
             _ => return Err(Error::Unsupported("unsupported transfer version")),
         };
-        receipt(job, v, amend, r)
+        self.confirm_mutation(receipt(job, v, amend, r))
     }
 }
