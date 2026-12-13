@@ -37,11 +37,11 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
-    field::administration::{envelope::SyncData, feedback::FeedbackMessage},
+    field::administration::feedback::FeedbackMessage,
     parse_message,
     segments::{
         DecodeError, Segment, SegmentPayload,
-        hi::{Hirmg2, Hirms2, Hisyn4},
+        hi::{Hirmg2, Hirms2},
         hk::{Hkidn2, Hksyn3, Hkvvb3},
         hn::{Hnhbk3, Hnhbs1, Hnsha2, Hnshk4, Hnvsd1, Hnvsk3},
     },
@@ -53,6 +53,8 @@ use crate::{
 
 /// Parsed responses from the bank.
 pub struct Responses {
+    /// Initialization orders covered by the typed request, if any.
+    init: Option<init::Pending>,
     /// Inner segments retained in wire order for parameter and TAN processing.
     raw: Vec<ParsedSegment>,
     /// Global response codes from HIRMG.
@@ -66,6 +68,12 @@ pub struct Responses {
 impl Responses {
     /// Extracts the typed response for a handle.
     pub fn get<R: Request>(&self, handle: &Handle<R>) -> Result<R::Response, DialogError> {
+        if self
+            .init
+            .is_none_or(|init| !init.references().eq(handle.segment_nums().iter().copied()))
+        {
+            return Err(DialogError::InconsistentFrame);
+        }
         // Collect all segments for all segment numbers in the handle
         let mut combined = ResponseSegments::new();
         for &seg_num in handle.segment_nums() {
@@ -393,8 +401,8 @@ pub struct Dialog {
     feedback_warnings: crate::diagnostics::FeedbackWarnings,
     /// Whether a nonconforming inbound `HNVSK` profile has been reported.
     warned_reply_profile: bool,
-    /// Request segment awaiting a mode-0 synchronization response.
-    sync_reference: Option<u16>,
+    /// Outstanding low-level initialization, including cached-ID logins.
+    pending_init: Option<init::Pending>,
     /// Message and security reference sequencing.
     sequencer: Sequencer,
 }
@@ -408,7 +416,7 @@ impl Dialog {
             pin: config.pin,
             system_id: config.system_id,
             dialog_id: "0".to_owned(),
-            sync_reference: None,
+            pending_init: None,
             feedback_warnings: Default::default(),
             warned_reply_profile: false,
             sequencer: Sequencer::new(),
@@ -421,7 +429,7 @@ impl Dialog {
         self.feedback_warnings = Default::default();
         self.warned_reply_profile = false;
         self.sequencer = Sequencer::new();
-        self.sync_reference = None;
+        self.pending_init = None;
     }
 
     /// Returns the number that will identify the next customer message.
@@ -469,13 +477,14 @@ impl Dialog {
         rng: &mut R,
         now: &jiff::Zoned,
     ) -> Result<(Handle<InitRequest>, Secret<Message>), WriteError> {
-        let (mut msg, _) = self.identification_builder(req, 0)?;
-        let sync = self.append_sync(&mut msg)?;
+        let (mut msg, settings) = self.identification_builder(req, 0)?;
+        let pending = init::Pending {
+            settings,
+            sync: self.append_sync(&mut msg)?,
+        };
         let message = self.wrap(msg, rng, now)?;
-        self.sync_reference = sync;
-        let mut segment_nums = vec![3, 4];
-        segment_nums.extend(sync);
-        Ok((Handle::new(segment_nums), message))
+        self.pending_init = Some(pending);
+        Ok((Handle::new(pending.references().collect()), message))
     }
 
     /// Starts identification without appending any security or sync job.
@@ -511,27 +520,11 @@ impl Dialog {
         response: &Responses,
         reference: u16,
     ) -> Result<(), DialogError> {
-        let mut syncs = response
-            .raw()
-            .iter()
-            .filter(|s| s.seg_type() == Hisyn4::TYPE);
-        let s = syncs
-            .next()
-            .filter(|s| s.reference() == Some(reference))
+        let (_, id) = init::assigned_id(response.raw())?
+            .filter(|(order, _)| *order == reference)
             .ok_or(DialogError::MissingSegment("HISYN system ID"))?;
-        if syncs.next().is_some() {
-            return Err(DialogError::InconsistentFrame);
-        }
-        let sync = s
-            .decode_as::<Hisyn4>()
-            .map_err(DialogError::InvalidEnvelope)?;
-        match sync.data {
-            SyncData::SystemId(id) if id != "0" => {
-                self.system_id = Some(id);
-                Ok(())
-            }
-            _ => Err(DialogError::InconsistentFrame),
-        }
+        self.system_id = Some(id);
+        Ok(())
     }
 
     /// Wraps business segments in a complete FinTS message with security envelope.
@@ -709,6 +702,9 @@ impl Dialog {
 
         // Process each segment
         for seg in segments.iter().cloned() {
+            if self.pending_init.is_some_and(|init| !init.accepts(&seg)) {
+                return Err(DialogError::InconsistentFrame);
+            }
             match seg.seg_type() {
                 "HNVSK" | "HNVSD" | "HNHBK" | "HNHBS" => {
                     return Err(DialogError::InconsistentFrame);
@@ -760,6 +756,7 @@ impl Dialog {
         }
         let accepted = !global_error && !by_reference.values().any(ResponseSegments::has_error);
         let response = Responses {
+            init: self.pending_init,
             raw: segments,
             global_codes,
             by_reference,
@@ -772,10 +769,10 @@ impl Dialog {
             if header.dialog_id == "0" {
                 return Err(DialogError::InconsistentFrame);
             }
-            if let Some(reference) = self.sync_reference {
+            if let Some(reference) = self.pending_init.and_then(|pending| pending.sync) {
                 self.accept_sync(&response, reference)?;
-                self.sync_reference = None;
             }
+            self.pending_init = None;
             self.dialog_id = header.dialog_id;
             self.sequencer.advance();
         }

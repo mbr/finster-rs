@@ -261,7 +261,14 @@ fn inconsistent_envelope_does_not_advance_the_dialog() {
 
 #[test]
 fn sync_requires_an_assigned_id() {
-    for detail in ["", "HISYN:3:4:5+'", "HISYN:3:4:4+wrong'"] {
+    for detail in [
+        "",
+        "HISYN:3:4:5+'",
+        "HISYN:3:4:5+0'",
+        "HISYN:3:4:5++42'",
+        "HISYN:3:4:4+wrong'",
+        "HISYN:3:4:5+new'HISYN:4:4:5+duplicate'",
+    ] {
         let mut d = dialog(None);
         init(&mut d);
         assert!(
@@ -270,6 +277,49 @@ fn sync_requires_an_assigned_id() {
         );
         assert_initial(&d);
     }
+}
+
+/// A stray rejection cannot fall outside the typed handle's error checks.
+#[test]
+fn init_correlates_all_feedback_and_parameter_references_before_commit() {
+    for extra in [
+        "HIRMS:4:2:9+9210::Rejected'",
+        "HIRMS:4:2:9+0020::OK'",
+        "HIUPA:4:4:3+tester+4+0'",
+    ] {
+        let mut d = dialog(None);
+        init(&mut d);
+        let inner = format!("HIRMG:2:2+3060::Warning'HISYN:3:4:5+new'{extra}");
+        assert!(matches!(
+            d.handle(&wrapped(&inner)),
+            Err(DialogError::InconsistentFrame)
+        ));
+        assert_initial(&d);
+    }
+}
+
+/// The cached-ID path must not expose a bank-supplied replacement ID.
+#[test]
+fn cached_init_rejects_unsolicited_sync_and_wrong_handle() {
+    let mut d = dialog(Some("existing"));
+    let cached = init(&mut d);
+    assert!(matches!(
+        d.handle(&wrapped("HIRMG:2:2+0010::OK'HISYN:3:4:3+unsolicited'")),
+        Err(DialogError::InconsistentFrame)
+    ));
+    assert_eq!(d.system_id(), Some("existing"));
+    assert_eq!(d.id(), "0");
+    assert_eq!(d.message_number(), 1);
+
+    let mut sync = dialog(None);
+    init(&mut sync);
+    let reply = sync
+        .handle(&wrapped("HIRMG:2:2+0010::OK'HISYN:3:4:5+new'"))
+        .expect("bound sync reply");
+    assert!(matches!(
+        reply.get(&cached),
+        Err(DialogError::InconsistentFrame)
+    ));
 }
 
 #[test]
@@ -301,7 +351,7 @@ fn outbound_init_encodes_known_fields_and_rejects_bad_pin() {
         invalid.init_request(&req),
         Err(WriteError::Payload(_))
     ));
-    assert_eq!(invalid.sync_reference, None);
+    assert!(invalid.pending_init.is_none());
 }
 
 /// Formals B.8 reserves 998/999; signature and message trailers need positions.
