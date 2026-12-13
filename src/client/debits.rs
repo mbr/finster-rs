@@ -146,7 +146,11 @@ fn require_acceptance(response: &ResponseSegments) -> Result<(), Error> {
 
 /// Validates the complete debit receipt, including job-specific reference advice.
 fn receipt<P: SegmentPayload>(response: &ResponseSegments) -> Result<P, Error> {
-    require_acceptance(response)?;
+    if matches!(P::TYPE, "HIDSE" | "HIDSC" | "HIDMC") {
+        accepted(response, &["3030", "3070"])?;
+    } else {
+        require_acceptance(response)?;
+    }
     single_confirmation(response)
 }
 
@@ -192,6 +196,28 @@ mod tests {
             response.codes[1] = entry(code, None);
             assert!(require_acceptance(&response).is_err());
         }
+    }
+
+    /// A processing reference never substitutes for the disposition or order ID.
+    #[test]
+    fn processing_advice_is_specific_to_the_debit_job() {
+        let mut r = ResponseSegments {
+            codes: vec![entry("3070", Some("ref"))],
+            data: parse_message(b"HIDSE:4:2:3+ord'").expect("receipt"),
+        };
+        assert!(receipt::<hi::Hidse2>(&r).is_err());
+        r.codes.push(entry("0010", None));
+        assert_eq!(
+            receipt::<hi::Hidse2>(&r)
+                .expect("accepted")
+                .0
+                .order_id
+                .as_deref(),
+            Some("ord")
+        );
+        assert_eq!(r.codes[0].parameters, ["ref"]);
+        r.data = parse_message(b"HIBSE:4:2:3+ord'").expect("corporate receipt");
+        assert!(receipt::<hi::Hibse2>(&r).is_err());
     }
 
     /// Unrelated data cannot be silently discarded alongside a valid receipt.
