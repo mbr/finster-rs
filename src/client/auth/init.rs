@@ -36,6 +36,7 @@ fn discovery_closed(
             "HIRMG" => seg.decode_as::<Hirmg2>().map(|r| r.entries),
             "HIRMS" => seg.decode_as::<Hirms2>().map(|r| r.entries),
             "HNSHK" | "HNSHA" => continue,
+            "HIKIM" if seg.reference().is_none() => continue,
             _ if is_bpd_parameter(seg, settings_reference) => continue,
             _ => {
                 return Err(AuthError::Unexpected(

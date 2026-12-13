@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, fmt};
 
 use crate::{
     field::{CountryCode, administration::parameters::UnlistedTransactions},
-    segments::hi::{Hibpa3, Hipins1, Hirmg2, Hirms2, Hiupa4, Hiupd6},
+    segments::hi::{Hibpa3, Hikim2, Hipins1, Hirmg2, Hirms2, Hiupa4, Hiupd6},
     wire::ParsedSegment,
 };
 
@@ -172,6 +172,10 @@ impl Capabilities {
                         seg.decode_as::<Hibpa3>()
                             .map_err(|_| CapabilityError::InvalidParameters)?,
                     )
+                }
+                "HIKIM" => {
+                    seg.decode_as::<Hikim2>()
+                        .map_err(|_| CapabilityError::InvalidParameters)?;
                 }
                 "HIUPA" if data.user.is_none() => {
                     data.user = Some(

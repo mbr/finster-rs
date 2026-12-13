@@ -72,6 +72,7 @@ fn inventory_init_segments(segments: &[ParsedSegment], settings_reference: u16) 
         let name = s.seg_type();
         match name {
             "HIRMG" | "HIRMS" | "HITAN" | "HITAB" | "HNSHK" | "HNSHA" => true,
+            "HIKIM" => s.reference().is_none(),
             _ if is_bpd_parameter(s, settings_reference) => {
                 if !name.starts_with('H') && skipped.insert(name) {
                     tracing::debug!(
