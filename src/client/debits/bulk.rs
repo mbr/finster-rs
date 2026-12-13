@@ -31,6 +31,8 @@ pub enum DebitBatchInventory {
 pub struct ScheduledDebitBatch {
     /// Snapshot and account from which this row was obtained.
     source: AccountId,
+    /// Only a completed client inventory can authorize cancellation.
+    retrieved_at: Option<u32>,
     /// Inventory in which the bank returned the order.
     inventory: DebitBatchInventory,
     /// Identifier assigned by the bank.
@@ -98,6 +100,7 @@ macro_rules! inventory_row {
             fn from((source, row): (AccountId, $row)) -> Self {
                 Self {
                     source,
+                    retrieved_at: None,
                     inventory: DebitBatchInventory::$inventory,
                     order_id: row.auftragsidentifikation,
                     account: row.kontoverbindung_international,
@@ -320,18 +323,27 @@ impl<T: Transport> Client<T> {
                 }
                 token = pages.next(&response)?;
                 if token.is_none() {
+                    for row in &mut rows {
+                        row.retrieved_at = Some(self.dialog.message_number());
+                    }
                     return Ok(rows);
                 }
             }
         })
     }
 
-    /// Cancels an inventoried batch, replaying the complete bank-supplied row.
+    /// Cancels a batch from the most recent [`Self::scheduled_debit_batches`]
+    /// exchange, replaying the complete bank-supplied row.
     pub fn cancel_debit_batch(
         &mut self,
         batch: ScheduledDebitBatch,
     ) -> Operation<impl Future<Output = Result<Vec<ResponseCode>, Error>>> {
         self.steps.clone().run(async move {
+            if batch.retrieved_at != Some(self.dialog.message_number()) {
+                return Err(Error::Protocol(
+                    "refresh debit batch inventory before cancellation",
+                ));
+            }
             let caps = self.capabilities();
             let (job, bpd) = match batch.inventory {
                 DebitBatchInventory::Core => ("HKDML", "HIDMLS"),
@@ -595,13 +607,13 @@ mod tests {
                         "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0010::Accepted'HI{create}:4:{version}:3+batch'"
                     )
                 }
-                3 => {
+                3 | 4 => {
                     assert_eq!(order.seg_type(), format!("HK{family}MB"));
                     format!(
                         "HIRMG:2:2+0010::OK'HIRMS:3:2:3+0020::OK'HI{family}MB:4:1:3+batch+DE89370400440532013000:TESTDEFF+20300501+20300510+2+22,1:EUR'"
                     )
                 }
-                4 => {
+                5 => {
                     assert_eq!(order.seg_type(), format!("HK{family}ML"));
                     assert_eq!(order.de(0, 0), Some(b"batch".as_slice()));
                     assert_eq!(order.de(3, 0), Some(b"20300510".as_slice()));
@@ -684,8 +696,19 @@ mod tests {
             )
             .await
             .expect("inventory");
-        let batch = inventory.pop().expect("pending batch");
+        let stale = inventory.pop().expect("pending batch");
+        let batch = client
+            .scheduled_debit_batches(
+                &id,
+                &document.metadata().creditor.bic,
+                family,
+                DebitBatchFilter::default(),
+            )
+            .await
+            .expect("refreshed inventory")
+            .remove(0);
         assert_eq!(batch.count, 2);
+        assert!(client.cancel_debit_batch(stale).await.is_err());
         client
             .cancel_debit_batch(batch)
             .await
