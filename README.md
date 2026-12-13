@@ -1,19 +1,20 @@
 # finster
 
-Finster is a [FinTS 3.0](https://www.fints.org/) codec for Rust. It uses Serde to encode and decode FinTS segments without doing any I/O. You can use it to write a client or a server.
+Finster is a [FinTS 3.0](https://www.fints.org/) crate for Rust. It is a FinTS sans-io library, a full client crate (although you can also use it to write a server) and ships with a CLI tool as well.
 
-Finster ships with a small HTTPS client and a CLI for checking balances, exporting booked transactions as `camt.052` XML and sending SEPA transfers.
+## CLI quick start
 
-## Quick start
-
-Install with `cargo install finster --locked`. Create a private `personal.toml` (`chmod 600 personal.toml`) using your bank's FinTS endpoint and login:
+Install with `cargo install finster`. Create a private `personal.toml` (`chmod 600 personal.toml`) using your bank's FinTS endpoint and login:
 
 ```toml
 endpoint = "https://bank.example/fints"
 bank_code = "12345678"
 user_id = "your-login"
 pin = "your-pin"
+# (TKTK explain why tan_medium)
 # tan_medium = "exact registered device name"
+# (TKTK explain why system id and how)
+# system_id = "..."
 ```
 
 Run `finster personal.toml sync` once. Paste the `system_id = "..."` it prints into `personal.toml`. Then run:
