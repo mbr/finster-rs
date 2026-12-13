@@ -78,9 +78,10 @@ fn parameters<P: SegmentPayload>(caps: &Capabilities) -> Result<P, Error> {
 
 /// Validates the requested schema rather than advertising an unsupported family.
 fn camt_format(descriptor: &str, offered: &[String]) -> Result<(), Error> {
-    let version = descriptor.strip_prefix("urn:iso:std:iso:20022:tech:xsd:camt.052.001.");
-    if !version.is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
-        || !offered.iter().any(|d| d == descriptor)
+    if !matches!(
+        descriptor.parse(),
+        Ok(buchfink::camt::raw::Namespace::Report(_))
+    ) || !offered.iter().any(|d| d == descriptor)
     {
         return Err(Error::Unsupported(
             "requested camt.052 descriptor not available",

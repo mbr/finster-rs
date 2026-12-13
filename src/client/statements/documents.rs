@@ -336,8 +336,7 @@ fn settings(seg: &ParsedSegment, format: &StatementDelivery) -> Result<Settings,
         }
         (StatementDelivery::Camt(f), 1) => {
             let p = decode::<hi::Hiecas1>(seg)?.parameter_kontoauszug_camt;
-            let version = f.strip_prefix("urn:iso:std:iso:20022:tech:xsd:camt.053.001.");
-            if !version.is_some_and(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
+            if !matches!(f.parse(), Ok(buchfink::camt::raw::Namespace::Statement(_)))
                 || !p.unterstuetzte_camtdatenformate.contains(f)
             {
                 return Err(Error::Unsupported("camt descriptor not offered"));

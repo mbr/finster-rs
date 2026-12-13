@@ -1,7 +1,5 @@
 //! Exports booked period reports without converting their bank-supplied bytes.
 
-mod xml;
-
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
@@ -10,6 +8,7 @@ use std::{
     path::Path,
 };
 
+use buchfink::camt::raw::{self, Namespace};
 use finster::{
     client::{
         Client, Error,
@@ -34,10 +33,7 @@ fn descriptor(caps: &Capabilities, id: &AccountId) -> Result<String, Error> {
         .0
         .formats
         .into_iter()
-        .filter(|s| {
-            s.strip_prefix("urn:iso:std:iso:20022:tech:xsd:camt.052.001.")
-                .is_some_and(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
-        })
+        .filter(|s| matches!(s.parse(), Ok(Namespace::Report(_))))
         .max()
         .ok_or(Error::Unsupported("no camt.052 schema advertised"))
 }
@@ -93,7 +89,12 @@ fn booked_documents(
         };
         fields.extend(report.booked);
     }
-    xml::documents(fields, schema)
+    let Ok(namespace @ Namespace::Report(_)) = schema.parse() else {
+        return Err(Error::Protocol("invalid CAMT report descriptor"));
+    };
+    let documents = raw::documents(fields, namespace)
+        .map_err(|_| Error::Protocol("invalid booked CAMT XML"))?;
+    Ok(documents.into_iter().map(|doc| doc.bytes).collect())
 }
 
 /// Requests the entire available period, independently for each eligible account.
@@ -189,35 +190,38 @@ mod tests {
     #[test]
     fn ignores_pending_fields_on_every_page() {
         let schema = "urn:iso:std:iso:20022:tech:xsd:camt.052.001.08";
+        let report = "<Rpt><Acct><Id><IBAN>IBAN</IBAN></Id></Acct></Rpt>";
         let document = format!(
-            "<Document xmlns='{schema}'><BkToCstmrAcctRpt><Rpt/></BkToCstmrAcctRpt></Document>"
+            "<Document xmlns='{schema}'><BkToCstmrAcctRpt>{report}{report}</BkToCstmrAcctRpt></Document>"
         );
-        let pages = document
-            .as_bytes()
-            .chunks(50)
-            .enumerate()
-            .map(|(i, part)| {
-                let mut wire = format!(
-                    "HICAZ:4:1:3+IBAN:BIC+{}+@{}@",
-                    schema.replace(':', "?:"),
-                    part.len()
-                )
-                .into_bytes();
-                wire.extend(part);
-                wire.extend(b"+@7@pending'");
-                let report = parse_message(&wire).expect("synthetic response")[0]
-                    .decode_as::<Hicaz1>()
-                    .expect("CAMT fields")
-                    .0;
-                TurnoverPage {
-                    records: vec![TurnoverReport::Camt052(report)],
-                    more: (i + 1) * 50 < document.len(),
-                }
-            })
-            .collect();
+        let pages = |document: &str| {
+            document
+                .as_bytes()
+                .chunks(50)
+                .enumerate()
+                .map(|(i, part)| {
+                    let mut wire = format!(
+                        "HICAZ:4:1:3+IBAN:BIC+{}+@{}@",
+                        schema.replace(':', "?:"),
+                        part.len()
+                    )
+                    .into_bytes();
+                    wire.extend(part);
+                    wire.extend(b"+@7@pending'");
+                    let report = parse_message(&wire).expect("synthetic response")[0]
+                        .decode_as::<Hicaz1>()
+                        .expect("CAMT fields")
+                        .0;
+                    TurnoverPage {
+                        records: vec![TurnoverReport::Camt052(report)],
+                        more: (i + 1) * 50 < document.len(),
+                    }
+                })
+                .collect()
+        };
         assert_eq!(
-            booked_documents(pages, schema).expect("booked report"),
-            [document.into_bytes()]
+            booked_documents(pages(&document), schema).expect("booked report"),
+            [document.as_bytes()]
         );
     }
 
