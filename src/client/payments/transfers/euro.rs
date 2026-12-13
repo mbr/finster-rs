@@ -156,18 +156,32 @@ pub struct MatchReview<'a, T: Transport> {
 }
 
 impl<T: Transport> MatchReview<'_, T> {
-    /// Returns the bank notice to show as untrusted text before confirmation.
+    /// Returns the separate bank disclosure to show as untrusted text.
     pub fn disclosure(&self) -> Option<&str> {
-        self.verified.disclosure.as_deref()
+        self.verified.result.disclosure.as_deref()
     }
 
-    /// Confirms this match after review. Sends the bank's verification ID
-    /// together with the original payment and requests a fresh authorization.
-    /// The bank may execute immediately without an additional challenge.
+    /// Returns all report notices to show as untrusted text, in bank order.
+    pub fn group_notices(&self) -> &[String] {
+        &self.verified.group_notices
+    }
+
+    /// Confirms an exact match only with the disclosure and all report notices
+    /// the customer explicitly acknowledged, in order and without trimming.
+    /// Sends the bank's verification ID together with the original payment and
+    /// requests a fresh authorization. The bank may execute immediately.
     pub fn confirm_after_review(
         self,
+        disclosure: Option<&str>,
+        group_notices: &[String],
     ) -> Operation<impl Future<Output = Result<TransferReceipt, Error>>> {
+        let acknowledged = disclosure == self.disclosure() && group_notices == self.group_notices();
         self.guard.resume(async move {
+            if !acknowledged {
+                return Err(Error::Unsupported(
+                    "payee notices differ from consent; no confirmation sent",
+                ));
+            }
             let (job, version) = self.verified.payment.identity();
             let response = self.client.confirm_payment(*self.verified).await?;
             receipt(job, version, None, response)

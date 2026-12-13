@@ -1,6 +1,11 @@
 //! Previews or submits one immediate SEPA credit transfer.
 
-use std::{error::Error, path::Path, time::Instant};
+use std::{
+    error::Error,
+    io::{self, Write},
+    path::Path,
+    time::Instant,
+};
 
 use clap::Args;
 use finster::{
@@ -45,9 +50,10 @@ pub(super) struct Transfer {
     /// Show bank notices and rejection text on stderr. May contain private data.
     #[arg(long, requires = "send")]
     show_bank_messages: bool,
-    /// Confirm only a verified exact match with this previously reviewed bank notice.
+    /// Confirm an exact match with the reviewed disclosure (empty if absent),
+    /// then repeat once for each report notice in order.
     #[arg(long, requires = "send", value_name = "NOTICE")]
-    confirm_match: Option<String>,
+    confirm_match: Vec<String>,
 }
 
 /// Accepts decimal EUR without grouping, signs, rounding or floating point.
@@ -104,8 +110,13 @@ fn source<T: Transport>(
     Ok(*id)
 }
 
-/// Displays the bank's disclosure as inert text, never an instruction to proceed.
-fn review(status: Option<ResultCode>, disclosure: Option<&str>) {
+/// Displays notices as inert text, never as instructions to proceed.
+fn review(
+    mut output: impl Write,
+    status: Option<ResultCode>,
+    disclosure: Option<&str>,
+    group_notices: &[String],
+) -> io::Result<()> {
     let status = match status {
         Some(ResultCode::Match) => "match reported by the bank",
         Some(ResultCode::CloseMatch) => "close match only",
@@ -114,10 +125,14 @@ fn review(status: Option<ResultCode>, disclosure: Option<&str>) {
         Some(ResultCode::Pending) => "verification pending",
         None => "no unambiguous result available",
     };
-    eprintln!("Payee check: {status}.");
+    writeln!(output, "Payee check: {status}.")?;
     if let Some(text) = disclosure {
-        eprintln!("Bank disclosure: {text:?}");
+        writeln!(output, "Bank disclosure: {text:?}")?;
     }
+    for (index, text) in group_notices.iter().enumerate() {
+        writeln!(output, "Bank report notice {}: {text:?}", index + 1)?;
+    }
+    Ok(())
 }
 
 /// Performs local checks before opening the dialog and never retries a submission.
@@ -169,11 +184,17 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
     {
         Outcome::Accepted(receipt) => receipt,
         Outcome::Review(pending) => {
-            review(Some(ResultCode::Match), pending.disclosure());
-            if args.confirm_match.as_deref() != Some(pending.disclosure().unwrap_or_default()) {
-                return Err("bank invalidated the initial approval; no confirmation sent. Review the notice before using --confirm-match <NOTICE> on a new transfer".into());
-            }
-            session::headless::run(pending.confirm_after_review())
+            review(
+                io::stderr().lock(),
+                Some(ResultCode::Match),
+                pending.disclosure(),
+                pending.group_notices(),
+            )?;
+            let Some((disclosure, notices)) = args.confirm_match.split_first() else {
+                return Err("bank invalidated the initial approval; no confirmation sent. Review the disclosure and all report notices before using --confirm-match on a new transfer".into());
+            };
+            let disclosure = (!disclosure.is_empty()).then_some(disclosure.as_str());
+            session::headless::run(pending.confirm_after_review(disclosure, notices))
                 .await
                 .map_err(failure)?
         }
@@ -280,8 +301,17 @@ fn display_message(message: &FeedbackMessage) {
 /// Keeps bank prose out of error strings even when explicitly displayed.
 fn describe_error(error: ClientError, show_bank_messages: bool) -> String {
     match &error {
-        ClientError::PayeeReview { status, disclosure } => {
-            review(*status, disclosure.as_ref().map(|t| t.reveal().as_str()));
+        ClientError::PayeeReview {
+            status,
+            disclosure,
+            group_notices,
+        } => {
+            let _ = review(
+                io::stderr().lock(),
+                *status,
+                disclosure.as_ref().map(|t| t.reveal().as_str()),
+                group_notices.reveal(),
+            );
         }
         ClientError::BankRejected { explanations, .. } if show_bank_messages => {
             for message in explanations {
@@ -295,7 +325,61 @@ fn describe_error(error: ClientError, show_bank_messages: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cents, describe_instant, iban};
+    use clap::Parser;
+
+    use super::{cents, describe_instant, iban, review};
+    use crate::{Cli, Command};
+
+    /// Bank text cannot create a separate prompt or emit terminal escapes.
+    #[test]
+    fn notice_output_escapes_bank_text() {
+        let mut output = Vec::new();
+        review(
+            &mut output,
+            None,
+            Some("Notice\nPrompt"),
+            &["\x1b[2J".into(), "Last".into()],
+        )
+        .expect("in-memory review");
+        let rendered = String::from_utf8(output).expect("UTF-8");
+        assert_eq!(rendered.lines().count(), 4);
+        assert!(rendered.contains("Notice\\nPrompt"));
+        assert!(!rendered.contains('\x1b'));
+        assert!(rendered.contains("Bank report notice 2: \"Last\""));
+    }
+
+    /// Separate arguments preserve notice boundaries, order and duplicates.
+    #[test]
+    fn confirmation_keeps_every_notice() {
+        let cli = Cli::try_parse_from([
+            "finster",
+            "bank.toml",
+            "transfer",
+            "--send",
+            "--to",
+            "DE09000000000000000001",
+            "--amount",
+            "1",
+            "--name",
+            "Example",
+            "--confirm-match",
+            "",
+            "--confirm-match",
+            "First, second",
+            "--confirm-match",
+            " Last ",
+            "--confirm-match",
+            " Last ",
+        ])
+        .expect("repeatable consent");
+        let Command::Transfer(args) = cli.command else {
+            panic!("expected a transfer");
+        };
+        assert_eq!(
+            args.confirm_match,
+            ["", "First, second", " Last ", " Last "]
+        );
+    }
 
     /// A bank response to the request is not necessarily a successful payment.
     #[test]

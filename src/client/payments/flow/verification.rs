@@ -17,7 +17,7 @@ use crate::{
         auth::integration::Authorization,
         capabilities::Capabilities,
         operation::Step,
-        payments::transfers::euro::{EuroTransfer, Outcome},
+        payments::transfers::euro::{EuroTransfer, MatchReview, Outcome},
     },
     dialog::DialogConfig,
     parse_message,
@@ -49,6 +49,36 @@ const REVIEW: &str = concat!(
     "HIRMS:5:2:5+3945::Invalidated'"
 );
 
+/// Builds a correlated single-transaction report from the actual order IDs.
+fn report(xml: &str, legend: &str) -> String {
+    let id = xml
+        .split_once("<MsgId>M")
+        .expect("message ID")
+        .1
+        .split_once("</MsgId>")
+        .expect("message ID end")
+        .0;
+    let report = format!(
+        r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10">
+      <CstmrPmtStsRpt>
+        <GrpHdr><MsgId>R1</MsgId><CreDtTm>2025-01-01T12:00:00Z</CreDtTm></GrpHdr>
+        <OrgnlGrpInfAndSts>
+          <OrgnlMsgId>M{id}</OrgnlMsgId><OrgnlMsgNmId>pain.001.001.09</OrgnlMsgNmId>
+          <GrpSts>RCVC</GrpSts><StsRsnInf>
+            <AddtlInf>Private &amp; first</AddtlInf><AddtlInf>{legend}</AddtlInf>
+          </StsRsnInf>
+        </OrgnlGrpInfAndSts>
+        <OrgnlPmtInfAndSts><OrgnlPmtInfId>P{id}</OrgnlPmtInfId><PmtInfSts>RCVC</PmtInfSts>
+          <TxInfAndSts><OrgnlEndToEndId>E{id}</OrgnlEndToEndId><TxSts>RCVC</TxSts></TxInfAndSts>
+        </OrgnlPmtInfAndSts>
+      </CstmrPmtStsRpt></Document>"#
+    );
+    format!(
+        "HIVPP:4:1:3+@1@x+++urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.002.001.10+@{}@{report}+",
+        report.len()
+    )
+}
+
 /// Rejects any unexpected payment or verification request.
 struct Bank {
     /// Number of messages sent by the client.
@@ -59,6 +89,10 @@ struct Bank {
     instant: Option<(u16, bool)>,
     /// Verification and authorization feedback.
     initial: String,
+    /// Replaces the single match with a correlated report when present.
+    legend: Option<&'static str>,
+    /// Response to the reviewed submission, not its later status poll.
+    confirmation: &'static str,
     /// Terminal business feedback.
     last: &'static str,
 }
@@ -82,6 +116,7 @@ impl Transport for Bank {
             assert_eq!(tan.seg_type(), "HKTAN");
             assert_eq!(tan.de(1, 0), Some(job.as_bytes()));
         }
+        let response;
         let rows = match (n, jobs) {
             (1 | 5, [spa]) if spa.seg_type() == "HKSPA" => {
                 "HIRMS:3:2:3+0020::OK'HISPA:4:1:3+J:DE09000000000000000001:TESTDEFFXXX:123::280:10020030'"
@@ -102,14 +137,22 @@ impl Transport for Bank {
                 self.payment
                     .set(xml.as_bytes().to_vec())
                     .expect("first payment");
-                &self.initial
+                if let Some(legend) = self.legend {
+                    response = self.initial.replace(
+                        "HIVPP:4:1:3+@1@x+++++DE79000000000000000002::::RCVC",
+                        &report(xml, legend),
+                    );
+                    &response
+                } else {
+                    &self.initial
+                }
             }
-            (3, [confirm, payment, _]) if self.initial == REVIEW => {
+            (3, [confirm, payment, _]) if self.initial.contains("3945::Invalidated") => {
                 assert_eq!(confirm.seg_type(), "HKVPA");
                 assert!(confirm.is_binary(0, 0));
                 assert_eq!(confirm.de(0, 0), Some(b"x".as_slice()));
                 assert_eq!(payment.de(2, 0), self.payment.get().map(Vec::as_slice));
-                "HIRMS:3:2:3+0020::Confirmed'HIRMS:4:2:4+3955::Approve in app'HITAN:5:7:5+4++ref+Check amount'"
+                self.confirmation
             }
             (3 | 4, [tan]) if tan.seg_type() == "HKTAN" => {
                 assert_eq!(tan.de(0, 0), Some(b"S".as_slice()));
@@ -144,6 +187,8 @@ fn ready(initial: String, last: &'static str) -> Client<Bank> {
             payment: OnceLock::new(),
             instant: None,
             initial,
+            legend: None,
+            confirmation: "HIRMS:3:2:3+0020::Confirmed'HIRMS:4:2:4+3955::Approve in app'HITAN:5:7:5+4++ref+Check amount'",
             last,
         },
         DialogConfig {
@@ -188,6 +233,89 @@ fn instant(version: u16, conversion: bool, last: &'static str) -> Client<Bank> {
         Capabilities::from_init(&parse_message(bpd.as_bytes()).expect("parameters"))
             .expect("capabilities");
     client
+}
+
+/// Obtains a pending decision on an exact match for one regular transfer.
+async fn review(client: &mut Client<Bank>) -> MatchReview<'_, Bank> {
+    let id = *client.accounts().next().expect("account").0;
+    let to = "DE79000000000000000002".parse().expect("test IBAN");
+    let payment = EuroTransfer::new(&to, "Receiver", 1, None).expect("one cent");
+    let Outcome::Review(review) = client
+        .send_euro_transfer(&id, payment)
+        .await
+        .expect("match")
+    else {
+        panic!("expected review");
+    };
+    review
+}
+
+/// A new report with the same disclosure cannot reuse stale consent.
+#[tokio::test]
+async fn consent_binds_disclosure_and_each_report_notice() {
+    for (legend, disclosure, notices, accepted) in [
+        (
+            "Last",
+            Some("Notice"),
+            vec!["Private & first", "Last"],
+            true,
+        ),
+        (
+            "Changed",
+            Some("Notice"),
+            vec!["Private & first", "Last"],
+            false,
+        ),
+        ("Last", Some("Notice"), vec![], false),
+        (
+            "Last",
+            Some("Notice"),
+            vec!["Last", "Private & first"],
+            false,
+        ),
+        ("Last", None, vec!["Private & first", "Last"], false),
+    ] {
+        let mut client = ready(REVIEW.into(), "");
+        client.transport.legend = Some(legend);
+        let review = review(&mut client).await;
+        assert_eq!(review.group_notices(), ["Private & first", legend]);
+        let notices: Vec<_> = notices.into_iter().map(str::to_owned).collect();
+        match review
+            .confirm_after_review(disclosure, &notices)
+            .start()
+            .await
+        {
+            Ok(Step::ConfirmOnDevice(_)) if accepted => (),
+            Err(error) if !accepted => assert!(!format!("{error} {error:?}").contains("Private")),
+            _ => panic!("incorrect consent decision"),
+        }
+        assert_eq!(
+            client.transport.sent.load(Ordering::Relaxed),
+            if accepted { 3 } else { 2 }
+        );
+    }
+}
+
+/// An ordinary live approval must not bypass report notices either.
+#[tokio::test]
+async fn report_notices_block_unreviewed_approval() {
+    let mut client = ready(MATCH.into(), "");
+    client.transport.legend = Some("Last");
+    let id = *client.accounts().next().expect("account").0;
+    let to = "DE79000000000000000002".parse().expect("test IBAN");
+    let payment = EuroTransfer::new(&to, "Receiver", 1, None).expect("one cent");
+    let Err(error) = client.send_euro_transfer(&id, payment).start().await else {
+        panic!("expected no approval");
+    };
+    assert!(!format!("{error} {error:?}").contains("Private"));
+    let Error::PayeeReview { group_notices, .. } = error else {
+        panic!("expected notices")
+    };
+    assert_eq!(
+        group_notices.reveal().as_slice(),
+        ["Private & first", "Last"]
+    );
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
 }
 
 /// The verified order retains the instant instrument and refuses conversion.
@@ -239,7 +367,7 @@ async fn instant_payment_after_review() {
             panic!("expected review")
         };
         let Step::ConfirmOnDevice(step) = review
-            .confirm_after_review()
+            .confirm_after_review(Some("Notice"), &[])
             .start()
             .await
             .expect("challenge")
@@ -310,7 +438,7 @@ async fn rejected_approval_preserves_only_the_explanation() {
         panic!("expected review")
     };
     let Step::ConfirmOnDevice(step) = review
-        .confirm_after_review()
+        .confirm_after_review(Some("Notice"), &[])
         .start()
         .await
         .expect("challenge")
@@ -368,7 +496,7 @@ async fn instant_failures_stop_the_dialog() {
             panic!("expected review")
         };
         let Step::ConfirmOnDevice(step) = review
-            .confirm_after_review()
+            .confirm_after_review(Some("Notice"), &[])
             .start()
             .await
             .expect("challenge")
@@ -480,6 +608,13 @@ async fn verified_payment() {
         REVIEW.replace(":2:5+3945", ":2:4+3945"),
         REVIEW.replace("3945::Invalidated", "3945::Invalidated+0020::Conflicting"),
         REVIEW.replace("3090::Review", "3090::Review+3091::Unneeded"),
+        REVIEW.replace("3090::Review", "0025::Match+0020::Duplicate"),
+        REVIEW
+            .replace("3090::Review", "0025::Match")
+            .replace("RCVC", "RVNM"),
+        REVIEW
+            .replace("3090::Review", "0025::Match")
+            .replace(":2:5+3945", ":2:4+3945"),
         format!("{REVIEW}HITAN:6:7:5+4++ref+nochallenge'"),
     ] {
         let mut client = ready(invalid, "");
@@ -499,26 +634,17 @@ async fn verified_payment() {
 /// A new authorization is legal only for the reviewed, frozen submission.
 #[tokio::test]
 async fn exact_match_with_invalidated_challenge() {
-    for approve in [false, true] {
+    for (initial, disclosure, approve) in [
+        (REVIEW.into(), Some("Notice"), false),
+        (REVIEW.into(), Some("Notice"), true),
+    ] {
         // After HKVPA:3 + HKCCS:4 + HKTAN:5 the poll contains only HKTAN:3.
-        let mut client = ready(
-            REVIEW.into(),
-            "HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++ref'",
-        );
-        let id = *client.accounts().next().expect("account").0;
-        let to = "DE79000000000000000002".parse().expect("test IBAN");
-        let payment = EuroTransfer::new(&to, "Receiver", 1, None).expect("one cent");
-        let Outcome::Review(review) = client
-            .send_euro_transfer(&id, payment)
-            .await
-            .expect("match")
-        else {
-            panic!("expected review");
-        };
-        assert_eq!(review.disclosure(), Some("Notice"));
+        let mut client = ready(initial, "HIRMS:3:2:3+0020::Executed'HITAN:4:7:3+S++ref'");
+        let review = review(&mut client).await;
+        assert_eq!(review.disclosure(), disclosure);
         if approve {
             let Step::ConfirmOnDevice(step) = review
-                .confirm_after_review()
+                .confirm_after_review(disclosure, &[])
                 .start()
                 .await
                 .expect("confirmation")

@@ -39,7 +39,7 @@ Add `--instant` for SEPA Instant. Finster never requests conversion to a regular
 
 Use `--show-bank-messages` with `--send` to see additional status notices (`3982`) and rejection explanations (`9210`) on stderr. These can contain private information.
 
-Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, read the notice. To authorize a new transfer with the same notice, add `--confirm-match <NOTICE>` to the `--send` command. Use the exact text as one argument, or an empty string if no notice was supplied. Finster never confirms a mismatch.
+Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, review the disclosure and every report notice printed on stderr. These can contain private information. To authorize a new transfer with the same notices, add `--confirm-match <DISCLOSURE>` to the `--send` command (use `--confirm-match ''` if there was no disclosure). Repeat `--confirm-match <NOTICE>` once for each report notice in order, including duplicates. Pass the exact text, not the surrounding display quotes. Finster will not confirm changed notices, a mismatch or a missing result.
 
 Each `--send` starts a new payment. If the outcome is uncertain, check with your bank before sending another one.
 

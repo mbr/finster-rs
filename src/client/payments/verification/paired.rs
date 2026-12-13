@@ -7,7 +7,7 @@ use crate::{
         session::Submission,
     },
     dialog::{MessageBuilder, Responses, request::ResponseSegments},
-    field::{extensions::Expiry, security::tan::Process},
+    field::security::tan::Process,
     segments::{
         SegmentPayload,
         hi::{Hitan6, Hitan7, Hivpas1, Hivpp1},
@@ -20,15 +20,13 @@ use crate::{
 pub(in crate::client::payments) struct Verified {
     /// Original XML and debtor account, never regenerated.
     pub(in crate::client::payments) payment: Single,
-    /// Bank-issued approval token.
-    confirmation: Hkvpa1,
-    /// Expiration in German bank time.
-    expiry: Option<Expiry>,
-    /// Bank text requiring customer review.
-    pub(in crate::client::payments) disclosure: Option<String>,
+    /// Keep the original report through authorization (VOP C.10.7.1.1).
+    pub(in crate::client::payments) result: Hivpp1,
+    /// Legal notices in report order, including repeated entries.
+    pub(in crate::client::payments) group_notices: Vec<String>,
 }
 
-/// The bank either continued with the initial challenge or invalidated it.
+/// Disposition of a paired verification and payment.
 pub(in crate::client::payments) enum Checked {
     /// Business feedback still requiring receipt validation.
     Submitted(ResponseSegments),
@@ -162,27 +160,37 @@ impl<T: Transport> Client<T> {
     ) -> Result<Checked, Error> {
         let mut pair = self.paired_payment(check, &payment).await?;
         let companion = pair.take(Some("HIVPP"))?;
-        let [segment] = companion.data.as_slice() else {
-            return Err(Error::Protocol(
-                "missing or ambiguous payee verification result",
-            ));
+        let uncertain = || {
+            let mut codes: Vec<_> = pair
+                .reply
+                .feedback()
+                .map(|(_, code)| code)
+                .chain(&companion.codes)
+                .map(|c| c.message.code().to_owned())
+                .collect();
+            codes.sort();
+            Error::Unconfirmed { codes }
         };
-        let mut result = segment.decode_as::<Hivpp1>()?;
-        let disclosure = result.disclosure.take();
-        let document = payment.document()?;
-        let matched = matching::check(&result, document);
-        if matched.as_ref().is_ok_and(|notices| !notices.is_empty()) {
-            return Err(Error::Unsupported("payee report requires customer review"));
-        }
+        let mut success = None;
         let mut control = None;
         for code in &companion.codes {
             match code.message.code() {
-                "0010" | "0020" | "0025" => (),
+                c @ ("0010" | "0020" | "0025") if success.is_none() => success = Some(c),
                 c @ ("3090" | "3091") if control.is_none() => control = Some(c),
-                _ => return Err(Error::Protocol("conflicting payee verification feedback")),
+                _ => return Err(uncertain()),
             }
         }
-        if matched.is_ok() && control == Some("3090") && pair.invalidated() {
+        let [segment] = companion.data.as_slice() else {
+            return Err(uncertain());
+        };
+        let mut result = segment.decode_as::<Hivpp1>()?;
+        let disclosure = result.disclosure.take();
+        let matched = matching::check(&result, payment.document()?);
+        result.disclosure = disclosure;
+        if control == Some("3090")
+            && pair.invalidated()
+            && let Ok(group_notices) = matched
+        {
             let caps = self.capabilities();
             let v = caps.negotiate_bank("HIVPAS", &[1])?;
             caps.parameter("HIVPAS", v)
@@ -191,22 +199,20 @@ impl<T: Transport> Client<T> {
             if caps.tan_required("HKVPA")? != Some(false) {
                 return Err(Error::Unsupported("unsupported payee confirmation policy"));
             }
-            let confirmation = Hkvpa1 {
-                vop_id: result
-                    .vop_id
-                    .ok_or(Error::Protocol("missing payee verification ID"))?,
-            };
             return Ok(Checked::Review(Box::new(Verified {
                 payment,
-                confirmation,
-                expiry: result.expiry,
-                disclosure,
+                result,
+                group_notices,
             })));
         }
-        if disclosure.is_some() || control == Some("3090") {
+        if result.disclosure.is_some()
+            || control == Some("3090")
+            || matched.as_ref().is_ok_and(|notices| !notices.is_empty())
+        {
             return Err(Error::PayeeReview {
                 status: matching::review_status(&result),
-                disclosure: disclosure.map(sec::Secret::new),
+                disclosure: result.disclosure.map(sec::Secret::new),
+                group_notices: sec::Secret::new(matched.unwrap_or_default()),
             });
         }
         matched?;
@@ -223,7 +229,7 @@ impl<T: Transport> Client<T> {
         &mut self,
         verified: Verified,
     ) -> Result<ResponseSegments, Error> {
-        if let Some(expiry) = verified.expiry {
+        if let Some(expiry) = verified.result.expiry {
             let now = banking_now()?;
             if now.date() > expiry.date
                 || (now.date() == expiry.date && expiry.time.is_some_and(|t| now.time() >= t))
@@ -231,15 +237,15 @@ impl<T: Transport> Client<T> {
                 return Err(Error::Unsupported("payee verification expired"));
             }
         }
-        let mut pair = self
-            .paired_payment(verified.confirmation, &verified.payment)
-            .await?;
+        let confirm = Hkvpa1 {
+            vop_id: verified
+                .result
+                .vop_id
+                .ok_or(Error::Protocol("missing payee verification ID"))?,
+        };
+        let mut pair = self.paired_payment(confirm, &verified.payment).await?;
         let confirmation = pair.take(None)?;
-        if confirmation.codes.is_empty()
-            || confirmation
-                .codes
-                .iter()
-                .any(|c| !matches!(c.message.code(), "0010" | "0020"))
+        if !matches!(confirmation.codes.as_slice(), [c] if matches!(c.message.code(), "0010" | "0020"))
         {
             return Err(Error::Protocol(
                 "missing or conflicting payee confirmation acknowledgment",
