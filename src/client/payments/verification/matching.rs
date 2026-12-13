@@ -2,7 +2,7 @@
 
 use buchfink::{
     pain001,
-    pain002::{AccountId, Original, Record, Summary},
+    pain002::{AccountId, Method, Original, PaymentAmount, Record, Summary},
 };
 use rust_decimal::Decimal;
 
@@ -167,16 +167,20 @@ fn check_report(
         return Err(invalid());
     }
     if let Some(original) = &result.original {
-        if original.method.is_some()
-            || original.amount.is_some()
-            || original.debtor_account.is_some()
-        {
+        if original.method.is_some_and(|method| method != Method::Transfer)
+            || original.amount.is_some_and(|value| !matches!(value,
+                PaymentAmount::Instructed(amount) if amount.currency == tx.amount.currency && amount.value == tx.amount.value)) {
             return Err(invalid());
         }
-        if let Some(account) = &original.creditor_account
-            && !matches!(&account.id, AccountId::Iban(iban) if tx.creditor_account.as_ref().and_then(|a| a.iban()) == Some(iban.as_str()))
-        {
-            return Err(invalid());
+        for (echo, expected) in [
+            (&original.debtor_account, Some(&payment.debtor_account)),
+            (&original.creditor_account, tx.creditor_account.as_ref()),
+        ] {
+            if let Some(account) = echo
+                && !matches!(&account.id, AccountId::Iban(iban) if expected.and_then(|a| a.iban()) == Some(iban.as_str()))
+            {
+                return Err(invalid());
+            }
         }
     }
     if !batch.summary.reasons.is_empty() || !result.reasons.is_empty() {
@@ -323,6 +327,27 @@ mod tests {
             result.other_identifier = Some("LEI".into());
         }
         assert!(check(&matched, doc).is_err());
+    }
+
+    /// All amounts and accounts echoed by the bank must describe this order.
+    #[test]
+    fn checks_optional_payment_evidence() {
+        let doc = original(TRANSFER);
+        let valid = XML.replace("<GrpSts>", "<OrgnlCtrlSum>1</OrgnlCtrlSum><GrpSts>")
+            .replace("</NbOfTxsPerSts>", "<DtldCtrlSum>1</DtldCtrlSum></NbOfTxsPerSts><NbOfTxsPerSts><DtldNbOfTxs>0</DtldNbOfTxs><DtldSts>PNDG</DtldSts></NbOfTxsPerSts>")
+            .replace("<OrgnlTxRef>", r#"<OrgnlTxRef><Amt><InstdAmt Ccy="EUR">1.00</InstdAmt></Amt><PmtMtd>TRF</PmtMtd><DbtrAcct><Id><IBAN>DE123</IBAN></Id></DbtrAcct>"#);
+        assert!(check(&report(&valid), doc).is_ok());
+        for (from, to) in [
+            ("EUR", "USD"),
+            ("1.00", "1.01"),
+            ("TRF", "DD"),
+            ("DE123", "DE456"),
+            ("<OrgnlCtrlSum>1", "<OrgnlCtrlSum>2"),
+            ("<DtldCtrlSum>1", "<DtldCtrlSum>0"),
+            ("<DtldNbOfTxs>0", "<DtldNbOfTxs>1"),
+        ] {
+            assert!(check(&report(&valid.replace(from, to)), doc).is_err());
+        }
     }
 
     /// A match alone cannot override continuation or disclosure requirements.
