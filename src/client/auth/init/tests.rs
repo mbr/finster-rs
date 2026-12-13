@@ -77,7 +77,7 @@ impl Transport for Peer {
                 concat!(
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:4+3920::Allowed:900'",
                     "HIBPA:4:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
-                    "HITANS:5:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'"
+                    "HITANS:5:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:J:0:0:N:N:00:0:N'"
                 ),
             ),
             1 => (
@@ -232,6 +232,25 @@ fn two_step(peer: Peer) -> Client<Peer> {
         .set_authorization(Authorization::two_step(900).expect("function"))
         .expect("new client");
     client
+}
+
+/// Even when the method allows cancellation, sync cannot solicit a TAN for it.
+#[tokio::test]
+async fn sync_correction_never_yields_a_login_prompt() {
+    let mut client = two_step(Peer {
+        sync: Some(concat!(
+            "HIRMG:2:2+0010::OK+3060::Warnings'",
+            "HIRMS:3:2:3+0030::Approve+3030::Corrected'HITAN:4:7:5+4++ref+Approve login'",
+        )),
+        ..Default::default()
+    });
+    assert!(matches!(
+        client.login().await,
+        Err(Error::Authorization(AuthError::Feedback(3030)))
+    ));
+    assert_eq!(client.system_id(), None);
+    assert!(matches!(client.login().await, Err(Error::Poisoned)));
+    assert_eq!(client.transport.calls.load(Ordering::SeqCst), 3);
 }
 
 /// A waiver or an acknowledgment of HKTAN alone is not a login result.

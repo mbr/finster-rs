@@ -208,7 +208,9 @@ impl<T: Transport> Client<T> {
             self.dialog.identification_builder(req, bpd_version)?;
         let mut refs = vec![3, settings_reference];
         let flow = if self.auth.requested_function().is_some() {
-            let flow = self.auth.init_flow()?;
+            let mut flow = self.auth.init_flow()?;
+            // A login TAN is never consent to cancel a corrected order.
+            flow.cancellation = false;
             let n = flow.start(&mut builder, "HKIDN")?;
             refs.push(n);
             Some((flow, n))
