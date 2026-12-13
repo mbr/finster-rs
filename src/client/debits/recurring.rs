@@ -441,7 +441,7 @@ impl<T: Transport> Client<T> {
             }
             if row.order_id.is_none()
                 || effective.is_some() && p.anzahl_terminierter_aussetzungen == 0
-                || !supports_suspension(&p, &suspension)
+                || !supports_suspension(&p, &row.schedule, &suspension)
                 || !row
                     .document
                     .is_supported_by(&self.debit_formats(p.unterstuetzte_sepadatenformate)?)
@@ -728,16 +728,20 @@ fn purposes_allowed(document: &Pain008, allowed: Option<&str>) -> bool {
     })
 }
 
-/// Enforces the alternative end conditions for a suspension.
+/// Enforces the permitted suspension interval and alternative end conditions.
 fn supports_suspension(
     p: &ParameterSepadauereinzellastschriftAussetzenV1,
+    schedule: &SepadauereinzellastschriftdetailsV1,
     s: &AussetzungV3,
 ) -> bool {
-    (!s.aussetzung_jaehrlich_wiederkehrend || p.aussetzung_jaehrlich_wiederkehrend_erlaubt)
+    s.aussetzen_von
+        .is_none_or(|start| p.anzahl_terminierter_aussetzungen > 0 && is_execution(schedule, start))
+        && (!s.aussetzung_jaehrlich_wiederkehrend || p.aussetzung_jaehrlich_wiederkehrend_erlaubt)
         && (s.abweichender_betrag.is_none() || p.abweichender_betrag_erlaubt)
         && match (s.aussetzen_bis, s.anzahl_aussetzungen) {
             (Some(end), None) => {
                 matches!(p.aussetzungseingabe.as_str(), "1" | "3")
+                    && is_execution(schedule, end)
                     && s.aussetzen_von.is_none_or(|start| start <= end)
             }
             (None, Some(1..=99)) => matches!(p.aussetzungseingabe.as_str(), "2" | "3"),
@@ -752,7 +756,7 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
-    use jiff::civil::Date;
+    use jiff::civil::{Date, date};
     use sec::Secret;
 
     use super::{
@@ -772,6 +776,8 @@ mod tests {
         reply: Option<&'static str>,
         /// Send a future amount change on a continuation page.
         pending: bool,
+        /// Allow scheduled suspensions by interval instead of immediate by count.
+        scheduled: bool,
     }
 
     /// A synthetic mandate document in an advertised canonical profile.
@@ -805,6 +811,9 @@ mod tests {
                 body += &format!(
                     "HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:4+12345+4+1'HIUPD:5:6:4+1234567::280:10020030+DE12500105170648489890+12345+1+EUR+Holder++Giro'HIDDBS:6:1:4+1+1+1+N:{quoted}'HIDDAS:7:1:4+1+1+1+N:{quoted}'HIDDES:8:1:4+1+1+1+CORE:0:9999:00:00::::{quoted}'HIDDNS:9:1:4+1+1+1+1:0:9999:J:J:J:J:J:J:J:J:J:00:00::::{quoted}'HIDDUS:10:1:4+1+1+1+0:0:9999:2:N:N:{quoted}'HIDDLS:11:1:4+1+1+1+0:9999:N:N:{quoted}'HIPINS:12:1:4+1+1+0+:::::HKDDB:N:HKDDA:N:HKDDE:N:HKDDN:N:HKDDL:N:HKDDU:N'"
                 );
+                if self.scheduled {
+                    body = body.replace("0:0:9999:2:N:N", "1:0:9999:3:N:N");
+                }
             } else {
                 assert_eq!(job.seg_type(), self.jobs[n - 2]);
                 let more = self.pending && job.seg_type() == "HKDDA" && job.de(4, 0).is_none();
@@ -951,6 +960,44 @@ mod tests {
             anzahl_aussetzungen: end.is_none().then_some(1),
             abweichender_betrag: None,
         }
+    }
+
+    /// Both interval boundaries must be permitted execution dates.
+    #[tokio::test]
+    async fn invalid_suspensions_do_not_reach_the_bank() {
+        let year = fixture_year() as i16;
+        let start = date(year, 1, 2);
+        let end = date(year, 3, 2);
+        let other = date(year, 2, 3);
+        for (scheduled, from, until) in [
+            (false, start, None),
+            (true, other, Some(end)),
+            (true, start, Some(other)),
+        ] {
+            let (mut client, id, row) = listed(Peer {
+                jobs: &["HKDDB"],
+                scheduled,
+                ..Default::default()
+            })
+            .await;
+            let result = client
+                .suspend_recurring_debit(&id, row, None, suspension(Some(from), until))
+                .await;
+            assert!(matches!(result, Err(Error::Unsupported(_))));
+            assert_eq!(client.transport.calls.load(Ordering::Relaxed), 2);
+        }
+        let (mut client, id, row) = listed(Peer {
+            jobs: &["HKDDB", "HKDDU"],
+            scheduled: true,
+            reply: Some("HIDDU:4:1:3+new+ord'"),
+            ..Default::default()
+        })
+        .await;
+        let result = client
+            .suspend_recurring_debit(&id, row, None, suspension(Some(start), Some(end)))
+            .await
+            .expect("valid interval");
+        assert_eq!(result.confirmation.order_id, "new");
     }
 
     /// A positive disposition alone cannot establish what the bank changed.
