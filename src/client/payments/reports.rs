@@ -1,6 +1,8 @@
 //! SEPA status reports for a bank-assigned payment order ID.
 
-use roxmltree::{Document, Node, ParsingOptions};
+use std::fmt;
+
+use buchfink::pain002::{self, Reader, Version};
 
 use super::Pages;
 use crate::{
@@ -13,112 +15,62 @@ use crate::{
     transport::Transport,
 };
 
-/// A bank-issued pain.002 report and selected status fields from it.
+/// A bank-issued `pain.002` report, including each payment group's statuses.
 #[derive(Clone, Eq, PartialEq)]
 pub struct TransferStatusReport {
-    /// Bank-advertised XML namespace.
-    pub format: String,
-    /// Original report, including reasons and fields not projected here.
+    /// Layout verified against the bank's descriptor.
+    pub version: Version,
+    /// Original unmodified report.
     pub document: Vec<u8>,
-    /// Original message ID to which this report applies.
-    pub original_message_id: String,
-    /// Status for the group, when reported.
-    pub group_status: Option<String>,
-    /// Individual transaction statuses, in document order.
-    pub transactions: Vec<TransactionStatus>,
+    /// Reporting message and status of the original submission.
+    pub header: pain002::Header,
+    /// Payment groups in document order. Empty for a group-only report.
+    pub groups: Vec<pain002::Record>,
 }
 
-/// Individual payment status in the bank's report.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TransactionStatus {
-    /// Original end-to-end ID, when included by the bank.
-    pub end_to_end_id: Option<String>,
-    /// ISO transaction status, not an inference from FinTS feedback.
-    pub status: Option<String>,
-}
-
-/// Reads an immediate child in the same schema, rejecting ambiguous siblings.
-fn child<'a, 'b>(parent: Node<'a, 'b>, name: &str) -> Result<Option<Node<'a, 'b>>, Error> {
-    let mut matching = parent.children().filter(|n| {
-        n.is_element()
-            && n.tag_name().namespace() == parent.tag_name().namespace()
-            && n.tag_name().name() == name
-    });
-    let first = matching.next();
-    if matching.next().is_some() {
-        return Err(Error::Protocol("duplicate field in payment status report"));
+impl fmt::Debug for TransferStatusReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TransferStatusReport")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
     }
-    Ok(first)
 }
 
-/// Reads a simple XML value without accepting nested markup as text.
-fn value(node: Node<'_, '_>, name: &str) -> Result<Option<String>, Error> {
-    child(node, name)?
-        .map(|n| {
-            if n.children().any(|c| c.is_element()) {
-                return Err(Error::Protocol("nested payment status value"));
-            }
-            n.text()
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned)
-                .ok_or(Error::Protocol("empty payment status value"))
-        })
-        .transpose()
+/// Keeps report contents out of protocol diagnostics.
+pub(super) fn invalid_report(_: pain002::Error) -> Error {
+    Error::Protocol("invalid payment status XML")
 }
 
-/// Decodes the supported report envelope; retains unprojected XML losslessly.
-fn report(format: String, document: Vec<u8>) -> Result<TransferStatusReport, Error> {
-    let text = std::str::from_utf8(&document)
-        .map_err(|_| Error::Protocol("payment status report is not UTF-8"))?;
-    let xml = Document::parse_with_options(
-        text,
-        ParsingOptions {
-            nodes_limit: 500_000,
-            ..Default::default()
-        },
-    )
-    .map_err(|_| Error::Protocol("invalid payment status XML"))?;
-    let root = xml.root_element();
-    if !root.has_tag_name((format.as_str(), "Document")) {
+/// Checks the FinTS descriptor against the bounded UTF-8 report. Callers must
+/// consume all groups to check for errors in later groups or the trailer.
+pub(super) fn reader<'a>(format: &str, document: &'a [u8]) -> Result<Reader<&'a [u8]>, Error> {
+    let reader = Reader::new(document).map_err(invalid_report)?;
+    if reader.version().namespace() != format {
         return Err(Error::Protocol("payment status descriptor mismatch"));
     }
-    let status = child(root, "CstmrPmtStsRpt")?
-        .ok_or(Error::Protocol("missing customer payment status report"))?;
-    let group = child(status, "OrgnlGrpInfAndSts")?
-        .ok_or(Error::Protocol("missing original group information"))?;
-    let original_message_id =
-        value(group, "OrgnlMsgId")?.ok_or(Error::Protocol("missing original message ID"))?;
-    let group_status = value(group, "GrpSts")?;
-    let mut transactions = Vec::new();
-    for batch in status
-        .children()
-        .filter(|n| n.has_tag_name((format.as_str(), "OrgnlPmtInfAndSts")))
-    {
-        for tx in batch
-            .children()
-            .filter(|n| n.has_tag_name((format.as_str(), "TxInfAndSts")))
-        {
-            transactions.push(TransactionStatus {
-                end_to_end_id: value(tx, "OrgnlEndToEndId")?,
-                status: value(tx, "TxSts")?,
-            });
-        }
-    }
+    Ok(reader)
+}
+
+/// Projects the typed statuses while retaining the exact bank-issued bytes.
+fn report(format: String, document: Vec<u8>) -> Result<TransferStatusReport, Error> {
+    let mut reader = reader(&format, &document)?;
+    let version = reader.version();
+    let header = reader.header().clone();
+    let groups = reader
+        .records()
+        .collect::<Result<_, _>>()
+        .map_err(invalid_report)?;
     Ok(TransferStatusReport {
-        format,
+        version,
         document,
-        original_message_id,
-        group_status,
-        transactions,
+        header,
+        groups,
     })
 }
 
-/// Restricts negotiation to supported ISO report envelopes.
-fn report_format(format: &str) -> bool {
-    matches!(
-        format.strip_prefix("urn:iso:std:iso:20022:tech:xsd:"),
-        Some("pain.002.001.03" | "pain.002.003.03" | "pain.002.001.10")
-    )
+/// Restricts negotiation to implemented ISO report namespaces.
+pub(super) fn report_format(format: &str) -> bool {
+    format.parse::<Version>().is_ok()
 }
 
 impl<T: Transport> Client<T> {
@@ -214,15 +166,35 @@ impl<T: Transport> Client<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::report;
+    use super::{Version, report};
 
+    /// Preserves the bank's bytes and rejects competing results and bad trailers.
     #[test]
     fn projects_only_statuses_from_negotiated_schema_and_path() {
-        let xml=br#"<Document xmlns="urn:test"><CstmrPmtStsRpt><OrgnlGrpInfAndSts><OrgnlMsgId>M1</OrgnlMsgId><GrpSts>PART</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><TxInfAndSts><OrgnlEndToEndId>T1</OrgnlEndToEndId><TxSts>RJCT</TxSts><TxSts xmlns="extension">ACCP</TxSts></TxInfAndSts></OrgnlPmtInfAndSts></CstmrPmtStsRpt></Document>"#;
-        let parsed = report("urn:test".into(), xml.to_vec()).expect("report");
-        assert_eq!(parsed.transactions.len(), 1);
-        assert_eq!(parsed.transactions[0].status.as_deref(), Some("RJCT"));
-        assert_eq!(parsed.group_status.as_deref(), Some("PART"));
-        assert!(report("wrong".into(), xml.to_vec()).is_err());
+        let format = Version::V10.namespace();
+        let xml = format!(
+            r#"<Document xmlns="{format}"><CstmrPmtStsRpt>
+            <OrgnlGrpInfAndSts><OrgnlMsgId>M1</OrgnlMsgId><GrpSts>PART</GrpSts></OrgnlGrpInfAndSts>
+            <OrgnlPmtInfAndSts><TxInfAndSts><OrgnlEndToEndId>T1</OrgnlEndToEndId>
+              <TxSts>RJCT</TxSts></TxInfAndSts></OrgnlPmtInfAndSts>
+            </CstmrPmtStsRpt></Document>"#
+        );
+        let parsed = report(format.into(), xml.as_bytes().to_vec()).expect("report");
+        assert_eq!(parsed.document, xml.as_bytes());
+        assert_eq!(parsed.groups.len(), 1);
+        assert_eq!(
+            parsed.groups[0].transactions[0].status.as_deref(),
+            Some("RJCT")
+        );
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("T1") && !debug.contains("RJCT"));
+        assert_eq!(
+            parsed.header.original.summary.status.as_deref(),
+            Some("PART")
+        );
+        assert!(report(Version::V03.namespace().into(), xml.as_bytes().to_vec()).is_err());
+        let foreign = xml.replace("</TxSts>", "</TxSts><TxSts xmlns='other'>ACCP</TxSts>");
+        assert!(report(format.into(), foreign.into_bytes()).is_err());
+        assert!(report(format.into(), (xml + "<extra/>").into_bytes()).is_err());
     }
 }

@@ -6,7 +6,7 @@ use super::{
     ScheduledDetails, ScheduledTransfer, SegmentPayload, Transport, account_matches, check_delay,
     check_descriptor, has_code, hi, hk, kti, rows,
 };
-use crate::client::operation::Operation;
+use crate::client::{operation::Operation, payments::reports};
 
 /// Sets the complete set of negotiated payment descriptors on every page.
 fn pain(formats: &[String]) -> PainFormats {
@@ -333,7 +333,7 @@ impl<T: Transport> Client<T> {
                     r.sepa_descriptor.as_deref(),
                     r.sepa_pain_message.as_deref(),
                 )?;
-                optional_file(
+                validate_report(
                     &reports,
                     r.payment_status_report_descriptor.as_deref(),
                     r.payment_status_report.as_deref(),
@@ -344,17 +344,41 @@ impl<T: Transport> Client<T> {
     }
 }
 
-/// Splits the BPD report list into individual descriptors for the request DEG.
+/// Validates the complete report without replacing the original reply bytes.
+fn validate_report(
+    formats: &[String],
+    descriptor: Option<&str>,
+    data: Option<&[u8]>,
+) -> Result<(), Error> {
+    optional_file(formats, descriptor, data)?;
+    if let (Some(format), Some(data)) = (descriptor, data) {
+        for group in reports::reader(format, data)?.records() {
+            group.map_err(reports::invalid_report)?;
+        }
+    }
+    Ok(())
+}
+
+/// Splits the BPD report list into supported namespaces for the request DEG.
 fn select_reports(advertised: &str) -> Result<Vec<String>, Error> {
-    super::select_formats(
-        advertised.split(';').map(str::to_owned).collect(),
-        &["pain.002."],
-    )
+    let formats: Vec<_> = advertised
+        .split(';')
+        .filter(|s| reports::report_format(s))
+        .map(str::to_owned)
+        .collect();
+    if formats.is_empty() {
+        return Err(Error::Unsupported(
+            "no supported payment status report format",
+        ));
+    }
+    Ok(formats)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ResponseSegments, hi, select_reports, status};
+    use buchfink::pain002::Version;
+
+    use super::{ResponseSegments, hi, select_reports, status, validate_report};
     use crate::{dialog::request::ResponseCode, parse_message};
 
     /// The status response may request another inquiry without returning payment data.
@@ -392,13 +416,22 @@ mod tests {
     /// Batch status advertises individual report versions, not a joined string or a pain.001.
     #[test]
     fn report_format_list_is_separate_from_order_formats() {
-        assert_eq!(
-            select_reports(
-                "urn:iso:pain.002.001.03;urn:iso:pain.001.001.03;urn:iso:pain.002.001.10"
-            )
-            .expect("report versions"),
-            ["urn:iso:pain.002.001.03", "urn:iso:pain.002.001.10"]
+        let old = Version::V03.namespace();
+        let current = Version::V10.namespace();
+        let formats = select_reports(&format!("{old};urn:iso:pain.001.001.03;{current}"))
+            .expect("report versions");
+        assert_eq!(formats, [old, current]);
+        assert!(select_reports(&format!("{old}:garbage")).is_err());
+        assert!(select_reports("urn:iso:std:iso:20022:tech:xsd:pain.002.001.99").is_err());
+        let xml = format!(
+            r#"<Document xmlns="{current}"><CstmrPmtStsRpt>
+            <OrgnlGrpInfAndSts><OrgnlMsgId>M</OrgnlMsgId></OrgnlGrpInfAndSts>
+            </CstmrPmtStsRpt></Document>"#
         );
-        assert!(select_reports("urn:iso:pain.002.001.03:garbage").is_err());
+        let data = Some(xml.as_bytes());
+        validate_report(&formats, Some(current), data).expect("matching report");
+        assert!(validate_report(&formats, Some(old), data).is_err());
+        assert!(validate_report(&formats, None, data).is_err());
+        assert!(validate_report(&formats, Some(current), Some((xml + "!").as_bytes())).is_err());
     }
 }
