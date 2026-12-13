@@ -12,7 +12,10 @@ use crate::{
     field::{
         Amount, Decimal,
         administration::parameters::{Limit, LimitKind},
-        business::sal::{Account, International},
+        business::{
+            sal::{Account, International},
+            transactions::ChangedOrder,
+        },
         catalog::sepa::Order,
         schema::{codes::SepaCancellation, layouts::KontoverbindungInternationalV1 as Kti},
     },
@@ -101,6 +104,22 @@ fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Op
     Ok(executed)
 }
 
+/// A reassignment must include the old ID; otherwise the current ID must match.
+pub(in crate::client) fn checked_change(
+    order: ChangedOrder,
+    requested: Option<&str>,
+    codes: &[ResponseCode],
+) -> Result<ChangedOrder, Error> {
+    let original = order
+        .previous_order_id
+        .as_deref()
+        .unwrap_or(&order.order_id);
+    if Some(original) != requested {
+        return Err(unconfirmed(codes));
+    }
+    Ok(order)
+}
+
 /// Requires an explicit correlated acceptance or follow-up instruction.
 fn receipt(
     job: &str,
@@ -180,15 +199,7 @@ fn receipt(
                 ..Default::default()
             },
             ("HKCSA", 1) => {
-                let r = read!(hi::Hicsa1).0;
-                if r.previous_order_id
-                    .as_deref()
-                    .is_some_and(|id| Some(id) != amend)
-                {
-                    return Err(Error::Protocol(
-                        "bank confirmed a different amendment; do not resubmit",
-                    ));
-                }
+                let r = checked_change(read!(hi::Hicsa1).0, amend, &r.codes)?;
                 TransferReference {
                     order_id: Some(r.order_id),
                     previous_order_id: r.previous_order_id,

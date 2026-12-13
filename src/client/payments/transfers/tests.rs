@@ -100,9 +100,9 @@ fn scheduled_batch_limits_distinguish_zero_and_one() {
     }
 }
 
-/// A confirmed amendment requires a single disposition.
+/// The current ID can differ only if the previous ID identifies our request.
 #[test]
-fn scheduled_amendment_needs_one_disposition() {
+fn scheduled_amendment_needs_one_disposition_and_the_requested_id() {
     let reply = |fields: &str| ResponseSegments {
         codes: vec![ResponseCode::new("0010".into(), "accepted".into())],
         data: parse_message(format!("HICSA:5:1:3+{fields}'").as_bytes()).expect("confirmation"),
@@ -110,6 +110,12 @@ fn scheduled_amendment_needs_one_disposition() {
     for (fields, id) in [("A", "A"), ("B+A", "B")] {
         let r = receipt("HKCSA", 1, Some("A"), reply(fields)).expect("confirmed");
         assert_eq!(r.orders[0].order_id.as_deref(), Some(id));
+    }
+    for fields in ["B", "B+C", "A+C"] {
+        assert!(matches!(
+            receipt("HKCSA", 1, Some("A"), reply(fields)),
+            Err(Error::Unconfirmed { .. })
+        ));
     }
     for extra in ["0010", "0020"] {
         let mut r = reply("A");
