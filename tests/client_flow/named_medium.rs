@@ -479,6 +479,13 @@ async fn named_login_uses_only_an_unchallenged_inventory_and_a_selected_medium()
             ) => {
                 let step = if case == Case::Mediated {
                     choose_tablet(step, &peer).await
+                } else if case == Case::CardlessApp {
+                    let LoginStep::ChooseDevice(choice) = step else {
+                        panic!("cardless app requires an explicit selection")
+                    };
+                    assert_eq!(choice.candidates().len(), 1);
+                    assert_eq!(choice.candidates()[0].reveal(), "Phone");
+                    choice.select(0).await.expect("choose the app")
                 } else {
                     step
                 };

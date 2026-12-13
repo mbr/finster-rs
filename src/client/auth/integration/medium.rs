@@ -123,10 +123,9 @@ impl Candidates {
             }
             if let Some(name) = entry.name.filter(|s| !s.reveal().trim().is_empty()) {
                 candidates.names.push(name);
-                candidates
-                    .cardless
-                    .push(entry.class == 'G' && entry.card_number.is_none());
-                candidates.uncertain |= unspecified;
+                let cardless = entry.class == 'G' && entry.card_number.is_none();
+                candidates.cardless.push(cardless);
+                candidates.uncertain |= unspecified || cardless;
             }
         }
         candidates
