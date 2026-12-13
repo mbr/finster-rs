@@ -69,7 +69,8 @@ impl Transport for Bank {
             }
             "HKCSA" => {
                 assert_eq!(job.de(3, 0), Some(b"A".as_slice()));
-                "HIRMS:3:2:3+0010::Received'HICSA:4:1:3+A'".into()
+                // Receipt is global; the order confirmation itself is scoped.
+                "HICSA:3:1:3+A'".into()
             }
             "HKCSL" => {
                 assert_eq!(job.de(3, 0), Some(b"A".as_slice()));

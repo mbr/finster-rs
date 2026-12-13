@@ -211,6 +211,24 @@ impl Responses {
         {
             return Err(DialogError::InconsistentFrame);
         }
+        // Formals B.7 permits omission of a redundant HIRMS. Inherit only
+        // receipt, never execution, for a sole unchallenged order with its
+        // own confirmation. The job still validates its layout and order ID.
+        if matches!(
+            job,
+            "HKCSE" | "HKCSA" | "HKCME" | "HKCDE" | "HKDSE" | "HKDME" | "HKDDE"
+        ) && final_hktan.is_none()
+            && !self
+                .raw
+                .iter()
+                .any(|s| matches!(s.seg_type(), "HITAN" | "HIRMS"))
+            && let [global] = self.global_codes.as_slice()
+            && global.message.code() == "0010"
+            && let [confirmation] = segments.data.as_slice()
+            && confirmation.seg_type().strip_prefix("HI") == job.strip_prefix("HK")
+        {
+            segments.codes.push(global.clone());
+        }
         if job == "HKSZT" {
             segments.data.extend(
                 self.unref_segments
