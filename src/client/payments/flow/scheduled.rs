@@ -10,7 +10,7 @@ use sec::Secret;
 use super::XML;
 use crate::{
     client::{
-        Client, capabilities::AccountId, login::LoginStep,
+        Client, Error, capabilities::AccountId, login::LoginStep,
         payments::transfers::document::TransferDocument,
     },
     dialog::DialogConfig,
@@ -155,4 +155,15 @@ async fn deletion_requires_a_fresh_snapshot_even_without_data_echo() {
     assert_eq!(feedback[0].message.code(), "0010");
     assert!(client.cancel_scheduled_transfer(&fresh).await.is_err());
     assert_eq!(client.transport.sent.load(Ordering::Relaxed), 13);
+}
+
+/// A future amount change must be reviewed before changing the current end date.
+#[tokio::test]
+async fn pending_standing_change_prevents_submission() {
+    let (mut client, id) = open(&["HKSPA", "HKCDB", "HKSPA", "HKCDA"]).await;
+    assert!(matches!(
+        client.amend_standing_order_end(&id, "A", None).await,
+        Err(Error::Unsupported(_))
+    ));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 5);
 }

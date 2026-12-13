@@ -76,6 +76,34 @@ fn date_key(d: &VirtualDate) -> (u16, u8, u8) {
     (d.year, d.month, d.day)
 }
 
+/// Refuses to overwrite a changed snapshot or silently precede a queued change.
+fn check_pending(order: &StandingOrder, states: &[StandingOrder]) -> Result<(), Error> {
+    let [current] = states else {
+        return Err(Error::Unsupported(
+            "review pending standing order changes before amendment",
+        ));
+    };
+    let a = &order.schedule;
+    let b = &current.schedule;
+    if current.suspension.is_some()
+        || current.debtor.iban != order.debtor.iban
+        || current.debtor.bic != order.debtor.bic
+        || current.descriptor != order.descriptor
+        || current.payment != order.payment
+        || date_key(&a.erstmals_ausfuehren_am) != date_key(&b.erstmals_ausfuehren_am)
+        || a.letztmals_ausfuehren_am.as_ref().map(date_key)
+            != b.letztmals_ausfuehren_am.as_ref().map(date_key)
+        || a.zeiteinheit != b.zeiteinheit
+        || a.turnus != b.turnus
+        || a.ausfuehrungstag != b.ausfuehrungstag
+    {
+        return Err(Error::Protocol(
+            "standing order changed during inventory retrieval",
+        ));
+    }
+    Ok(())
+}
+
 /// Verifies an end date on an ordinary weekly or monthly recurrence.
 fn execution_date(s: &DauerauftragdetailsV3, end: Date) -> bool {
     let v = &s.erstmals_ausfuehren_am;
@@ -177,7 +205,8 @@ impl<T: Transport> Client<T> {
     }
 
     /// Changes only the final execution date, preserving the retrieved payment.
-    /// Pass `None` to remove the end date. Do not retry an uncertain change.
+    /// Pass `None` to remove the end date. Queued changes require separate
+    /// review and prevent submission. Do not retry an uncertain change.
     pub fn amend_standing_order_end(
         &mut self,
         account: &AccountId,
@@ -209,6 +238,12 @@ impl<T: Transport> Client<T> {
                     .map(date_key)
             {
                 return Err(Error::Protocol("standing order end date unchanged"));
+            }
+            if p.anzahl_terminierter_aenderungen > 0
+                || self.capabilities().parameters("HICDAS").next().is_some()
+            {
+                let states = self.standing_inventory(account, Some(id), true).await?;
+                check_pending(&order, &states)?;
             }
             order.schedule.letztmals_ausfuehren_am = revised;
             let r = self

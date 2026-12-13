@@ -1,6 +1,6 @@
 //! Standing order mutation wire and acknowledgment fixtures.
 
-use super::{accepted, changed, deletion};
+use super::{accepted, changed, check_pending, deletion};
 use crate::{
     dialog::request::{ResponseCode, ResponseSegments},
     segments::hi::{Hicdb1, Hicdn1, Hicdu1},
@@ -55,4 +55,24 @@ fn reassignment_requires_the_original_order_id() {
             assert_eq!(changed(&r, order, "A").is_ok(), valid);
         }
     }
+}
+
+/// Neither a later change nor a different next execution can be overwritten.
+#[test]
+fn immediate_change_requires_one_matching_next_execution() {
+    let order = |amount: &str| {
+        let wire = format!(
+            "HICDB:6:1:3+DE123:BIC+fmt+@{}@{amount}+ord+20260101:M:1:1++J'",
+            amount.len()
+        );
+        parse_message(wire.as_bytes()).expect("inventory")[0]
+            .decode_as::<Hicdb1>()
+            .expect("row")
+            .into()
+    };
+    let original = order("100");
+    assert!(check_pending(&original, &[order("100")]).is_ok());
+    assert!(check_pending(&original, &[order("100"), order("110")]).is_err());
+    assert!(check_pending(&original, &[order("110")]).is_err());
+    assert!(check_pending(&original, &[]).is_err());
 }
