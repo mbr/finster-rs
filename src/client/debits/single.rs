@@ -1,18 +1,15 @@
 //! Scheduled individual SEPA direct debits (GV C.10.2.5 and C.10.2.6).
 
+use buchfink::pain008::Sequence;
+
 use super::{
     Pages,
     bulk::{check_purposes, lead_days as advertised_days},
-    document::SUPPORTED_DESCRIPTORS,
+    document::{Instrument, Pain008, SCC, SUPPORTED_DESCRIPTORS},
     require_acceptance,
 };
 use crate::{
-    client::{
-        Client, Error,
-        capabilities::AccountId,
-        debits::document::{Instrument, Pain008, Sequence},
-        operation::Operation,
-    },
+    client::{Client, Error, capabilities::AccountId, operation::Operation},
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
         Bic,
@@ -208,6 +205,7 @@ macro_rules! check_window {
                 $p.minimale_vorlaufzeit_frst_ooff,
                 $p.maximale_vorlaufzeit_frst_ooff,
             ),
+            Some(Sequence::Representment) => return Err(Error::Unsupported("second presentment")),
             None => return Err(Error::Unsupported("missing collection sequence")),
         };
         if $days > max || ($days < min && !($amend && m.instrument == Instrument::Cor1)) {
@@ -291,9 +289,7 @@ impl<T: Transport> Client<T> {
                 _ => return Err(Error::Unsupported("single debit inventory version")),
             };
             let mut formats = self.debit_formats(local)?;
-            formats.retain(|d| {
-                SUPPORTED_DESCRIPTORS.contains(&d.as_str()) && !d.ends_with("pain.008.002.04")
-            });
+            formats.retain(|d| SUPPORTED_DESCRIPTORS.contains(&d.as_str()) && d != SCC);
             if formats.is_empty() {
                 return Err(Error::Unsupported("no common inventory pain.008 format"));
             }
@@ -624,7 +620,7 @@ fn family(document: &Pain008) -> Result<DebitInventory, Error> {
     if document.metadata().sequence.is_none() {
         return Err(Error::Unsupported("single debit requires a sequence type"));
     }
-    if document.metadata().descriptor.ends_with("pain.008.002.04") {
+    if document.metadata().descriptor == SCC {
         return Err(Error::Unsupported("SCC is not an individual direct debit"));
     }
     if document.metadata().count != 1 {

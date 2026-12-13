@@ -1,21 +1,27 @@
 //! Binds externally validated collection documents to their FinTS envelope.
 
-use std::{fmt, str};
+use std::fmt;
 
+use buchfink::{
+    code::Currency,
+    pain008::{self, AccountId, Code, Reader, Record, Sequence, Version},
+};
 use jiff::civil::Date;
-use roxmltree::{Document, Node, ParsingOptions};
 use thiserror::Error;
 
 use crate::field::{Amount, Decimal, Iban, business::sal::International};
 
+/// Card clearing is negotiated separately from ordinary collections.
+pub(super) const SCC: &str = Version::V00204.namespace();
+
 /// Canonical namespace descriptors understood by the collection profile.
 /// Legacy filenames and GBIC variants are not aliases for these descriptors.
 pub const SUPPORTED_DESCRIPTORS: &[&str] = &[
-    "urn:iso:std:iso:20022:tech:xsd:pain.008.001.02",
-    "urn:iso:std:iso:20022:tech:xsd:pain.008.001.08",
-    "urn:iso:std:iso:20022:tech:xsd:pain.008.002.02",
-    "urn:iso:std:iso:20022:tech:xsd:pain.008.003.02",
-    "urn:iso:std:iso:20022:tech:xsd:pain.008.002.04",
+    Version::V00102.namespace(),
+    Version::V00108.namespace(),
+    Version::V00202.namespace(),
+    Version::V00302.namespace(),
+    SCC,
 ];
 
 /// Local collection instrument declared at payment-information level.
@@ -29,19 +35,6 @@ pub enum Instrument {
     B2b,
     /// SEPA card clearing.
     Card,
-}
-
-/// Position of the collection in its mandate sequence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Sequence {
-    /// First collection.
-    First,
-    /// Subsequent recurring collection.
-    Recurring,
-    /// Last collection.
-    Final,
-    /// Non-recurring collection.
-    OneOff,
 }
 
 /// Independently asserted metadata for an externally validated document.
@@ -150,60 +143,33 @@ impl Pain008 {
         if xml.len() > 16 * 1024 * 1024 {
             return Err(DocumentError::Profile("document size"));
         }
-        let text = str::from_utf8(&xml).map_err(|_| DocumentError::Xml)?;
-        // Reject even empty and external-only DTDs: another consumer of the
-        // original bytes must not resolve an external subset ignored here.
-        if text.contains("<!DOCTYPE") {
-            return Err(DocumentError::Xml);
-        }
-        let doc = Document::parse_with_options(
-            text,
-            ParsingOptions {
-                nodes_limit: 250_000,
-                ..ParsingOptions::default()
-            },
-        )
-        .map_err(|_| DocumentError::Xml)?;
-        let text = text.trim_start_matches('\u{feff}');
-        if let Some(decl) = text
-            .strip_prefix("<?xml")
-            .filter(|s| s.starts_with(char::is_whitespace))
-            .and_then(|s| s.split_once("?>"))
-            .map(|(d, _)| d)
-            && let Some((_, enc)) = decl.split_once("encoding")
-        {
-            let value = enc
-                .trim_start()
-                .strip_prefix('=')
-                .ok_or(DocumentError::Xml)?
-                .trim_start();
-            if !value.get(..7).is_some_and(|v| {
-                v.eq_ignore_ascii_case("\"utf-8\"") || v.eq_ignore_ascii_case("'utf-8'")
-            }) {
-                return Err(DocumentError::Xml);
-            }
-        }
-        let root = doc.root_element();
-        if !root.has_tag_name((descriptor.as_str(), "Document"))
-            || root
-                .descendants()
-                .filter(Node::is_element)
-                .any(|n| n.tag_name().namespace() != Some(&descriptor))
-        {
-            return Err(DocumentError::Profile("namespace"));
-        }
-        let message = child(root, "CstmrDrctDbtInitn")?;
-        if root.children().filter(Node::is_element).count() != 1 {
-            return Err(DocumentError::Profile("Document"));
-        }
-        let group = child(message, "GrpHdr")?;
-        let payment = child(message, "PmtInf")?;
-        let (metadata, details) = payment_metadata(payment, group, descriptor)?;
+        let (header, payment) = Self::read_group(&xml, &descriptor)?;
+        let (metadata, details) = payment_metadata(payment, &header, descriptor)?;
         Ok(Self {
             xml,
             metadata,
             details,
         })
+    }
+
+    /// Requires a complete document containing exactly one payment group.
+    fn read_group(
+        xml: &[u8],
+        descriptor: &str,
+    ) -> Result<(pain008::Header, Record), DocumentError> {
+        let mut reader = Reader::new(xml).map_err(|_| DocumentError::Xml)?;
+        if reader.version().namespace() != descriptor {
+            return Err(DocumentError::Profile("namespace"));
+        }
+        let payment = {
+            let mut records = reader.records();
+            match (records.next(), records.next()) {
+                (Some(Ok(payment)), None) => payment,
+                (Some(Err(_)), _) | (_, Some(Err(_))) => return Err(DocumentError::Xml),
+                _ => return Err(DocumentError::Profile("PmtInf")),
+            }
+        };
+        Ok((reader.header().clone(), payment))
     }
 
     /// Returns the unmodified binary data element.
@@ -231,172 +197,117 @@ impl Pain008 {
     }
 }
 
-/// Reads an optional singleton without ignoring duplicate fields.
-fn optional<'a, 'i>(
-    n: Node<'a, 'i>,
-    name: &'static str,
-) -> Result<Option<Node<'a, 'i>>, DocumentError> {
-    let mut fields = n.children().filter(|c| c.has_tag_name(name));
-    let value = fields.next();
-    if fields.next().is_some() {
-        return Err(DocumentError::Profile(name));
-    }
-    Ok(value)
-}
-
-/// Requires an unambiguous element in its parent's namespace.
-fn child<'a, 'i>(n: Node<'a, 'i>, name: &'static str) -> Result<Node<'a, 'i>, DocumentError> {
-    optional(n, name)?.ok_or(DocumentError::Profile(name))
-}
-
-/// Reads a scalar without accepting mixed or split content.
-fn scalar<'a>(n: Node<'a, '_>) -> Result<&'a str, DocumentError> {
-    if n.children().count() != 1 || !n.first_child().is_some_and(|c| c.is_text()) {
-        return Err(DocumentError::Profile("scalar"));
-    }
-    n.text()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or(DocumentError::Profile("scalar"))
-}
-
-/// Rejects date-times and extended years rather than discarding components.
-fn date(n: Node<'_, '_>) -> Result<Date, DocumentError> {
-    let s = scalar(n)?;
-    if s.len() != 10
-        || !s.bytes().enumerate().all(|(i, b)| match i {
-            4 | 7 => b == b'-',
-            _ => b.is_ascii_digit(),
-        })
-    {
-        return Err(DocumentError::Profile("date"));
-    }
-    s.parse().map_err(|_| DocumentError::Profile("date"))
-}
-
-/// Parses the decimal subset representable exactly in euro cents.
-fn cents(s: &str) -> Result<u64, DocumentError> {
-    let err = || DocumentError::Profile("amount");
-    let (units, frac) = s.split_once('.').unwrap_or((s, ""));
-    if units.is_empty()
-        || frac.len() > 2
-        || !units
-            .bytes()
-            .chain(frac.bytes())
-            .all(|b| b.is_ascii_digit())
-    {
-        return Err(err());
-    }
-    let minor = frac
-        .bytes()
-        .zip([10, 1])
-        .map(|(d, w)| u64::from(d - b'0') * w)
-        .sum();
-    units
-        .parse::<u64>()
+/// Rejects excess fractional digits even if they are trailing zeroes.
+fn cents(value: rust_decimal::Decimal) -> Result<u64, DocumentError> {
+    let factor = match value.scale() {
+        0 => 100,
+        1 => 10,
+        2 => 1,
+        _ => return Err(DocumentError::Profile("amount")),
+    };
+    u64::try_from(value.mantissa())
         .ok()
-        .and_then(|u| u.checked_mul(100))
-        .and_then(|n| n.checked_add(minor))
-        .ok_or_else(err)
+        .and_then(|n| n.checked_mul(factor))
+        .ok_or(DocumentError::Profile("amount"))
+}
+
+/// Requires an IBAN rather than an alternative account identification.
+fn iban(account: pain008::Account) -> Result<Iban, DocumentError> {
+    let AccountId::Iban(value) = account.id else {
+        return Err(DocumentError::Profile("IBAN"));
+    };
+    value.parse().map_err(|_| DocumentError::Profile("IBAN"))
+}
+
+/// Projects only the mandate details required by non-card collections.
+fn mandate(tx: pain008::Transaction) -> Result<Mandate, DocumentError> {
+    let mandate = tx
+        .debit
+        .and_then(|d| d.mandate)
+        .ok_or(DocumentError::Profile("MndtRltdInf"))?;
+    Ok(Mandate {
+        id: mandate.id.ok_or(DocumentError::Profile("MndtId"))?,
+        signed: mandate.signed.ok_or(DocumentError::Profile("DtOfSgntr"))?,
+        debtor_name: tx
+            .debtor
+            .and_then(|d| d.name)
+            .ok_or(DocumentError::Profile("Nm"))?,
+        debtor_iban: iban(
+            tx.debtor_account
+                .ok_or(DocumentError::Profile("DbtrAcct"))?,
+        )?,
+    })
 }
 
 /// Derives payment information for a single homogeneous payment block.
 fn payment_metadata(
-    p: Node<'_, '_>,
-    group: Node<'_, '_>,
+    payment: Record,
+    group: &pain008::Header,
     descriptor: String,
 ) -> Result<(Pain008Metadata, Details), DocumentError> {
-    if scalar(child(p, "PmtMtd")?)? != "DD" {
-        return Err(DocumentError::Profile("PmtMtd"));
-    }
-    let ty = child(p, "PmtTpInf")?;
-    let local = child(ty, "LclInstrm")?;
-    if local.children().filter(Node::is_element).count() != 1 {
+    let ty = payment
+        .payment_type
+        .ok_or(DocumentError::Profile("PmtTpInf"))?;
+    let Some(Code::Code(local)) = ty.instrument else {
         return Err(DocumentError::Profile("LclInstrm"));
-    }
-    let instrument = match scalar(child(local, "Cd")?)? {
+    };
+    let instrument = match local.as_str() {
         "CORE" => Instrument::Core,
         "COR1" => Instrument::Cor1,
         "B2B" => Instrument::B2b,
         "CARD" => Instrument::Card,
         _ => return Err(DocumentError::Profile("LclInstrm")),
     };
-    if (instrument == Instrument::Card) != descriptor.ends_with("pain.008.002.04") {
+    if (instrument == Instrument::Card) != (descriptor == SCC) {
         return Err(DocumentError::Profile("SCC instrument"));
     }
-    let sequence = optional(ty, "SeqTp")?
-        .map(|n| match scalar(n)? {
-            "FRST" => Ok(Sequence::First),
-            "RCUR" => Ok(Sequence::Recurring),
-            "FNAL" => Ok(Sequence::Final),
-            "OOFF" => Ok(Sequence::OneOff),
-            _ => Err(DocumentError::Profile("SeqTp")),
-        })
-        .transpose()?;
-    let iban = scalar(child(child(child(p, "CdtrAcct")?, "Id")?, "IBAN")?)?
-        .parse()
-        .map_err(|_| DocumentError::Profile("IBAN"))?;
-    let agent = child(child(p, "CdtrAgt")?, "FinInstnId")?;
-    let bic = match (optional(agent, "BIC")?, optional(agent, "BICFI")?) {
-        (Some(n), None) | (None, Some(n)) => scalar(n)?
+    let sequence = ty.sequence;
+    if sequence == Some(Sequence::Representment) {
+        return Err(DocumentError::Profile("SeqTp"));
+    }
+    let creditor = International {
+        iban: iban(payment.creditor_account)?,
+        bic: payment
+            .creditor_agent
+            .institution
+            .bic
+            .ok_or(DocumentError::Profile("BIC"))?
             .parse()
             .map_err(|_| DocumentError::Profile("BIC"))?,
-        _ => return Err(DocumentError::Profile("BIC")),
     };
-    let collection_date = date(child(p, "ReqdColltnDt")?)?;
+    let count =
+        u32::try_from(payment.transactions.len()).map_err(|_| DocumentError::Profile("NbOfTxs"))?;
     let mut details = Details::default();
-    let mut count = 0;
     let mut sum = 0u64;
-    for tx in p.children().filter(|c| c.has_tag_name("DrctDbtTxInf")) {
-        if optional(tx, "PmtTpInf")?.is_some() {
+    for mut tx in payment.transactions {
+        if tx.payment_type.is_some() {
             return Err(DocumentError::Profile("transaction PmtTpInf"));
         }
-        if let Some(purpose) = optional(tx, "Purp")? {
-            let code = scalar(child(purpose, "Cd")?)?;
-            if purpose.children().filter(Node::is_element).count() != 1
-                || code.len() != 4
-                || !code.bytes().all(|b| b.is_ascii_uppercase())
-            {
+        if let Some(purpose) = tx.purpose.take() {
+            let Code::Code(code) = purpose else {
+                return Err(DocumentError::Profile("Purp"));
+            };
+            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
                 return Err(DocumentError::Profile("Purp"));
             }
-            details.purpose_codes.push(code.to_owned());
+            details.purpose_codes.push(code);
         }
-        if instrument != Instrument::Card {
-            let mandate = child(child(tx, "DrctDbtTx")?, "MndtRltdInf")?;
-            details.mandates.push(Mandate {
-                id: scalar(child(mandate, "MndtId")?)?.to_owned(),
-                signed: date(child(mandate, "DtOfSgntr")?)?,
-                debtor_name: scalar(child(child(tx, "Dbtr")?, "Nm")?)?.to_owned(),
-                debtor_iban: scalar(child(child(child(tx, "DbtrAcct")?, "Id")?, "IBAN")?)?
-                    .parse()
-                    .map_err(|_| DocumentError::Profile("debtor IBAN"))?,
-            });
-        }
-        let amount = child(tx, "InstdAmt")?;
-        if amount.attribute("Ccy") != Some("EUR") {
+        if tx.amount.currency != Currency::EUR {
             return Err(DocumentError::Profile("Ccy"));
         }
-        let value = cents(scalar(amount)?)?;
+        let value = cents(tx.amount.value)?;
         if value == 0 {
             return Err(DocumentError::Profile("InstdAmt"));
         }
         sum = sum
             .checked_add(value)
             .ok_or(DocumentError::Profile("total"))?;
-        count += 1;
-    }
-    if count == 0 {
-        return Err(DocumentError::Profile("DrctDbtTxInf"));
-    }
-    let group_count = child(group, "NbOfTxs")?;
-    for n in Some(group_count).into_iter().chain(optional(p, "NbOfTxs")?) {
-        let value = scalar(n)?;
-        if !value.bytes().all(|b| b.is_ascii_digit()) || value.parse::<u32>() != Ok(count) {
-            return Err(DocumentError::Profile("NbOfTxs"));
+        if instrument != Instrument::Card {
+            details.mandates.push(mandate(tx)?);
         }
     }
-    let control = optional(group, "CtrlSum")?;
-    for n in control.into_iter().chain(optional(p, "CtrlSum")?) {
-        if cents(scalar(n)?)? != sum {
+    for control in group.control_sum.into_iter().chain(payment.control_sum) {
+        if cents(control)? != sum {
             return Err(DocumentError::Profile("CtrlSum"));
         }
     }
@@ -409,11 +320,11 @@ fn payment_metadata(
             descriptor,
             instrument,
             sequence,
-            creditor: International { iban, bic },
-            collection_date,
+            creditor,
+            collection_date: payment.collection_date,
             total,
             count,
-            control_sum: control.is_some(),
+            control_sum: group.control_sum.is_some(),
         },
         details,
     ))
@@ -465,21 +376,62 @@ mod tests {
         ));
     }
 
+    /// A valid second group still falls outside the homogeneous FinTS profile.
+    #[test]
+    fn requires_one_group_in_the_attested_namespace() {
+        let xml = collection();
+        let payment = xml
+            .split_once("<PmtInf>")
+            .expect("start")
+            .1
+            .split_once("</PmtInf>")
+            .expect("end")
+            .0;
+        let two = xml
+            .replace("<NbOfTxs>2", "<NbOfTxs>4")
+            .replace("22.10", "44.20")
+            .replace("</PmtInf>", &format!("</PmtInf><PmtInf>{payment}</PmtInf>"));
+        assert!(
+            Pain008::from_validated_document(two.into_bytes(), SUPPORTED_DESCRIPTORS[0]).is_err()
+        );
+        assert!(
+            Pain008::from_validated_document(xml.into_bytes(), SUPPORTED_DESCRIPTORS[1]).is_err()
+        );
+    }
+
     /// Rejects inconsistent monetary fields, ambiguous paths and DTDs.
     #[test]
     fn rejects_ambiguous_documents() {
         for (old, new) in [
             ("22.10", "22.11"),
             ("11.05", "11.005"),
+            ("11.05", "11.050"),
+            ("22.10", "22.100"),
             ("Ccy='EUR'", "Ccy='USD'"),
             ("2</NbOfTxs>", "1</NbOfTxs>"),
             ("<PmtInf>", "<PmtInf/><PmtInf>"),
             ("<Cd>CORE", "<Cd xmlns='other'>CORE"),
+            ("CORE", "CO<!--split-->RE"),
+            ("CORE", "CARD"),
+            ("<Cd>RENT</Cd>", "<Prtry>RENT</Prtry>"),
+            ("<MndtId>A1</MndtId>", ""),
+            ("<Dbtr><Nm>Example</Nm></Dbtr>", ""),
+            ("</BIC>", "</BIC><BICFI>INGDDEFFXXX</BICFI>"),
+            (
+                "<Document",
+                "<?xml version='1.0' encoding='ISO-8859-1'?><Document",
+            ),
+            (
+                "<Document",
+                "<?xml version='1.0' encoding='UTF8'?><Document",
+            ),
             (
                 "<Document",
                 "<!DOCTYPE Document SYSTEM 'external'><Document",
             ),
             ("<Dbtr>", "<PmtTpInf/><Dbtr>"),
+            ("<InstdAmt ", "<PmtTpInf/><InstdAmt "),
+            ("</Document>", "</Document><Document/>"),
         ] {
             let xml = collection().replacen(old, new, 1);
             assert!(

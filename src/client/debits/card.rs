@@ -3,7 +3,7 @@
 use jiff::civil::Date;
 
 use super::{
-    document::{Instrument, Pain008},
+    document::{Instrument, Pain008, SCC},
     require_acceptance,
 };
 use crate::{
@@ -18,9 +18,6 @@ use crate::{
 
 #[cfg(test)]
 mod tests;
-
-/// The SCC pain profile supported by this merchant submission workflow.
-const SCC: &str = "urn:iso:std:iso:20022:tech:xsd:pain.008.002.04";
 
 /// Binds the merchant account, current clearing date and bank's SCC profile.
 fn order(

@@ -1,5 +1,6 @@
 //! Scheduled SEPA batch collection, inventory and cancellation.
 
+use buchfink::pain008::Sequence;
 use jiff::civil::Date;
 
 use super::{Pages, require_acceptance};
@@ -7,7 +8,7 @@ use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
-        debits::document::{Instrument, Pain008, Sequence},
+        debits::document::{Instrument, Pain008},
         operation::Operation,
     },
     dialog::request::{ResponseCode, ResponseSegments},
@@ -414,6 +415,9 @@ impl<T: Transport> Client<T> {
             macro_rules! v1_window {
                 ($p:ident) => {
                     match seq {
+                        Sequence::Representment => {
+                            return Err(Error::Unsupported("second presentment"))
+                        }
                         Sequence::Final | Sequence::Recurring => check_window(
                             $p.minimale_vorlaufzeit_fnal_rcur,
                             $p.maximale_vorlaufzeit_fnal_rcur,
@@ -546,7 +550,7 @@ mod tests {
     };
     use crate::{
         client::{
-            Client,
+            Client, Error,
             debits::document::{Pain008, SUPPORTED_DESCRIPTORS},
         },
         dialog::{DialogConfig, request::ResponseSegments},
@@ -651,6 +655,19 @@ mod tests {
         let xml = format!(
             "<Document xmlns='{descriptor}'><CstmrDrctDbtInitn><GrpHdr><NbOfTxs>2</NbOfTxs><CtrlSum>22.10</CtrlSum></GrpHdr><PmtInf><PmtMtd>DD</PmtMtd><PmtTpInf><LclInstrm><Cd>{instrument}</Cd></LclInstrm><SeqTp>RCUR</SeqTp></PmtTpInf><ReqdColltnDt>{date}</ReqdColltnDt><CdtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></CdtrAcct><CdtrAgt><FinInstnId><BIC>TESTDEFF</BIC></FinInstnId></CdtrAgt>{tx}{tx}</PmtInf></CstmrDrctDbtInitn></Document>"
         );
+        let local_sum = xml
+            .replace("<CtrlSum>22.10</CtrlSum>", "")
+            .replace("<PmtTpInf>", "<CtrlSum>22.10</CtrlSum><PmtTpInf>");
+        let local_sum = Pain008::parse(local_sum.into_bytes(), descriptor.into())
+            .expect("payment-level control sum");
+        assert!(matches!(
+            client
+                .submit_debit_batch(&id, service, &local_sum, None)
+                .await,
+            Err(Error::Protocol(
+                "batch requires a control sum and transactions"
+            ))
+        ));
         let document =
             Pain008::parse(xml.into_bytes(), descriptor.into()).expect("payment metadata");
         assert!(
