@@ -25,7 +25,7 @@ const SYNC: &str = concat!(
     "HIRMS:5:2:5+0020::Synchronized'",
     "HIBPA:6:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
     "HITANS:7:6:4+1+1+1+N:N:0:921:2:ID:::Other:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
-    "HITANS:8:7:4+1+1+1+N:N:0:920:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+    "HITANS:8:7:4+1+1+1+N:N:0:920:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N:1'",
     "HISALS:9:7:4+1+1+1'HIPINS:10:1:4+1+1+0+:::::HKSAL:J'",
     "HISYN:11:4:5+new-system'",
 );

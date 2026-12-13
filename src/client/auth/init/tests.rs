@@ -77,7 +77,7 @@ impl Transport for Peer {
                 concat!(
                     "HIRMG:2:2+0010::OK'HIRMS:3:2:4+3920::Allowed:900'",
                     "HIBPA:4:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
-                    "HITANS:5:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:J:0:0:N:N:00:0:N'"
+                    "HITANS:5:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:J:0:0:N:N:00:0:N:1'"
                 ),
             ),
             1 => (

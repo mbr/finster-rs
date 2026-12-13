@@ -8,7 +8,7 @@ use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
 use crate::{dialog::MessageBuilder, parse_message, segments::hi::Hitans7, wire::ParsedSegment};
 
 /// One process-2 numeric input method.
-const TAN: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'";
+const TAN: &str = "HITANS:3:7:2+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N:1'";
 /// One process-2 method allowing two automatic status queries.
 const APP: &str = "HITANS:3:7:2+1+1+0+N:N:0:901:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:15:3::J'";
 /// A valid challenge deliberately precedes its controlling feedback.
@@ -41,6 +41,22 @@ fn pending(flow: AuthFlow, wire: &str, hktan: u16) -> Pending {
         AuthOutcome::Challenge(p) => p,
         _ => panic!("premature completion"),
     }
+}
+
+/// Without a BPD count the bank selects the device in the initial challenge.
+#[test]
+fn bank_must_identify_the_medium_when_the_count_is_absent() {
+    let method = TAN.replace(":N:1'", ":N'");
+    assert!(matches!(
+        flow(&method).receive(&body(START), 3, 4),
+        Err(AuthError::Unexpected("missing bank-selected TAN medium"))
+    ));
+    let wire = START.replace("Check amount'", "Check amount+++Reader B'");
+    let selected = pending(flow(&method), &wire, 4);
+    assert_eq!(
+        selected.flow.medium.expect("bank designation").reveal(),
+        "Reader B"
+    );
 }
 
 /// A challenge cannot switch the selected device before asking for a TAN.

@@ -24,7 +24,7 @@ use crate::{
 
 /// Snapshot from a synthetic login advertising a numeric TAN method.
 const PARAMETERS: &str = concat!(
-    "HITANS:3:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+    "HITANS:3:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N:1'",
     "HIRMS:4:2:4+3920::Allowed:900'",
     "HIPINS:5:1:4+1+1+0+:::::HKCCS:J'"
 );
@@ -150,7 +150,7 @@ impl Transport for Peer {
 fn ready(app: Option<&str>, timeout: Duration) -> Client<Peer> {
     let parameters = if let Some(delays) = app {
         PARAMETERS.replace(
-            "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N'",
+            "ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N:1'",
             &format!("APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:{delays}'"),
         )
     } else {

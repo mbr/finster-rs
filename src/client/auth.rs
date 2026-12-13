@@ -117,6 +117,8 @@ pub(super) struct AuthFlow {
     cancellation: bool,
     /// Verified designation used only in the first HKTAN.
     medium: Option<Secret<String>>,
+    /// Without an active-medium count the bank must name the device in process 4.
+    bank_names_medium: bool,
     /// Bound reference after the initial response.
     reference: Option<Secret<String>>,
     /// Number of already submitted status queries.
@@ -204,6 +206,7 @@ impl AuthFlow {
             cancellation: method.cancellation && matches!(mode, Mode::Interactive { .. }),
             mode,
             medium,
+            bank_names_medium: method.active_media.is_none(),
             reference: None,
             polls: 0,
         })
@@ -322,6 +325,16 @@ impl AuthFlow {
             .ok_or(AuthError::Unexpected("missing order reference"))?;
         let text = details.challenge.as_ref().map(|s| s.reveal().as_str());
         // An exempt inventory probe uses a filler designation, not a device.
+        if !codes.exempt
+            && process == Process::Start
+            && self.bank_names_medium
+            && details
+                .medium
+                .as_ref()
+                .is_none_or(|name| name.reveal().trim().is_empty())
+        {
+            return Err(AuthError::Unexpected("missing bank-selected TAN medium"));
+        }
         if !codes.exempt
             && let Some(reported) = &details.medium
         {
