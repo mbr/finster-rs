@@ -5,11 +5,15 @@ use jiff::civil::Date;
 use super::{
     Pages,
     document::{Instrument, Pain008},
-    require_acceptance,
+    receipt,
 };
 use crate::{
-    client::{Client, Error, capabilities::AccountId, operation::Operation},
-    dialog::request::ResponseSegments,
+    client::{
+        Client, Error,
+        capabilities::AccountId,
+        operation::Operation,
+        payments::transfers::{checked_change, deletion_disposition},
+    },
     field::{
         business::transactions::{ChangedOrder, OrderReceipt},
         schema::{
@@ -88,19 +92,6 @@ fn validate_collection(
         ));
     }
     Ok(())
-}
-
-/// Decodes the one mandatory mutation confirmation.
-fn confirmation<P: SegmentPayload>(reply: &ResponseSegments) -> Result<P, Error> {
-    require_acceptance(reply)?;
-    let mut found = reply.data.iter().filter(|s| s.seg_type() == P::TYPE);
-    let segment = found
-        .next()
-        .ok_or(Error::Protocol("missing recurring debit confirmation"))?;
-    if found.next().is_some() {
-        return Err(Error::Protocol("duplicate recurring debit confirmation"));
-    }
-    segment.decode_as().map_err(Error::Decode)
 }
 
 /// Converts an inventory state while binding it to the dialog which returned it.
@@ -379,7 +370,7 @@ impl<T: Transport> Client<T> {
                 })
                 .await?;
             Ok(RecurringDebitReceipt {
-                confirmation: confirmation::<hi::Hidde1>(&r)?.0,
+                confirmation: self.confirm_mutation(receipt::<hi::Hidde1>(&r))?.0,
                 feedback: r.codes,
             })
         })
@@ -434,7 +425,10 @@ impl<T: Transport> Client<T> {
                 })
                 .await?;
             Ok(RecurringDebitReceipt {
-                confirmation: confirmation::<hi::Hiddu1>(&r)?.0,
+                confirmation: self
+                    .confirm_mutation(receipt::<hi::Hiddu1>(&r).and_then(|ack| {
+                        checked_change(ack.0, row.order_id.as_deref(), &r.codes)
+                    }))?,
                 feedback: r.codes,
             })
         })
@@ -481,7 +475,7 @@ impl<T: Transport> Client<T> {
                     sepadauereinzellastschriftdetails: row.schedule,
                 })
                 .await?;
-            require_acceptance(&r)?;
+            self.confirm_mutation(deletion_disposition(&r, &[]))?;
             Ok(RecurringDebitReceipt {
                 confirmation: (),
                 feedback: r.codes,
@@ -584,12 +578,14 @@ impl<T: Transport> Client<T> {
                     sepa_descriptor: replacement.metadata().descriptor.clone(),
                     sepa_pain_message: replacement.xml().to_vec(),
                     ausfuehrungsdatum: effective,
-                    auftragsidentifikation: row.order_id,
+                    auftragsidentifikation: row.order_id.clone(),
                     sepadauereinzellastschriftdetails: schedule,
                 })
                 .await?;
             Ok(RecurringDebitReceipt {
-                confirmation: confirmation::<hi::Hiddn1>(&reply)?.0,
+                confirmation: self.confirm_mutation(receipt::<hi::Hiddn1>(&reply).and_then(
+                    |ack| checked_change(ack.0, row.order_id.as_deref(), &reply.codes),
+                ))?,
                 feedback: reply.codes,
             })
         })
@@ -702,15 +698,24 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
+    use jiff::civil::Date;
     use sec::Secret;
 
-    use super::*;
+    use super::{
+        AccountId, AussetzungV3, Client, Error, Pain008, RecurringDebit, ScheduleUnit,
+        SepadauereinzellastschriftdetailsV1, Transport,
+    };
     use crate::{dialog::DialogConfig, field::schema::VirtualDate, wire::parse_message};
 
     /// Deterministic peer that records which business segments reach the wire.
     #[derive(Default)]
     struct Peer {
+        /// Total exchanges including login.
         calls: AtomicUsize,
+        /// Exact permitted sequence after login.
+        jobs: &'static [&'static str],
+        /// Override the mutation's confirmation data.
+        reply: Option<&'static str>,
     }
 
     /// A synthetic mandate document in an advertised canonical profile.
@@ -745,10 +750,7 @@ mod tests {
                     "HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'HIUPA:4:4:4+12345+4+1'HIUPD:5:6:4+1234567::280:10020030+DE12500105170648489890+12345+1+EUR+Holder++Giro'HIDDBS:6:1:4+1+1+1+N:{quoted}'HIDDAS:7:1:4+1+1+1+N:{quoted}'HIDDES:8:1:4+1+1+1+CORE:0:9999:00:00::::{quoted}'HIDDNS:9:1:4+1+1+1+1:0:9999:J:J:J:J:J:J:J:J:J:00:00::::{quoted}'HIDDUS:10:1:4+1+1+1+0:0:9999:2:N:N:{quoted}'HIDDLS:11:1:4+1+1+1+0:9999:N:N:{quoted}'HIPINS:12:1:4+1+1+0+:::::HKDDB:N:HKDDA:N:HKDDE:N:HKDDN:N:HKDDL:N:HKDDU:N'"
                 );
             } else {
-                let expected = [
-                    "HKDDE", "HKDDB", "HKDDA", "HKDDN", "HKDDB", "HKDDU", "HKDDB", "HKDDL",
-                ];
-                assert_eq!(job.seg_type(), expected[n - 2]);
+                assert_eq!(job.seg_type(), self.jobs[n - 2]);
                 body += "HIRMS:3:2:3+0020::OK'";
                 match job.seg_type() {
                     "HKDDE" | "HKDDU" | "HKDDN" => {
@@ -758,7 +760,11 @@ mod tests {
                             "HKDDN" => "HIDDN",
                             _ => "HIDDU",
                         };
-                        body += &format!("{hi}:4:1:3+ord'");
+                        if let Some(reply) = self.reply {
+                            body += reply;
+                        } else {
+                            body += &format!("{hi}:4:1:3+ord'");
+                        }
                     }
                     "HKDDB" | "HKDDA" => {
                         let hi = if job.seg_type() == "HKDDB" {
@@ -767,16 +773,15 @@ mod tests {
                             assert_eq!(job.de(2, 0), Some(b"ord".as_slice()));
                             "HIDDA"
                         };
-                        for i in 4..=if hi == "HIDDA" { 5 } else { 4 } {
-                            body += &format!(
-                                "{hi}:{i}:1:3+DE12500105170648489890:INGDDEFFXXX+{quoted}+@{}@{xml}+ord+{year}0102:M:1:2'",
-                                xml.len()
-                            );
-                        }
+                        body += &format!(
+                            "{hi}:4:1:3+DE12500105170648489890:INGDDEFFXXX+{quoted}+@{}@{xml}+ord+{year}0102:M:1:2'",
+                            xml.len()
+                        );
                     }
                     "HKDDL" => {
                         assert!(!job.is_binary(2, 0));
                         assert_eq!(job.de(4, 0), Some(b"ord".as_slice()));
+                        body += self.reply.unwrap_or_default();
                     }
                     _ => unreachable!(),
                 }
@@ -794,9 +799,9 @@ mod tests {
     }
 
     /// Opens an independent dialog against the synthetic bank.
-    async fn open() -> Client<Peer> {
+    async fn open(peer: Peer) -> (Client<Peer>, AccountId) {
         let mut client = Client::new(
-            Peer::default(),
+            peer,
             DialogConfig {
                 bank_code: "10020030".into(),
                 user_id: "12345".into(),
@@ -808,20 +813,110 @@ mod tests {
             client.login().await.expect("synthetic login"),
             crate::client::login::LoginStep::Ready
         ));
-        client
+        let id = *client.accounts().next().expect("account").0;
+        (client, id)
+    }
+
+    /// Opens a dialog and obtains an identified row for mutation.
+    async fn listed(peer: Peer) -> (Client<Peer>, AccountId, RecurringDebit) {
+        let pending = peer.jobs.first() == Some(&"HKDDA");
+        let (mut client, id) = open(peer).await;
+        let doc = collection();
+        let creditor = &doc.metadata().creditor;
+        let row = if pending {
+            client
+                .recurring_debit_pending_changes(&id, creditor, "ord")
+                .await
+        } else {
+            client.recurring_debits(&id, creditor, Some("ord")).await
+        }
+        .expect("inventory")
+        .remove(0);
+        (client, id, row)
+    }
+
+    /// Returns the bank's canonical synthetic collection.
+    fn collection() -> Pain008 {
+        let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
+        Pain008::parse(xml(ns).into_bytes(), ns.into()).expect("fixture document")
+    }
+
+    /// Builds a bounded interval or one skipped execution.
+    fn suspension(start: Option<Date>, end: Option<Date>) -> AussetzungV3 {
+        AussetzungV3 {
+            aussetzung_jaehrlich_wiederkehrend: false,
+            aussetzen_von: start,
+            aussetzen_bis: end,
+            anzahl_aussetzungen: end.is_none().then_some(1),
+            abweichender_betrag: None,
+        }
+    }
+
+    /// A positive disposition alone cannot establish what the bank changed.
+    #[tokio::test]
+    async fn mismatched_confirmations_and_unexpected_deletion_data_block_replay() {
+        for (job, reply) in [
+            ("HKDDN", "HIDDN:4:1:3+new+other'"),
+            ("HKDDU", "HIDDU:4:1:3+new'"),
+            ("HKDDL", "HIDDE:4:1:3+ord'"),
+        ] {
+            let (mut client, id, row) = listed(Peer {
+                jobs: match job {
+                    "HKDDN" => &["HKDDA", "HKDDN"],
+                    "HKDDU" => &["HKDDB", "HKDDU"],
+                    _ => &["HKDDB", "HKDDL"],
+                },
+                reply: Some(reply),
+                ..Default::default()
+            })
+            .await;
+            let error = match job {
+                "HKDDN" => client
+                    .amend_recurring_debit(&id, row, None, None, None)
+                    .await
+                    .expect_err("wrong prior ID"),
+                "HKDDU" => client
+                    .suspend_recurring_debit(&id, row, None, suspension(None, None))
+                    .await
+                    .expect_err("missing prior ID"),
+                _ => client
+                    .cancel_recurring_debit(&id, row, None)
+                    .await
+                    .expect_err("extra data"),
+            };
+            assert!(matches!(error, Error::Unconfirmed { .. }));
+            assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+            assert_eq!(client.transport.calls.load(Ordering::Relaxed), 3);
+        }
+    }
+
+    /// The account nonce still matters when message numbers coincide.
+    #[tokio::test]
+    async fn rejects_another_logins_inventory() {
+        let peer = || Peer {
+            jobs: &["HKDDB"],
+            ..Default::default()
+        };
+        let (_, _, row) = listed(peer()).await;
+        let (mut second, second_id, _) = listed(peer()).await;
+        assert!(
+            second
+                .cancel_recurring_debit(&second_id, row, None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn manages_recurring_debit_using_inventory_schema_and_bank_policy() {
-        let mut client = open().await;
-        let id = *client
-            .capabilities()
-            .accounts()
-            .next()
-            .expect("fixture account")
-            .0;
-        let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
-        let doc = Pain008::parse(xml(ns).into_bytes(), ns.into()).expect("fixture document");
+        let (mut client, id) = open(Peer {
+            jobs: &[
+                "HKDDE", "HKDDB", "HKDDA", "HKDDN", "HKDDB", "HKDDU", "HKDDB", "HKDDL",
+            ],
+            ..Default::default()
+        })
+        .await;
+        let doc = collection();
         let schedule = SepadauereinzellastschriftdetailsV1 {
             erstmals_ausfuehren_am: VirtualDate {
                 year: fixture_year(),
@@ -851,16 +946,8 @@ mod tests {
             .recurring_debit_pending_changes(&id, &doc.metadata().creditor, "ord")
             .await
             .expect("changes");
-        assert_eq!(states.len(), 2);
+        assert_eq!(states.len(), 1);
         assert_eq!(states[0].document().xml(), doc.xml());
-        let mut other = open().await;
-        let other_id = *other.accounts().next().expect("second account scope").0;
-        assert!(
-            other
-                .cancel_recurring_debit(&other_id, states.remove(1), None)
-                .await
-                .is_err()
-        );
         let updated_schedule = SepadauereinzellastschriftdetailsV1 {
             erstmals_ausfuehren_am: VirtualDate {
                 year: fixture_year(),
@@ -887,18 +974,7 @@ mod tests {
             .await
             .expect("refresh after amendment");
         client
-            .suspend_recurring_debit(
-                &id,
-                rows.remove(0),
-                None,
-                AussetzungV3 {
-                    aussetzung_jaehrlich_wiederkehrend: false,
-                    aussetzen_von: None,
-                    aussetzen_bis: None,
-                    anzahl_aussetzungen: Some(1),
-                    abweichender_betrag: None,
-                },
-            )
+            .suspend_recurring_debit(&id, rows.remove(0), None, suspension(None, None))
             .await
             .expect("suspend");
         let mut rows = client
