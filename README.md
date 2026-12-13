@@ -4,7 +4,7 @@ Finster is a [FinTS 3.0](https://www.fints.org/) crate for Rust. It is a FinTS s
 
 ## CLI quick start
 
-Install with `cargo install finster`. Create a private `personal.toml` (`chmod 600 personal.toml`) using your bank's FinTS endpoint and login:
+Install with `cargo install finster`. Create one private TOML file per bank login. Accounts that share a login use the same file. For example, `personal.toml`:
 
 ```toml
 endpoint = "https://bank.example/fints"
@@ -32,7 +32,7 @@ finster personal.toml accounts
 finster personal.toml transactions export ./exports
 ```
 
-The CLI never prompts. If your bank requests approval, check the details in your banking app before approving. Banks that require a typed TAN or a manual status check need an interactive client.
+Review any approval requests in your banking app. If you need to enter a TAN or check the approval status manually, use an interactive client.
 
 ## SEPA transfers
 
