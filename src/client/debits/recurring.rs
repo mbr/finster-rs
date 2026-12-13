@@ -37,8 +37,24 @@ pub struct RecurringDebitReceipt<R> {
     pub feedback: Vec<crate::dialog::request::ResponseCode>,
 }
 
+/// Distinguishes the next execution from later snapshots across all pages.
+#[derive(Clone, Copy)]
+enum Snapshot {
+    /// Ordinary inventory does not report queued changes.
+    Inventory,
+    /// The first pending-query row describes the next execution.
+    Next {
+        /// Later changes or suspensions could restore the old payment details.
+        has_pending: bool,
+    },
+    /// A later snapshot is not the basis for an immediate mutation.
+    Future,
+}
+
 /// One inventory state, suitable for returning the original document unchanged.
 pub struct RecurringDebit {
+    /// Position in the complete inventory or pending-change response.
+    snapshot: Snapshot,
     /// Account snapshot and dialog position after the complete retrieval.
     source: (AccountId, u32),
     /// Bank's creditor account.
@@ -110,6 +126,7 @@ macro_rules! recurring_row {
                     .map_err(|_| Error::Protocol("invalid recurring collection document"))?;
                 validate_collection(&row.kontoverbindung_international, &document)?;
                 Ok(RecurringDebit {
+                    snapshot: Snapshot::Inventory,
                     source,
                     account: row.kontoverbindung_international,
                     document,
@@ -310,8 +327,16 @@ impl<T: Transport> Client<T> {
             }
             cursor = pages.next(&response)?;
             if cursor.is_none() {
-                for row in &mut rows {
+                let has_pending = rows.len() > 1;
+                for (index, row) in rows.iter_mut().enumerate() {
                     row.source.1 = self.dialog.message_number();
+                    if R::TYPE == hi::Hidda1::TYPE {
+                        row.snapshot = if index == 0 {
+                            Snapshot::Next { has_pending }
+                        } else {
+                            Snapshot::Future
+                        };
+                    }
                 }
                 return Ok(rows);
             }
@@ -376,8 +401,18 @@ impl<T: Transport> Client<T> {
         })
     }
 
-    /// Rejects entries obtained before another exchange or under another login.
-    fn require_current_debit(&self, id: &AccountId, row: &RecurringDebit) -> Result<(), Error> {
+    /// Rejects stale handles and future snapshots used for immediate changes.
+    fn require_current_debit(
+        &self,
+        id: &AccountId,
+        row: &RecurringDebit,
+        effective: Option<Date>,
+    ) -> Result<(), Error> {
+        if effective.is_none() && matches!(row.snapshot, Snapshot::Future) {
+            return Err(Error::Unsupported(
+                "future debit state cannot identify the next execution",
+            ));
+        }
         if row.source != (*id, self.dialog.message_number())
             || self.capabilities().account(id).is_err()
         {
@@ -397,7 +432,7 @@ impl<T: Transport> Client<T> {
         suspension: AussetzungV3,
     ) -> Operation<impl Future<Output = Result<RecurringDebitReceipt<ChangedOrder>, Error>>> {
         self.steps.clone().run(async move {
-            self.require_current_debit(id, &row)?;
+            self.require_current_debit(id, &row, effective)?;
             let p = self
                 .recurring_parameter::<hi::Hiddus1>(id, &row.account, "HKDDU")?
                 .parameter_sepadauereinzellastschrift_aussetzen;
@@ -442,7 +477,7 @@ impl<T: Transport> Client<T> {
         effective: Option<Date>,
     ) -> Operation<impl Future<Output = Result<RecurringDebitReceipt<()>, Error>>> {
         self.steps.clone().run(async move {
-            self.require_current_debit(id, &row)?;
+            self.require_current_debit(id, &row, effective)?;
             let p = self
                 .recurring_parameter::<hi::Hiddls1>(id, &row.account, "HKDDL")?
                 .parameter_sepadauereinzellastschrift_loeschen;
@@ -490,10 +525,11 @@ fn date_key(d: &crate::field::schema::VirtualDate) -> (u16, u8, u8) {
 }
 
 impl<T: Transport> Client<T> {
-    /// Replaces the pain document and optionally changes the FinTS execution rhythm.
+    /// Replaces the collection and optionally changes its execution schedule.
     ///
-    /// Supply the applicable state from a fresh inventory or pending-change query.
-    /// Review pending changes before amending; existing future states are not rewritten.
+    /// When changes can be queued, supply the sole state returned by
+    /// [`Self::recurring_debit_pending_changes`] for immediate amendment.
+    /// Later snapshots require separate review and prevent immediate amendment.
     pub fn amend_recurring_debit(
         &mut self,
         id: &AccountId,
@@ -503,10 +539,28 @@ impl<T: Transport> Client<T> {
         effective: Option<Date>,
     ) -> Operation<impl Future<Output = Result<RecurringDebitReceipt<ChangedOrder>, Error>>> {
         self.steps.clone().run(async move {
-            self.require_current_debit(id, &row)?;
+            self.require_current_debit(id, &row, effective)?;
             let p = self
                 .recurring_parameter::<hi::Hiddns1>(id, &row.account, "HKDDN")?
                 .parameter_sepadauereinzellastschrift_aendern;
+            if effective.is_none() {
+                match row.snapshot {
+                    Snapshot::Inventory
+                        if p.anzahl_terminierter_aenderungen > 0
+                            || self.capabilities().parameters("HIDDAS").next().is_some() =>
+                    {
+                        return Err(Error::Unsupported(
+                            "retrieve pending debit changes before amendment",
+                        ));
+                    }
+                    Snapshot::Next { has_pending: true } => {
+                        return Err(Error::Unsupported(
+                            "review pending debit changes before amendment",
+                        ));
+                    }
+                    _ => (),
+                }
+            }
             let replacement = replacement.unwrap_or(&row.document);
             if let Some(day) = effective {
                 check_window(day, p.minimale_vorlaufzeit, p.maximale_vorlaufzeit)?;
@@ -716,6 +770,8 @@ mod tests {
         jobs: &'static [&'static str],
         /// Override the mutation's confirmation data.
         reply: Option<&'static str>,
+        /// Send a future amount change on a continuation page.
+        pending: bool,
     }
 
     /// A synthetic mandate document in an advertised canonical profile.
@@ -751,7 +807,12 @@ mod tests {
                 );
             } else {
                 assert_eq!(job.seg_type(), self.jobs[n - 2]);
-                body += "HIRMS:3:2:3+0020::OK'";
+                let more = self.pending && job.seg_type() == "HKDDA" && job.de(4, 0).is_none();
+                if more {
+                    body += "HIRMS:3:2:3+0020::OK+3040::more:cursor'";
+                } else {
+                    body += "HIRMS:3:2:3+0020::OK'";
+                }
                 match job.seg_type() {
                     "HKDDE" | "HKDDU" | "HKDDN" => {
                         assert_eq!(job.de(2, 0), Some(xml.as_bytes()));
@@ -772,6 +833,12 @@ mod tests {
                         } else {
                             assert_eq!(job.de(2, 0), Some(b"ord".as_slice()));
                             "HIDDA"
+                        };
+                        let xml = if hi == "HIDDA" && self.pending && !more {
+                            assert_eq!(job.de(4, 0), Some(b"cursor".as_slice()));
+                            xml.replace("11.05", "22.10")
+                        } else {
+                            xml
                         };
                         body += &format!(
                             "{hi}:4:1:3+DE12500105170648489890:INGDDEFFXXX+{quoted}+@{}@{xml}+ord+{year}0102:M:1:2'",
@@ -839,6 +906,40 @@ mod tests {
     fn collection() -> Pain008 {
         let ns = super::super::document::SUPPORTED_DESCRIPTORS[0];
         Pain008::parse(xml(ns).into_bytes(), ns.into()).expect("fixture document")
+    }
+
+    /// Rejects unreviewed and future states before any immediate amendment.
+    #[tokio::test]
+    async fn pending_changes_on_later_pages_block_immediate_amendments() {
+        let (mut client, id, row) = listed(Peer {
+            jobs: &["HKDDB", "HKDDA", "HKDDA"],
+            pending: true,
+            ..Default::default()
+        })
+        .await;
+        let doc = collection();
+        let creditor = &doc.metadata().creditor;
+        assert!(matches!(
+            client
+                .amend_recurring_debit(&id, row, None, None, None)
+                .await,
+            Err(Error::Unsupported(_))
+        ));
+        let states = client
+            .recurring_debit_pending_changes(&id, creditor, "ord")
+            .await
+            .expect("changes");
+        assert_eq!(states.len(), 2);
+        assert_ne!(states[0].document().xml(), states[1].document().xml());
+        for state in states {
+            assert!(matches!(
+                client
+                    .amend_recurring_debit(&id, state, None, None, None)
+                    .await,
+                Err(Error::Unsupported(_))
+            ));
+        }
+        assert_eq!(client.transport.calls.load(Ordering::Relaxed), 4);
     }
 
     /// Builds a bounded interval or one skipped execution.
