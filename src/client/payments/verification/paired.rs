@@ -63,34 +63,41 @@ impl Pair {
                 _ => return false,
             }
         }
-        let mut seen = false;
-        for s in self.reply.raw() {
-            match s.seg_type() {
-                "HIRMG" | "HIRMS" | "HNSHK" | "HNSHA" => (),
-                "HITAN"
-                    if !seen
-                        && s.reference() == Some(self.tan)
-                        && s.version() == self.flow.version =>
-                {
-                    seen = true;
-                    let Ok((Process::Start, details)) = (match s.version() {
-                        6 => s.decode_as::<Hitan6>().map(|h| (h.process, h.details)),
-                        _ => s.decode_as::<Hitan7>().map(|h| (h.process, h.details)),
-                    }) else {
-                        return false;
-                    };
-                    if details.hhd_uc.is_some()
-                        || details
-                            .challenge
-                            .is_some_and(|s| s.reveal() != "nochallenge")
-                    {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
-        }
         invalidated
+            && self.reply.raw().iter().all(|s| {
+                matches!(
+                    s.seg_type(),
+                    "HIRMG" | "HIRMS" | "HNSHK" | "HNSHA" | "HITAN"
+                )
+            })
+            && (!self.reply.raw().iter().any(|s| s.seg_type() == "HITAN") || self.dummy())
+    }
+
+    /// Requires one inert process-4 response, never a live order reference.
+    fn dummy(&self) -> bool {
+        let mut replies = self.reply.raw().iter().filter(|s| s.seg_type() == "HITAN");
+        let Some(s) = replies.next() else {
+            return false;
+        };
+        if replies.next().is_some()
+            || s.reference() != Some(self.tan)
+            || s.version() != self.flow.version
+        {
+            return false;
+        }
+        let Ok((Process::Start, details)) = (match s.version() {
+            6 => s.decode_as::<Hitan6>().map(|h| (h.process, h.details)),
+            _ => s.decode_as::<Hitan7>().map(|h| (h.process, h.details)),
+        }) else {
+            return false;
+        };
+        details.hhd_uc.is_none()
+            && details
+                .order_reference
+                .is_some_and(|s| s.reveal() == "noref")
+            && details
+                .challenge
+                .is_some_and(|s| s.reveal() == "nochallenge")
     }
 
     /// Removes only the expected companion and its own status codes.

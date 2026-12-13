@@ -480,6 +480,7 @@ async fn verified_payment() {
         REVIEW.replace(":2:5+3945", ":2:4+3945"),
         REVIEW.replace("3945::Invalidated", "3945::Invalidated+0020::Conflicting"),
         REVIEW.replace("3090::Review", "3090::Review+3091::Unneeded"),
+        format!("{REVIEW}HITAN:6:7:5+4++ref+nochallenge'"),
     ] {
         let mut client = ready(invalid, "");
         let id = *client.accounts().next().expect("account").0;
