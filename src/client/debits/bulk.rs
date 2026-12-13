@@ -210,7 +210,7 @@ impl DebitBatchFilter {
 }
 
 /// Returns the bank's confirmation, including date changes and other warnings.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DebitBatchConfirmation {
     /// Optional identifier for the scheduled order.
     pub order_id: Option<String>,

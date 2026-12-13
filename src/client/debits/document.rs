@@ -45,7 +45,7 @@ pub enum Sequence {
 }
 
 /// Independently asserted metadata for an externally validated document.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Pain008Metadata {
     /// Exact FinTS descriptor, also the XML root namespace in this profile.
     pub descriptor: String,
@@ -80,7 +80,7 @@ pub enum DocumentError {
 }
 
 /// Mandate and debtor identified by one direct-debit transaction.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Mandate {
     /// Mandate reference assigned by the creditor.
     pub id: String,
@@ -486,6 +486,29 @@ mod tests {
                 Pain008::parse(xml.into_bytes(), SUPPORTED_DESCRIPTORS[0].into()).is_err(),
                 "accepted {new}"
             );
+        }
+    }
+
+    /// Checks redaction even for caller-supplied attestation data.
+    #[test]
+    fn debug_omits_financial_data() {
+        let doc =
+            Pain008::from_validated_document(collection().into_bytes(), SUPPORTED_DESCRIPTORS[0])
+                .expect("profile");
+        let mut meta = doc.metadata().clone();
+        meta.descriptor = "untrusted".into();
+        let output = format!("{doc:?} {meta:?} {:?}", doc.mandates());
+        for secret in [
+            "untrusted",
+            "DE12",
+            "INGDDEFF",
+            "221",
+            "Example",
+            "A1",
+            "RENT",
+            "2025",
+        ] {
+            assert!(!output.contains(secret));
         }
     }
 }

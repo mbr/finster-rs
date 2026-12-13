@@ -20,6 +20,22 @@ pub mod objections;
 pub mod recurring;
 pub mod single;
 
+/// Keeps account, mandate and receipt data out of diagnostic output.
+macro_rules! redacted_debug {
+    ($module:ident::$type:ident $(<$param:ident>)?) => {
+        impl $(<$param>)? std::fmt::Debug for $module::$type $(<$param>)? {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($type)).finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+redacted_debug!(document::Pain008Metadata);
+redacted_debug!(document::Mandate);
+redacted_debug!(bulk::DebitBatchConfirmation);
+redacted_debug!(recurring::RecurringDebitReceipt<R>);
+
 impl<T: Transport> Client<T> {
     /// Completes the authenticated account's IBAN with a known BIC.
     fn debit_account(

@@ -26,7 +26,6 @@ use crate::{
 };
 
 /// Bank confirmation together with the referenced status and corrections.
-#[derive(Debug)]
 pub struct RecurringDebitReceipt<R> {
     /// Typed identification returned for the requested operation.
     pub confirmation: R,
