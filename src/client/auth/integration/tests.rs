@@ -478,6 +478,24 @@ async fn status_is_polled_only_when_the_caller_advances() {
     }
 }
 
+/// Caller time satisfies the minimum wait on both the first and next query.
+#[tokio::test]
+async fn approval_wait_overlaps_each_poll_delay() {
+    let mut client = ready(Some("1:1::N"), Duration::from_millis(2600));
+    let Step::ConfirmOnDevice(first) = payment(&mut client).start().await.expect("order") else {
+        panic!("expected app challenge");
+    };
+    let start = tokio::time::Instant::now();
+    tokio::time::sleep(Duration::from_millis(650)).await;
+    let Step::ConfirmOnDevice(next) = first.poll().await.expect("first poll") else {
+        panic!("expected pending approval");
+    };
+    assert!(start.elapsed() >= Duration::from_millis(990));
+    tokio::time::sleep(Duration::from_millis(1050)).await;
+    assert!(matches!(next.poll().await, Ok(Step::Complete(_))));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 3);
+}
+
 /// Both caller time and the bank's minimum delay count against the same budget.
 #[tokio::test]
 async fn expired_approvals_do_not_send_a_status_query() {

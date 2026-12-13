@@ -7,6 +7,7 @@ mod tests;
 use std::time::Duration;
 
 use sec::Secret;
+use tokio::time::Instant;
 
 use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged, reply::Reply};
 use crate::{
@@ -266,7 +267,6 @@ impl<T: Transport> Client<T> {
         function: &str,
         order: u16,
     ) -> Result<(AuthFlow, u16, Responses), Error> {
-        let delay = pending.delay();
         let cancellation = !pending.corrections().is_empty();
         let challenge = if cancellation {
             pending.details.challenge.take()
@@ -275,9 +275,6 @@ impl<T: Transport> Client<T> {
         };
         let mut next = MessageBuilder::new();
         let (resumed, n, credential) = pending.resume(&mut next, tan)?;
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
-        }
         let reply = self
             .send(
                 next,
@@ -337,7 +334,7 @@ impl<T: Transport> Client<T> {
         mut reply: Responses,
     ) -> Result<ResponseSegments, Error> {
         let function = self.auth.function();
-        let started = tokio::time::Instant::now();
+        let started = Instant::now();
         loop {
             let continuation = flow.reference.as_ref().map(|_| hktan);
             match flow.receive_job(reply.raw(), order, hktan, Some(job))? {
@@ -362,14 +359,21 @@ impl<T: Transport> Client<T> {
                         .into());
                     }
                     let limit = self.auth.poll_timeout.filter(|_| pending.decoupled());
+                    let not_before = Instant::now() + pending.delay();
                     let (pending, tan) = self.steps.ask(pending).await?;
+                    let deadline = limit.and_then(|limit| started.checked_add(limit));
+                    if deadline.is_some_and(|end| not_before >= end) {
+                        return Err(AuthError::PollTimeout.into());
+                    }
+                    if Instant::now() < not_before {
+                        tokio::time::sleep_until(not_before).await;
+                    }
                     let next = self.continue_order(pending, tan, &function, order);
-                    (flow, hktan, reply) = if let Some(limit) = limit {
-                        let remaining = limit
-                            .checked_sub(started.elapsed())
-                            .filter(|d| !d.is_zero())
-                            .ok_or(AuthError::PollTimeout)?;
-                        tokio::time::timeout(remaining, next)
+                    (flow, hktan, reply) = if let Some(end) = deadline {
+                        if Instant::now() >= end {
+                            return Err(AuthError::PollTimeout.into());
+                        }
+                        tokio::time::timeout_at(end, next)
                             .await
                             .map_err(|_| AuthError::PollTimeout)??
                     } else {
