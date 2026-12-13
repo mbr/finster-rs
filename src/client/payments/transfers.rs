@@ -19,7 +19,7 @@ use crate::{
         catalog::sepa::Order,
         schema::{codes::SepaCancellation, layouts::KontoverbindungInternationalV1 as Kti},
     },
-    segments::{hi, hk},
+    segments::{SegmentPayload, hi, hk},
     transport::Transport,
 };
 
@@ -102,6 +102,32 @@ fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Op
         }
     }
     Ok(executed)
+}
+
+/// Requires one explicit acceptance and distinguishes execution from receipt.
+pub(in crate::client) fn accepted(r: &ResponseSegments, notices: &[&str]) -> Result<bool, Error> {
+    disposition(r, |code| notices.contains(&code))?.ok_or_else(|| unconfirmed(&r.codes))
+}
+
+/// Requires the entire data reply to be one confirmation of the expected layout.
+pub(in crate::client) fn single_confirmation<P: SegmentPayload>(
+    r: &ResponseSegments,
+) -> Result<P, Error> {
+    let [segment] = r.data.as_slice() else {
+        return Err(unconfirmed(&r.codes));
+    };
+    segment.decode_as().map_err(|_| unconfirmed(&r.codes))
+}
+
+/// A deletion returns only feedback, never business data.
+pub(in crate::client) fn deletion_disposition(
+    r: &ResponseSegments,
+    notices: &[&str],
+) -> Result<bool, Error> {
+    if !r.data.is_empty() {
+        return Err(unconfirmed(&r.codes));
+    }
+    accepted(r, notices)
 }
 
 /// A reassignment must include the old ID; otherwise the current ID must match.

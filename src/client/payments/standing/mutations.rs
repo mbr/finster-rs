@@ -13,17 +13,24 @@ use crate::{
         Client, Error,
         capabilities::AccountId,
         operation::Operation,
-        payments::{transfers::document::TransferDocument, verification::guard},
+        payments::{
+            transfers::{
+                accepted, checked_change, deletion_disposition, document::TransferDocument,
+                single_confirmation,
+            },
+            verification::guard,
+        },
     },
-    dialog::request::ResponseSegments,
+    dialog::request::{ResponseCode, ResponseSegments},
     field::{
         business::transactions::ChangedOrder,
         schema::{
+            VirtualDate,
             codes::ScheduleUnit,
             layouts::{AussetzungV3, DauerauftragdetailsV3},
         },
     },
-    segments::{SegmentPayload, hi, hk},
+    segments::{hi, hk},
     transport::Transport,
 };
 
@@ -51,57 +58,22 @@ pub struct Confirmation {
     pub executed: bool,
     /// Identifier valid after the request, if assigned.
     pub order_id: Option<String>,
+    /// Original feedback, including any bank corrections to the schedule.
+    pub feedback: Vec<ResponseCode>,
 }
 
-/// Requires an unambiguous affirmative disposition for this exact request.
-fn accepted(r: &ResponseSegments) -> Result<bool, Error> {
-    let mut executed = None;
-    for c in &r.codes {
-        let v = match c.message.code() {
-            "0010" => false,
-            "0020" => true,
-            _ => {
-                return Err(Error::Protocol(
-                    "unrecognized standing order disposition; reconcile before retry",
-                ));
-            }
-        };
-        if executed.replace(v).is_some_and(|p| p != v) {
-            return Err(Error::Protocol(
-                "conflicting standing order disposition; reconcile before retry",
-            ));
-        }
-    }
-    executed.ok_or(Error::Protocol(
-        "missing standing order disposition; reconcile before retry",
-    ))
-}
-
-/// Requires the single confirmation segment defined for this mutation.
-fn single<P: SegmentPayload>(r: &ResponseSegments) -> Result<P, Error> {
-    let [seg] = r.data.as_slice() else {
-        return Err(Error::Protocol(
-            "invalid standing order acknowledgment; reconcile before retry",
-        ));
-    };
-    seg.decode_as().map_err(Error::Decode)
-}
-
-/// Checks that a prior identifier, if reported, belongs to the changed order.
+/// Correlates the bank's new standing order identity with the original.
 fn changed(r: &ResponseSegments, order: ChangedOrder, id: &str) -> Result<Confirmation, Error> {
-    if order
-        .previous_order_id
-        .as_deref()
-        .is_some_and(|old| old != id)
-    {
-        return Err(Error::Protocol(
-            "unexpected prior standing order ID; reconcile before retry",
-        ));
-    }
     Ok(Confirmation {
-        executed: accepted(r)?,
-        order_id: Some(order.order_id),
+        executed: accepted(r, &[])?,
+        order_id: Some(checked_change(order, Some(id), &r.codes)?.order_id),
+        feedback: r.codes.clone(),
     })
+}
+
+/// Compares bank dates without normalizing virtual month ends.
+fn date_key(d: &VirtualDate) -> (u16, u8, u8) {
+    (d.year, d.month, d.day)
 }
 
 /// Verifies an end date on an ordinary weekly or monthly recurrence.
@@ -195,8 +167,11 @@ impl<T: Transport> Client<T> {
                 })
                 .await?;
             Ok(Confirmation {
-                executed: accepted(&r)?,
-                order_id: single::<hi::Hicde1>(&r)?.auftragsidentifikation,
+                executed: self.confirm_mutation(accepted(&r, &["3030"]))?,
+                order_id: self
+                    .confirm_mutation(single_confirmation::<hi::Hicde1>(&r))?
+                    .auftragsidentifikation,
+                feedback: r.codes,
             })
         })
     }
@@ -226,12 +201,12 @@ impl<T: Transport> Client<T> {
                 return Err(Error::Protocol("end date outside supported recurrence"));
             }
             let revised = end.map(virtual_date).transpose()?;
-            if revised.as_ref().map(|d| (d.year, d.month, d.day))
+            if revised.as_ref().map(date_key)
                 == order
                     .schedule
                     .letztmals_ausfuehren_am
                     .as_ref()
-                    .map(|d| (d.year, d.month, d.day))
+                    .map(date_key)
             {
                 return Err(Error::Protocol("standing order end date unchanged"));
             }
@@ -246,7 +221,9 @@ impl<T: Transport> Client<T> {
                     dauerauftragdetails: Some(order.schedule),
                 })
                 .await?;
-            changed(&r, single::<hi::Hicdn1>(&r)?.0, id)
+            self.confirm_mutation(
+                single_confirmation::<hi::Hicdn1>(&r).and_then(|row| changed(&r, row.0, id)),
+            )
         })
     }
 
@@ -287,7 +264,9 @@ impl<T: Transport> Client<T> {
                     },
                 })
                 .await?;
-            changed(&r, single::<hi::Hicdu1>(&r)?.0, id)
+            self.confirm_mutation(
+                single_confirmation::<hi::Hicdu1>(&r).and_then(|row| changed(&r, row.0, id)),
+            )
         })
     }
 
@@ -308,14 +287,10 @@ impl<T: Transport> Client<T> {
             let r = self
                 .exchange(deletion(order, p.requires_order_data)?)
                 .await?;
-            if !r.data.is_empty() {
-                return Err(Error::Protocol(
-                    "unexpected standing order cancellation data; reconcile before retry",
-                ));
-            }
             Ok(Confirmation {
-                executed: accepted(&r)?,
+                executed: self.confirm_mutation(deletion_disposition(&r, &[]))?,
                 order_id: Some(id.to_owned()),
+                feedback: r.codes,
             })
         })
     }

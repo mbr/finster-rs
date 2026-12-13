@@ -1,9 +1,9 @@
 //! Standing order mutation wire and acknowledgment fixtures.
 
-use super::{accepted, deletion};
+use super::{accepted, changed, deletion};
 use crate::{
     dialog::request::{ResponseCode, ResponseSegments},
-    segments::hi::Hicdb1,
+    segments::hi::{Hicdb1, Hicdn1, Hicdu1},
     serde::ser::to_body,
     wire::parse_message,
 };
@@ -31,8 +31,28 @@ fn acceptance_is_not_execution_or_partial_success() {
         data: vec![],
         codes: vec![ResponseCode::new("0010".into(), "accepted".into())],
     };
-    assert!(!accepted(&r).expect("accepted"));
-    r.codes
-        .push(ResponseCode::new("3001".into(), "incomplete".into()));
-    assert!(accepted(&r).is_err());
+    assert!(!accepted(&r, &[]).expect("accepted"));
+    for extra in ["3001", "0010", "0020"] {
+        r.codes.push(ResponseCode::new(extra.into(), String::new()));
+        assert!(accepted(&r, &[]).is_err());
+        r.codes.pop();
+    }
+}
+
+/// A change or suspension must identify the order being replaced.
+#[test]
+fn reassignment_requires_the_original_order_id() {
+    for (fields, valid) in [("A", true), ("B+A", true), ("B+C", false), ("B", false)] {
+        let wire = format!("HICDN:4:1:3+{fields}'HICDU:5:1:3+{fields}'");
+        let rows = parse_message(wire.as_bytes()).expect("acknowledgments");
+        for order in [
+            rows[0].decode_as::<Hicdn1>().expect("amend").0,
+            rows[1].decode_as::<Hicdu1>().expect("suspend").0,
+        ] {
+            let mut r = ResponseSegments::new();
+            r.codes
+                .push(ResponseCode::new("0020".into(), "done".into()));
+            assert_eq!(changed(&r, order, "A").is_ok(), valid);
+        }
+    }
 }
