@@ -11,20 +11,28 @@ endpoint = "https://bank.example/fints"
 bank_code = "12345678"
 user_id = "your-login"
 pin = "your-pin"
-# (TKTK explain why tan_medium)
-# tan_medium = "exact registered device name"
-# (TKTK explain why system id and how)
+
+# Finster automatically selects a TAN device when the choice is unambiguous.
+# Otherwise, set this to the device's exact name as registered with your bank.
+# tan_medium = "My phone"
+
+# FinTS requires a bank-issued system ID for PIN/TAN logins.
+# Save this file, run `finster personal.toml sync` once, then replace
+# the commented-out line below with the line it prints.
 # system_id = "..."
 ```
 
-Run `finster personal.toml sync` once. Paste the `system_id = "..."` it prints into `personal.toml`. Then run:
+Once your config is in place, you can retrieve data or send money:
 
 ```sh
+# List accounts and their booked balances.
 finster personal.toml accounts
+
+# Export booked transactions as the bank's original camt.052 XML files.
 finster personal.toml transactions export ./exports
 ```
 
-The CLI never prompts. If your bank requests app approval, verify the request in your banking app. Banks that require a typed TAN or manual status check need an interactive client.
+The CLI never prompts. If your bank requests approval, check the details in your banking app before approving. Banks that require a typed TAN or a manual status check need an interactive client.
 
 ## SEPA transfers
 
