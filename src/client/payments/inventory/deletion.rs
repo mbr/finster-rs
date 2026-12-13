@@ -2,10 +2,9 @@
 
 use super::{
     AccountId, Client, Error, Kti, PreparedTransfer, ResponseCode, ResponseSegments,
-    ScheduledBatch, ScheduledDetails, ScheduledTransfer, SepaCancellation, Transport, has_code, hi,
-    hk,
+    ScheduledBatch, ScheduledDetails, ScheduledTransfer, SepaCancellation, Transport, hi, hk,
 };
-use crate::client::operation::Operation;
+use crate::client::{operation::Operation, payments::transfers::deletion_disposition};
 
 /// Validates the current permission without re-querying an account after a mutation.
 fn deletion_account<T: Transport>(
@@ -40,18 +39,7 @@ fn prepared_deletion(account: Kti, row: &hi::Hicvb1, full: bool) -> hk::Hkcvl1 {
 
 /// Keeps the acceptance code so receipt is not mistaken for completed deletion.
 fn deletion_feedback(response: ResponseSegments) -> Result<Vec<ResponseCode>, Error> {
-    let unexpected = response
-        .codes
-        .iter()
-        .any(|c| !matches!(c.message.code(), "0010" | "0020" | "3020"));
-    if unexpected
-        || !response.data.is_empty()
-        || !(has_code(&response, "0010") || has_code(&response, "0020"))
-    {
-        return Err(Error::Protocol(
-            "missing or ambiguous payment deletion receipt; do not retry",
-        ));
-    }
+    deletion_disposition(&response, &["3020"])?;
     Ok(response.codes)
 }
 
@@ -115,7 +103,7 @@ impl<T: Transport> Client<T> {
                 .inventory_parameter::<hi::Hicvls1>()?
                 .senden_der_auftragsdaten_erforderlich;
             let response = self.exchange(prepared_deletion(account, r, full)).await?;
-            deletion_feedback(response)
+            self.confirm_mutation(deletion_feedback(response))
         })
     }
 
@@ -143,7 +131,7 @@ impl<T: Transport> Client<T> {
                     auftragsidentifikation: id.to_owned(),
                 })
                 .await?;
-            deletion_feedback(response)
+            self.confirm_mutation(deletion_feedback(response))
         })
     }
 
@@ -172,7 +160,7 @@ impl<T: Transport> Client<T> {
                     summe_der_betraege: Some(r.summe_der_betraege),
                 })
                 .await?;
-            deletion_feedback(response)
+            self.confirm_mutation(deletion_feedback(response))
         })
     }
 }
@@ -215,14 +203,24 @@ mod tests {
         }
     }
 
-    /// A positive code alongside a partial execution is not a deletion confirmation.
+    /// A deletion needs exactly one disposition and no returned data.
     #[test]
-    fn partial_feedback_never_confirms_deletion() {
+    fn ambiguous_feedback_never_confirms_deletion() {
+        for extra in ["3000", "0010", "0020"] {
+            let response = super::ResponseSegments {
+                data: Vec::new(),
+                codes: ["0020", extra]
+                    .map(|code| super::ResponseCode::new(code.into(), String::new()))
+                    .to_vec(),
+            };
+            assert!(matches!(
+                super::deletion_feedback(response),
+                Err(Error::Unconfirmed { .. })
+            ));
+        }
         let response = super::ResponseSegments {
-            data: Vec::new(),
-            codes: ["0020", "3000"]
-                .map(|code| super::ResponseCode::new(code.into(), String::new()))
-                .to_vec(),
+            data: parse_message(b"HICSE:4:1:3+ord'").expect("unexpected data"),
+            codes: vec![super::ResponseCode::new("0020".into(), String::new())],
         };
         assert!(super::deletion_feedback(response).is_err());
     }
