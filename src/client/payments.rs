@@ -53,24 +53,8 @@ impl<T: Transport> Client<T> {
         &mut self,
         id: &AccountId,
     ) -> Result<KontoverbindungInternationalV1, Error> {
-        let entry = self
-            .discover_account_identifiers(id)
-            .await?
-            .ok_or(Error::Unsupported(
-                "HKSPA not listed for the selected account",
-            ))?;
-        if !entry.kontoverwendung_sepa {
-            return Err(Error::Unsupported(
-                "missing international account identifiers",
-            ));
-        }
-        Ok(KontoverbindungInternationalV1 {
-            iban: entry.iban,
-            bic: entry.bic,
-            konto_depotnummer: None,
-            unterkontomerkmal: None,
-            kreditinstitutskennung: None,
-        })
+        // Formals F.3.4: banks providing a complete UPD pair can remove HKSPA.
+        self.resolve_identifiers(id, false).await
     }
 }
 

@@ -511,7 +511,7 @@ impl<T: Transport> Client<T> {
     }
 
     /// Uses the UPD pair (Formals E.3.1), otherwise consults authorized HKSPA.
-    async fn resolve_identifiers(
+    pub(in crate::client) async fn resolve_identifiers(
         &mut self,
         id: &AccountId,
         include_national: bool,
