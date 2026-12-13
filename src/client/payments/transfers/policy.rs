@@ -6,7 +6,7 @@ use crate::{client::Error, segments::hi, wire::ParsedSegment};
 /// Transfer constraints from the selected version of one BPD declaration.
 #[derive(Default)]
 pub(super) struct Policy {
-    /// Number of individual transfer instructions allowed.
+    /// Number of transfer instructions allowed, or zero for an unlimited batch.
     max: u64,
     /// Calendar-day notice window for a scheduled transfer.
     days: Option<(u64, u64)>,
@@ -140,7 +140,7 @@ impl Policy {
                 "individual booking request in batch document",
             ));
         }
-        if s.count > self.max {
+        if self.max != 0 && s.count > self.max {
             return Err(Error::Unsupported("transfer count exceeds bank limit"));
         }
         if let Some(allowed) = &self.purpose

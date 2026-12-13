@@ -74,6 +74,27 @@ fn requires_one_complete_payment_group_in_the_declared_format() {
     assert!(TransferDocument::new(other, XML.as_bytes()).is_err());
 }
 
+/// Zero means unlimited, not a prohibition on scheduled batches.
+#[test]
+fn scheduled_batch_limits_distinguish_zero_and_one() {
+    let execution_date = crate::client::banking_now()
+        .expect("bank clock")
+        .date()
+        .checked_add(jiff::Span::new().days(7))
+        .expect("scheduled date");
+    let xml = XML.replace("1999-01-01", &execution_date.to_string());
+    let summary = TransferDocument::new(FORMAT, xml.as_bytes())
+        .expect("batch")
+        .inspect("DE123", Some("TESTBIC1"))
+        .expect("matching debtor");
+    for (max, allowed) in [(0, true), (1, false), (2, true)] {
+        let wire = format!("HICMES:4:1:3+1+1+1+1:30:{max}:N:N'");
+        let segments = parse_message(wire.as_bytes()).expect("bank parameter");
+        let policy = Policy::decode("HKCME", 1, &segments[0]).expect("batch constraints");
+        assert_eq!(policy.check("HKCME", &summary).is_ok(), allowed);
+    }
+}
+
 /// Never treats continuation, explicit failure, or another version as success.
 #[test]
 fn confirms_only_correlated_versioned_instant_status() {
