@@ -1,4 +1,6 @@
-//! Exports booked period reports without converting their bank-supplied bytes.
+//! Exports booked period reports as original XML or hledger journals.
+
+mod journal;
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -8,7 +10,11 @@ use std::{
     path::Path,
 };
 
-use buchfink::camt::raw::{self, Namespace};
+use buchfink::camt::{
+    self,
+    raw::{self, Namespace},
+};
+use clap::ValueEnum;
 use finster::{
     client::{
         Client, Error,
@@ -20,8 +26,17 @@ use finster::{
     transport::https::HttpsTransport,
 };
 
+/// Representation of booked account history.
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Format {
+    /// Original camt.052 XML reports.
+    Camt,
+    /// One journal per account using equity:unclassified (camt.052.001.08 only).
+    Hledger,
+}
+
 /// Selects an advertised account-report namespace for a permitted period order.
-fn descriptor(caps: &Capabilities, id: &AccountId) -> Result<String, Error> {
+fn descriptor(caps: &Capabilities, id: &AccountId, format: Format) -> Result<String, Error> {
     let version = caps.negotiate(id, "HKCAZ", "HICAZS", &[1])?;
     if caps.tan_required("HKCAZ")?.is_none() {
         return Err(Error::Unsupported("no PIN/TAN rule for HKCAZ"));
@@ -30,13 +45,18 @@ fn descriptor(caps: &Capabilities, id: &AccountId) -> Result<String, Error> {
         .parameter("HICAZS", version)
         .ok_or(Error::Unsupported("missing HKCAZ parameters"))?
         .decode_as::<Hicazs1>()?;
-    params
-        .0
-        .formats
-        .into_iter()
-        .filter(|s| matches!(s.parse(), Ok(Namespace::Report(_))))
-        .max()
-        .ok_or(Error::Unsupported("no camt.052 schema advertised"))
+    let mut formats = params.0.formats.into_iter();
+    match format {
+        Format::Camt => formats
+            .filter(|s| matches!(s.parse(), Ok(Namespace::Report(_))))
+            .max()
+            .ok_or(Error::Unsupported("no camt.052 schema advertised")),
+        Format::Hledger => formats
+            .find(|s| s == camt::NAMESPACE)
+            .ok_or(Error::Unsupported(
+                "hledger export requires camt.052.001.08",
+            )),
+    }
 }
 
 /// Creates missing directories privately and rejects unsafe destinations.
@@ -120,13 +140,14 @@ fn booked_documents(
 pub(super) async fn run(
     client: &mut Client<HttpsTransport>,
     directory: &Path,
+    format: Format,
 ) -> Result<(), Box<dyn std::error::Error>> {
     prepare(directory).map_err(|e| format!("export directory {}: {e}", directory.display()))?;
     let caps = client.capabilities().clone();
     let mut eligible = false;
     for (index, (id, details)) in caps.accounts().enumerate() {
         let account = index + 1;
-        let schema = match descriptor(&caps, id) {
+        let schema = match descriptor(&caps, id, format) {
             Ok(s) => s,
             Err(
                 e @ (Error::Unsupported(_)
@@ -150,14 +171,27 @@ pub(super) async fn run(
         .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
         let docs = booked_documents(pages, &schema, details.iban.clone())
             .map_err(|e| format!("account {account}: {e}"))?;
-        for (i, bytes) in docs.iter().enumerate() {
-            let path = directory.join(format!("account-{account}-report-{}.xml", i + 1));
-            save(&path, bytes).map_err(|e| format!("cannot export {}: {e}", path.display()))?;
+        let write = |name: String, bytes: &[u8]| {
+            let path = directory.join(name);
+            save(&path, bytes).map_err(|e| format!("cannot export {}: {e}", path.display()))
+        };
+        match format {
+            Format::Camt => {
+                for (i, bytes) in docs.iter().enumerate() {
+                    write(format!("account-{account}-report-{}.xml", i + 1), bytes)?;
+                }
+                println!(
+                    "Account {account}: exported {} booked camt.052 reports.",
+                    docs.len()
+                );
+            }
+            Format::Hledger => {
+                let (bytes, count) =
+                    journal::render(docs).map_err(|e| format!("account {account}: {e}"))?;
+                write(format!("account-{account}.journal"), &bytes)?;
+                println!("Account {account}: exported {count} booked transactions.");
+            }
         }
-        println!(
-            "Account {account}: exported {} booked camt.052 reports.",
-            docs.len()
-        );
     }
     if !eligible {
         return Err(
@@ -181,27 +215,45 @@ mod tests {
         segments::hi::Hicaz1,
     };
 
-    use super::{booked_documents, descriptor};
+    use super::{Format, booked_documents, descriptor};
     #[cfg(unix)]
     use super::{prepare, save};
 
     /// Requires account permission and an advertised account-report schema.
     #[test]
     fn negotiates_only_booked_camt_period_orders() {
-        for (job, family, ok) in [
-            ("HKCAZ", "052", true),
-            ("HKCAN", "052", false),
-            ("HKCAZ", "053", false),
+        let report = buchfink::camt::NAMESPACE;
+        let newer = report.replace(".08", ".09");
+        let statement = report.replace(".052.", ".053.");
+        for (job, offered, raw, journal) in [
+            (
+                "HKCAZ",
+                vec![report, &newer],
+                Some(newer.as_str()),
+                Some(report),
+            ),
+            ("HKCAZ", vec![&newer], Some(newer.as_str()), None),
+            ("HKCAN", vec![report], None, None),
+            ("HKCAZ", vec![&statement], None, None),
         ] {
+            let formats = offered
+                .iter()
+                .map(|s| s.replace(':', "?:"))
+                .collect::<Vec<_>>()
+                .join(":");
             let wire = format!(
-                "HIUPA:2:4:4+12345+4+0'HIUPD:3:6:4+1234567::280:10020030++12345+1+EUR+Holder++Giro++{job}:1'HICAZS:4:1:4+1+1+1+90:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.{family}.001.08'HIPINS:6:1:4+1+1+0+:::::HKCAZ:N'"
+                "HIUPA:2:4:4+12345+4+0'HIUPD:3:6:4+1234567::280:10020030++12345+1+EUR+Holder++Giro++{job}:1'HICAZS:4:1:4+1+1+1+90:N:N:{formats}'HIPINS:6:1:4+1+1+0+:::::HKCAZ:N'"
             );
             let caps = Capabilities::from_init(
                 &parse_message(wire.as_bytes()).expect("synthetic parameters"),
             )
             .expect("capabilities");
             let id = caps.accounts().next().expect("one account").0;
-            assert_eq!(descriptor(&caps, id).is_ok(), ok);
+            assert_eq!(descriptor(&caps, id, Format::Camt).ok().as_deref(), raw);
+            assert_eq!(
+                descriptor(&caps, id, Format::Hledger).ok().as_deref(),
+                journal
+            );
         }
     }
 

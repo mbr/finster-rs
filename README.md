@@ -28,7 +28,7 @@ Once your config is in place, you can retrieve data or send money:
 # List accounts and their booked balances.
 finster personal.toml accounts
 
-# Export booked transactions as the bank's original camt.052 XML files.
+# Export booked transactions as original camt.052 XML or add --format hledger.
 finster personal.toml transactions export ./exports
 
 # Preview a SEPA transfer locally. Add --send to submit it.

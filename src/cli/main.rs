@@ -50,10 +50,13 @@ enum Command {
 /// Transaction history operations.
 #[derive(Subcommand)]
 enum Transactions {
-    /// Write all available booked camt.052 XML reports, without conversion.
-    #[command(override_usage = "finster <CONFIG> transactions export <DIRECTORY>")]
+    /// Export all available booked transactions without overwriting files.
+    #[command(override_usage = "finster <CONFIG> transactions export [OPTIONS] <DIRECTORY>")]
     Export {
-        /// Destination directory for private XML files.
+        /// Output format.
+        #[arg(long, value_enum, default_value = "camt")]
+        format: export::Format,
+        /// Destination directory for private files.
         directory: PathBuf,
     },
 }
@@ -68,9 +71,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             accounts::run(&mut client).await?;
             client
         }
-        Command::Transactions(Transactions::Export { directory }) => {
+        Command::Transactions(Transactions::Export { directory, format }) => {
             let mut client = session::connect(&cli.config).await?;
-            export::run(&mut client, &directory).await?;
+            export::run(&mut client, &directory, format).await?;
             client
         }
     };
@@ -94,7 +97,7 @@ async fn main() -> ExitCode {
 mod tests {
     use clap::Parser;
 
-    use super::{Cli, Command, Transactions};
+    use super::{Cli, Command, Transactions, export::Format};
 
     /// Requires positional paths and never substitutes implicit destinations.
     #[test]
@@ -114,8 +117,27 @@ mod tests {
         let cli = Cli::try_parse_from(["finster", "bank.toml", "transactions", "export", "out"])
             .expect("export invocation");
         assert_eq!(cli.config.to_str(), Some("bank.toml"));
-        assert!(
-            matches!(cli.command, Command::Transactions(Transactions::Export { directory }) if directory.to_str() == Some("out"))
-        );
+        let Command::Transactions(Transactions::Export { directory, format }) = cli.command else {
+            panic!("expected a transaction export");
+        };
+        assert_eq!(directory.to_str(), Some("out"));
+        assert!(matches!(format, Format::Camt));
+        let cli = Cli::try_parse_from([
+            "finster",
+            "bank.toml",
+            "transactions",
+            "export",
+            "--format",
+            "hledger",
+            "out",
+        ])
+        .expect("journal invocation");
+        assert!(matches!(
+            cli.command,
+            Command::Transactions(Transactions::Export {
+                format: Format::Hledger,
+                ..
+            })
+        ));
     }
 }
