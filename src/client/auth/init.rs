@@ -48,7 +48,8 @@ fn discovery_closed(
         for entry in entries {
             match entry.message.code() {
                 "0010" | "0020" => acknowledged = true,
-                "3050" | "0940" | "1040" | "1041"
+                "3050" if seg.reference() == Some(settings_reference) => (),
+                "0940" | "1040" | "1041"
                     if seg.reference().is_none_or(|r| r == settings_reference) => {}
                 "3060" | "3075" if seg.reference().is_none() => (),
                 "3920" if seg.reference() == Some(settings_reference) => (),

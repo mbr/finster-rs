@@ -147,6 +147,30 @@ fn exemption_needs_code_and_fillers() {
     assert!(check_unchallenged(&body("HIRMG:5:2+3957::Push'")).is_err());
 }
 
+/// An HKVVB update is not a warning about the identification or a payment.
+#[test]
+fn accepts_parameter_refresh_only_for_settings_with_replacement_data() {
+    let wire = concat!(
+        "HIRMG:2:2+0010::OK+3076::Exempt'HIRMS:3:2:4+3050::Parameters follow'",
+        "HITAN:4:7:5+4++noref+nochallenge'HIUPA:5:4:4+user+4+0'"
+    );
+    assert!(matches!(
+        flow(TAN).receive_login(&body(wire), 5),
+        Ok(AuthOutcome::Complete)
+    ));
+    for wrong in [
+        wire.replace("3:2:4", "3:2:3"),
+        wire.replace("HIUPA", "HIUPD"),
+    ] {
+        assert!(flow(TAN).receive_login(&body(&wrong), 5).is_err());
+    }
+    assert!(
+        flow(TAN)
+            .receive_job(&body(wire), 4, 5, Some("HKCCS"))
+            .is_err()
+    );
+}
+
 /// A correction is not authorization and cannot initiate a TAN continuation.
 #[test]
 fn correction_is_limited_to_exempt_login_with_replaced_upd() {

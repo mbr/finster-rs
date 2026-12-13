@@ -279,6 +279,7 @@ impl Reply {
         let (process, details) = Self::hitan(segments, version, hktan)?;
         let mut codes = Codes::default();
         let mut warning_summary = false;
+        let mut refreshed = false;
         let mut conflicting = false;
         let mut status_advice = false;
         for s in segments {
@@ -330,6 +331,16 @@ impl Reply {
                     30 => codes.required = true,
                     1050 if s.reference() == Some(4) => codes.upd_replaced = true,
                     3020 if s.reference() == Some(4) => codes.parameter_correction = true,
+                    // Formals C.4: HKVVB can announce replacement BPD or UPD.
+                    3050 if job.is_none()
+                        && s.reference() == Some(4)
+                        && segments.iter().any(|seg| {
+                            seg.reference() == Some(4)
+                                && matches!(seg.seg_type(), "HIBPA" | "HIUPA")
+                        }) =>
+                    {
+                        refreshed = true
+                    }
                     3060 if s.reference().is_none() => warning_summary = true,
                     3076 => codes.exempt = true,
                     3955 => codes.decoupled = true,
@@ -359,7 +370,8 @@ impl Reply {
                 return Err(AuthError::Unexpected("ambiguous cancellation challenge"));
             }
         } else if warning_summary
-            && !(codes.exempt
+            && !(refreshed
+                || codes.exempt
                 || codes.decoupled
                 || codes.pending
                 || codes.terminal.is_some()

@@ -246,10 +246,13 @@ impl<T: Transport> Client<T> {
                 &[3, settings_reference, n],
             )
             .await?;
-        if reply.feedback().any(|(_, c)| {
+        if reply.feedback().any(|(reference, c)| {
+            if c.message.code() == "3050" {
+                return reference != Some(settings_reference);
+            }
             !matches!(
                 c.message.code(),
-                "0010" | "0020" | "0940" | "1040" | "3050" | "3060" | "3076" | "3920"
+                "0010" | "0020" | "0940" | "1040" | "3060" | "3076" | "3920"
             )
         }) || !inventory_init_segments(reply.raw(), settings_reference)
         {
