@@ -118,15 +118,12 @@ impl Reply {
         flow: &super::AuthFlow,
         order: u16,
         hktan: u16,
-        challenge: Option<&str>,
     ) -> Result<(), AuthError> {
         let (process, details) = Self::hitan(segments, flow.version, hktan)?;
-        let echo = details.challenge.as_ref().map(|s| s.reveal().as_str());
         if process != Process::Submit
             || details.order_reference != flow.reference
             || details.medium.is_some() && details.medium != flow.medium
-            || details.hhd_uc.is_some()
-            || !matches!(echo, None | Some("nochallenge")) && echo != challenge
+            || !flow.terminal_echo(&details)
         {
             return Err(AuthError::Unexpected(
                 "inconsistent cancellation acknowledgment",

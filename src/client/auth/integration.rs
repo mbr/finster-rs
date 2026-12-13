@@ -262,17 +262,12 @@ impl<T: Transport> Client<T> {
     /// Answers one challenge with a continuation, never the original order.
     async fn continue_order(
         &mut self,
-        mut pending: Pending,
+        pending: Pending,
         tan: Option<Secret<String>>,
         function: &str,
         order: u16,
     ) -> Result<(AuthFlow, u16, Responses), Error> {
         let cancellation = !pending.corrections().is_empty();
-        let challenge = if cancellation {
-            pending.details.challenge.take()
-        } else {
-            None
-        };
         let mut next = MessageBuilder::new();
         let (resumed, n, credential) = pending.resume(&mut next, tan)?;
         let reply = self
@@ -284,13 +279,7 @@ impl<T: Transport> Client<T> {
             )
             .await?;
         if cancellation {
-            Reply::check_cancellation(
-                reply.raw(),
-                &resumed,
-                order,
-                n,
-                challenge.as_ref().map(|s| s.reveal().as_str()),
-            )?;
+            Reply::check_cancellation(reply.raw(), &resumed, order, n)?;
             self.activate();
             // Stop the suspended business call before any result handling,
             // pagination, or subsequent orders. Only cancel() consumes this.

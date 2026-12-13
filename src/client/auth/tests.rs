@@ -91,7 +91,14 @@ fn interactive_requires_matching_code_reference_and_terminal_ack() {
         ),
         Ok(AuthOutcome::Complete)
     ));
+    let echo = "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++r?+1+Check amount'";
+    assert!(matches!(
+        next().receive_job(&body(echo), 3, 3, Some("HKCCS")),
+        Ok(AuthOutcome::Complete)
+    ));
     for wrong in [
+        "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++r?+1+Changed amount'",
+        "HIRMS:5:2:3+0900::Valid'HITAN:6:7:3+2++r?+1+Check amount'",
         "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++other'",
         "HIRMS:5:2:3+0020::Executed'HITAN:6:7:3+2++r?+1++@3@img'",
         "HITAN:6:7:3+2++r?+1'HIRMS:7:2:3+0030::Authorization required'",
@@ -179,6 +186,46 @@ fn missing_automation_flag_requires_manual_confirmation() {
         );
         assert_eq!(first.delay(), Duration::from_secs(15));
         assert!(first.manual());
+    }
+}
+
+/// Returns the status-query state following an app challenge.
+fn status() -> AuthFlow {
+    pending(
+        flow(APP),
+        "HIRMG:2:2+3955::Approve'HITAN:3:7:4+4++ref+Original'",
+        4,
+    )
+    .resume(&mut MessageBuilder::new(), None)
+    .expect("status request")
+    .0
+}
+
+/// Intermediate instructions do not replace the challenge bound to the order.
+#[test]
+fn terminal_echo_is_bound_across_pending_status() {
+    let next = || {
+        pending(
+            status(),
+            "HIRMG:2:2+3956::Pending'HITAN:3:7:3+S++ref+Waiting'",
+            3,
+        )
+        .resume(&mut MessageBuilder::new(), None)
+        .expect("last poll")
+        .0
+    };
+    let reply = "HIRMS:2:2:3+0020::Executed'HITAN:3:7:3+S++ref+Original'";
+    assert!(matches!(
+        next().receive(&body(reply), 3, 3),
+        Ok(AuthOutcome::Complete)
+    ));
+    for wrong in [
+        reply.replace("Original", "Waiting"),
+        reply.replace("ref", "other"),
+        reply.replace("0020", "0900"),
+        reply.replace("+S+", "+2+"),
+    ] {
+        assert!(next().receive(&body(&wrong), 3, 3).is_err());
     }
 }
 

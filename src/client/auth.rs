@@ -121,6 +121,8 @@ pub(super) struct AuthFlow {
     bank_names_medium: bool,
     /// Bound reference after the initial response.
     reference: Option<Secret<String>>,
+    /// Original protected text, independent of subsequent status instructions.
+    challenge: Option<Secret<String>>,
     /// Number of already submitted status queries.
     polls: u16,
 }
@@ -208,6 +210,7 @@ impl AuthFlow {
             medium,
             bank_names_medium: method.active_media.is_none(),
             reference: None,
+            challenge: None,
             polls: 0,
         })
     }
@@ -298,6 +301,16 @@ impl AuthFlow {
         self.advance(reply)
     }
 
+    /// Allows omission, filler or the original text, never new approval media.
+    fn terminal_echo(&self, details: &ChallengeDetails) -> bool {
+        details.hhd_uc.is_none()
+            && (details
+                .challenge
+                .as_ref()
+                .is_none_or(|s| s.reveal() == "nochallenge")
+                || details.challenge == self.challenge)
+    }
+
     /// Applies the process and credential checks shared by all orders.
     fn advance(mut self, reply: Reply) -> Result<AuthOutcome, AuthError> {
         let Reply {
@@ -378,8 +391,7 @@ impl AuthFlow {
             }
             if codes.pending
                 || !(codes.positive || codes.instant_follow_up)
-                || details.hhd_uc.is_some()
-                || !matches!(text, None | Some("nochallenge"))
+                || !self.terminal_echo(&details)
             {
                 return Err(AuthError::Unexpected("not a terminal acknowledgment"));
             }
@@ -458,6 +470,9 @@ impl Pending {
         builder: &mut MessageBuilder,
         tan: Option<Secret<String>>,
     ) -> Result<Continuation, AuthError> {
+        if self.flow.challenge.is_none() {
+            self.flow.challenge = self.details.challenge.take();
+        }
         let process = match self.flow.mode {
             Mode::Interactive { numeric, length } => {
                 let value = tan.as_ref().ok_or(AuthError::InvalidTan)?.reveal();
