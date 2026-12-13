@@ -15,6 +15,7 @@ use finster::{
         capabilities::{AccountId, Capabilities, CapabilityError},
         statements::turnover::{TurnoverFormat, TurnoverPage, TurnoverReport},
     },
+    field::{Iban, catalog::turnover::ReportAccount},
     segments::hi::Hicazs1,
     transport::https::HttpsTransport,
 };
@@ -81,12 +82,22 @@ fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn booked_documents(
     pages: Vec<TurnoverPage<TurnoverReport>>,
     schema: &str,
+    mut expected: Option<Iban>,
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mut fields = Vec::new();
     for record in pages.into_iter().flat_map(|page| page.records) {
         let TurnoverReport::Camt052(report) = record else {
             return Err(Error::Protocol("expected camt.052 turnover"));
         };
+        let international = match &report.account {
+            ReportAccount::Standard(account) => account.international(),
+            ReportAccount::InternationalWithGermanCountry(account) => Some(account),
+        };
+        if let Some(account) = international
+            && *expected.get_or_insert_with(|| account.iban.clone()) != account.iban
+        {
+            return Err(Error::Protocol("conflicting CAMT account identifiers"));
+        }
         fields.extend(report.booked);
     }
     let Ok(namespace @ Namespace::Report(_)) = schema.parse() else {
@@ -94,6 +105,14 @@ fn booked_documents(
     };
     let documents = raw::documents(fields, namespace)
         .map_err(|_| Error::Protocol("invalid booked CAMT XML"))?;
+    if let Some(expected) = expected
+        && documents
+            .iter()
+            .flat_map(|doc| &doc.ibans)
+            .any(|iban| iban != expected.as_str())
+    {
+        return Err(Error::Protocol("CAMT XML names a different account"));
+    }
     Ok(documents.into_iter().map(|doc| doc.bytes).collect())
 }
 
@@ -129,8 +148,9 @@ pub(super) async fn run(
         ))
         .await
         .map_err(|e| format!("account {account}: HKCAZ retrieval failed: {e}"))?;
-        let docs =
-            booked_documents(pages, &schema).map_err(|e| format!("account {account}: {e}"))?;
+        let expected = client.capabilities().account(&id)?.iban.clone();
+        let docs = booked_documents(pages, &schema, expected)
+            .map_err(|e| format!("account {account}: {e}"))?;
         for (i, bytes) in docs.iter().enumerate() {
             let path = directory.join(format!("account-{account}-report-{}.xml", i + 1));
             save(&path, bytes).map_err(|e| format!("cannot export {}: {e}", path.display()))?;
@@ -220,9 +240,14 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            booked_documents(pages(&document), schema).expect("booked report"),
+            booked_documents(pages(&document), schema, None).expect("booked report"),
             [document.as_bytes()]
         );
+        let other = document.replace(
+            &format!("{report}{report}"),
+            &format!("{report}{}", report.replace(">IBAN<", ">OTHER<")),
+        );
+        assert!(booked_documents(pages(&other), schema, None).is_err());
     }
 
     /// Creates private exports and preserves an existing destination on collision.
