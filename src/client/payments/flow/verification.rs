@@ -49,6 +49,14 @@ const REVIEW: &str = concat!(
     "HIRMS:5:2:5+3945::Invalidated'"
 );
 
+/// The bank waived both verification and SCA and sent payment feedback.
+const WAIVER: &str = concat!(
+    "HIRMG:2:2+3060::Warnings+3076::Exempt'",
+    "HIRMS:3:2:3+3091::No confirmation needed'",
+    "HITAN:4:7:5+4++noref+nochallenge'",
+    "HIRMS:5:2:4+0020::Executed'"
+);
+
 /// Builds a correlated single-transaction report from the actual order IDs.
 fn report(xml: &str, legend: &str) -> String {
     let id = xml
@@ -169,7 +177,11 @@ impl Transport for Bank {
         } else {
             "0010::OK"
         };
-        let body = format!("HIRMG:2:2+{summary}'{rows}");
+        let body = if rows.starts_with("HIRMG:") {
+            rows.to_owned()
+        } else {
+            format!("HIRMG:2:2+{summary}'{rows}")
+        };
         let end = parse_message(body.as_bytes()).expect("bank reply").len() + 2;
         let tail = format!(
             "+300+4711+{n}+4711:{n}'HNVSK:998:3+PIN:2+998+1+1::2+1:20020610:102044+2:2:13:@8@\0\0\0\0\0\0\0\0:5:1+280:10020030:12345:V:0:0+0'HNVSD:999:1+@{}@{body}'HNHBS:{end}:1+{n}'",
@@ -233,6 +245,73 @@ fn instant(version: u16, conversion: bool, last: &'static str) -> Client<Bank> {
         Capabilities::from_init(&parse_message(bpd.as_bytes()).expect("parameters"))
             .expect("capabilities");
     client
+}
+
+/// Waiving SCA and verification is not a match. Keep independent receipts
+/// without ever yielding a challenge or repeating the original order.
+#[tokio::test]
+async fn direct_submission_without_verification() {
+    let to = "DE79000000000000000002".parse().expect("test IBAN");
+    let payment = || EuroTransfer::new(&to, "Receiver", 1, None).expect("one cent");
+    let mut client = ready(WAIVER.into(), "");
+    let id = *client.accounts().next().expect("account").0;
+    let Outcome::Unverified(receipt) = client
+        .send_euro_transfer(&id, payment())
+        .await
+        .expect("direct receipt")
+    else {
+        panic!("expected unverified submission");
+    };
+    assert_eq!(receipt.feedback[0].message.code(), "0020");
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
+
+    let mut client = instant(1, false, "");
+    client.transport.initial = WAIVER.replace("0020::Executed'", "3045::Check'HIIPZ:6:1:4+ID++3'");
+    let id = *client.accounts().next().expect("account").0;
+    let Outcome::Unverified(receipt) = client
+        .send_euro_transfer(&id, payment().instant())
+        .await
+        .expect("pending receipt")
+    else {
+        panic!("expected unverified instant submission");
+    };
+    assert_eq!(receipt.feedback[0].message.code(), "3045");
+    assert_eq!(receipt.orders[0].order_id.as_deref(), Some("ID"));
+    assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
+    client
+        .ensure_active()
+        .expect("available for status inquiry");
+}
+
+/// Neither waiver codes alone nor a missing result permit a challenge or replay.
+#[tokio::test]
+async fn incomplete_waiver_is_uncertain() {
+    for initial in [
+        WAIVER.replace("HIRMS:5:2:4+0020::Executed'", ""),
+        WAIVER.replace("+3076::Exempt", ""),
+        WAIVER.replace("3091", "3090"),
+        WAIVER.replace("3091", "0025"),
+        WAIVER.replace("noref+nochallenge", "ref+Approve"),
+        WAIVER.replace("HITAN:4:7:5", "HITAN:4:7:4"),
+        WAIVER.replace("HIRMS:5:2:4", "HIRMS:5:2:5"),
+        WAIVER.replace("0020::Executed", "0010::OK+0020::Executed"),
+        WAIVER.replace("0020::Executed", "0020::Executed+3040::More"),
+        MATCH
+            .replace("HIVPP:4:1:3+@1@x+++++DE79000000000000000002::::RCVC'", "")
+            .replace("HIRMS:5:", "HIRMS:4:")
+            .replace("HITAN:6:", "HITAN:5:"),
+    ] {
+        let mut client = ready(initial, "");
+        let id = *client.accounts().next().expect("account").0;
+        let to = "DE79000000000000000002".parse().expect("test IBAN");
+        let payment = EuroTransfer::new(&to, "Receiver", 1, None).expect("one cent");
+        assert!(matches!(
+            client.send_euro_transfer(&id, payment).start().await,
+            Err(Error::Unconfirmed { .. })
+        ));
+        assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
+        assert_eq!(client.transport.sent.load(Ordering::Relaxed), 2);
+    }
 }
 
 /// Obtains a pending decision on an exact match for one regular transfer.

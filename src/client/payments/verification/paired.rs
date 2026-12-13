@@ -30,6 +30,8 @@ pub(in crate::client::payments) struct Verified {
 pub(in crate::client::payments) enum Checked {
     /// Business feedback still requiring receipt validation.
     Submitted(ResponseSegments),
+    /// No payee result or challenge. Only the payment receipt can establish status.
+    Waived(ResponseSegments),
     /// Only a new authorization paired with `HKVPA` may proceed.
     Review(Box<Verified>),
 }
@@ -96,6 +98,28 @@ impl Pair {
             && details
                 .challenge
                 .is_some_and(|s| s.reveal() == "nochallenge")
+    }
+
+    /// Requires independent payment feedback and a message-scoped exemption.
+    fn direct_submission(&self) -> bool {
+        let mut exempt = false;
+        let mut accepted = false;
+        let mut follow_up = false;
+        for (reference, code) in self.reply.feedback() {
+            match (reference, code.message.code()) {
+                (None, "0010" | "3060") => (),
+                (None, "3076") if !exempt => exempt = true,
+                (Some(n), "0010" | "0020") if n == self.payment && !accepted => accepted = true,
+                (Some(n), "3045" | "3046")
+                    if n == self.payment && self.job == "HKIPZ" && !follow_up =>
+                {
+                    follow_up = true
+                }
+                (Some(n), "3070") if n == self.payment => (),
+                _ => return false,
+            }
+        }
+        exempt && (accepted || follow_up) && self.dummy()
     }
 
     /// Removes only the expected companion and its own status codes.
@@ -180,13 +204,35 @@ impl<T: Transport> Client<T> {
                 _ => return Err(uncertain()),
             }
         }
-        let [segment] = companion.data.as_slice() else {
-            return Err(uncertain());
+        let mut result = match companion.data.as_slice() {
+            [] => Hivpp1::default(),
+            [segment] => segment.decode_as::<Hivpp1>()?,
+            _ => return Err(uncertain()),
         };
-        let mut result = segment.decode_as::<Hivpp1>()?;
+        if result.result.is_none() {
+            // VOP E.8.1: both checks may be waived. Never run the challenge
+            // driver or construct a confirmation without an actual result.
+            if control != Some("3091") || result != Hivpp1::default() || !pair.direct_submission() {
+                return Err(uncertain());
+            }
+            let response = pair.reply.into_job_segments(pair.payment, pair.job, None)?;
+            return Ok(Checked::Waived(response));
+        }
         let disclosure = result.disclosure.take();
         let matched = matching::check(&result, payment.document()?);
         result.disclosure = disclosure;
+        let exempt = pair
+            .reply
+            .feedback()
+            .any(|(_, c)| c.message.code() == "3076");
+        if exempt
+            && (control != Some("3091")
+                || !pair.direct_submission()
+                || result.disclosure.is_some()
+                || !matches!(&matched, Ok(notices) if notices.is_empty()))
+        {
+            return Err(uncertain());
+        }
         // 3945 alone invalidates the TAN. Without 3090 require an explicit
         // check acknowledgment as well as a complete, correlated RCVC.
         if (control == Some("3090") || (control.is_none() && success == Some("0025")))

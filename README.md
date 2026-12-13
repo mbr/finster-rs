@@ -41,7 +41,7 @@ Use `--show-bank-messages` with `--send` to see additional status notices (`3982
 
 Some banks require separate confirmation even when the recipient matches. If Finster reports that the bank **invalidated the initial approval**, review the disclosure and every report notice printed on stderr. These can contain private information. To authorize a new transfer with the same notices, add `--confirm-match <DISCLOSURE>` to the `--send` command (use `--confirm-match ''` if there was no disclosure). Repeat `--confirm-match <NOTICE>` once for each report notice in order, including duplicates. Pass the exact text, not the surrounding display quotes. Finster will not confirm changed notices, a mismatch or a missing result.
 
-Each `--send` starts a new payment. If the outcome is uncertain, check with your bank before sending another one.
+Each `--send` starts a new payment, not a verification preview. A bank may waive the payee check and execute immediately. Finster reports an unverified submission as a warning with a nonzero exit status, not a rejection. A rejected confirmation can also mean the payment already executed. In either case, or if the outcome is uncertain, do not resubmit. Check your bank records first.
 
 ## Client API
 

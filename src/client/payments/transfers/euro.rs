@@ -139,6 +139,9 @@ pub enum Outcome<'a, T: Transport> {
     /// The bank responded to the payment. Check the receipt for rejection,
     /// pending status or instructions to request an instant payment update.
     Accepted(TransferReceipt),
+    /// The bank waived the payee check and authorization. Inspect the receipt
+    /// and reconcile the transfer; this is neither a match nor a rejection.
+    Unverified(TransferReceipt),
     /// The payee matched but the bank invalidated the original challenge.
     Review(MatchReview<'a, T>),
 }
@@ -196,7 +199,8 @@ impl<T: Transport> Client<T> {
     /// Requests verification when required by the bank. Returns a
     /// [`MatchReview`] only on an exact match requiring separate consent.
     /// A mismatch cannot be overridden.
-    /// A bank may execute the transfer immediately without a challenge.
+    /// A bank may execute immediately, even without returning a payee result
+    /// ([`Outcome::Unverified`]). Never resubmit based on a missing check.
     /// The receipt confirms submission, not settlement. On `3045`, wait for
     /// [`Self::instant_transfer_status_delay`] before querying
     /// [`Self::instant_transfer_status`] with the returned order ID. On `3046`
@@ -242,6 +246,11 @@ impl<T: Transport> Client<T> {
                 None => self.send_single(payment).await?,
                 Some(check) => match self.check_payment(check, payment).await? {
                     Checked::Submitted(response) => response,
+                    Checked::Waived(response) => {
+                        let receipt = receipt(job, version, None, response)?;
+                        self.activate();
+                        return Ok(Outcome::Unverified(receipt));
+                    }
                     Checked::Review(verified) => {
                         let guard = self.steps.suspend();
                         return Ok(Outcome::Review(MatchReview {

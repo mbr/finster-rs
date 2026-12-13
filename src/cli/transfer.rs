@@ -183,6 +183,10 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
         .map_err(failure)?
     {
         Outcome::Accepted(receipt) => receipt,
+        Outcome::Unverified(_) => {
+            let _ = client.close().await;
+            return Err("bank waived verification and may already have executed the payment without a payee check; check bank status, do not resubmit".into());
+        }
         Outcome::Review(pending) => {
             review(
                 io::stderr().lock(),
