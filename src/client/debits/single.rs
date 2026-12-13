@@ -6,10 +6,15 @@ use super::{
     Pages,
     bulk::{check_purposes, lead_days as advertised_days},
     document::{Instrument, Pain008, SCC, SUPPORTED_DESCRIPTORS},
-    require_acceptance,
+    receipt,
 };
 use crate::{
-    client::{Client, Error, capabilities::AccountId, operation::Operation},
+    client::{
+        Client, Error,
+        capabilities::AccountId,
+        operation::Operation,
+        payments::transfers::{checked_change, deletion_disposition},
+    },
     dialog::request::{ResponseCode, ResponseSegments},
     field::{
         Bic,
@@ -23,7 +28,7 @@ use crate::{
             layouts::{KontoverbindungInternationalV1, UnterstuetzteSepaPainMessagesV1},
         },
     },
-    segments::{SegmentPayload, hi, hk},
+    segments::{hi, hk},
     transport::Transport,
 };
 
@@ -426,7 +431,7 @@ impl<T: Transport> Client<T> {
                 ($req:ident,$resp:ident) => {{
                     let response = self.exchange(hk::$req(order)).await?;
                     Ok(SingleDebitReceipt {
-                        acknowledgement: receipt::<hi::$resp>(&response)?.0,
+                        acknowledgement: self.confirm_mutation(receipt::<hi::$resp>(&response))?.0,
                         codes: response.codes,
                     })
                 }};
@@ -477,14 +482,10 @@ impl<T: Transport> Client<T> {
                             auftragsidentifikation: original.mutation_id()?,
                         })
                         .await?;
-                    let changed = receipt::<hi::$resp>(&r)?.0;
-                    if changed
-                        .previous_order_id
-                        .as_ref()
-                        .is_some_and(|s| Some(s) != original.order_id.as_ref())
-                    {
-                        return Err(Error::Protocol("unexpected prior debit ID"));
-                    }
+                    let changed = self
+                        .confirm_mutation(receipt::<hi::$resp>(&r).and_then(|row| {
+                            checked_change(row.0, original.order_id(), &r.codes)
+                        }))?;
                     Ok(SingleDebitReceipt {
                         acknowledgement: changed,
                         codes: r.codes,
@@ -553,10 +554,7 @@ impl<T: Transport> Client<T> {
                 DebitInventory::Consumer => delete!(Hkdsl1),
                 DebitInventory::Corporate => delete!(Hkbsl1),
             };
-            require_acceptance(&response)?;
-            if !response.data.is_empty() {
-                return Err(Error::Protocol("unexpected deletion data; do not resubmit"));
-            }
+            self.confirm_mutation(deletion_disposition(&response, &[]))?;
             Ok(response.codes)
         })
     }
@@ -595,19 +593,6 @@ fn kti(account: &International) -> KontoverbindungInternationalV1 {
         unterkontomerkmal: None,
         kreditinstitutskennung: None,
     }
-}
-
-/// Requires exactly one referenced order acknowledgement.
-fn receipt<P: SegmentPayload>(response: &ResponseSegments) -> Result<P, Error> {
-    require_acceptance(response)?;
-    let mut matching = response.data.iter().filter(|s| s.seg_type() == P::TYPE);
-    let segment = matching
-        .next()
-        .ok_or(Error::Protocol("missing scheduled debit acknowledgement"))?;
-    if matching.next().is_some() {
-        return Err(Error::Protocol("duplicate scheduled debit acknowledgement"));
-    }
-    segment.decode_as().map_err(Error::Decode)
 }
 
 /// Selects the documented inventory family for a collection instrument.

@@ -3,17 +3,18 @@
 use buchfink::pain008::Sequence;
 use jiff::civil::Date;
 
-use super::{Pages, require_acceptance};
+use super::{Pages, receipt};
 use crate::{
     client::{
         Client, Error,
         capabilities::AccountId,
         debits::document::{Instrument, Pain008},
         operation::Operation,
+        payments::transfers::deletion_disposition,
     },
-    dialog::request::{ResponseCode, ResponseSegments},
+    dialog::request::ResponseCode,
     field::{Amount, Bic, schema::layouts::KontoverbindungInternationalV1},
-    segments::{SegmentPayload, hi, hk},
+    segments::{hi, hk},
     transport::Transport,
 };
 
@@ -164,18 +165,6 @@ pub(super) fn lead_days(
         }
     }
     matched
-}
-
-/// Decodes the one confirmation segment; only its order identifier is optional.
-fn receipt<P: SegmentPayload>(reply: &ResponseSegments) -> Result<P, Error> {
-    let mut segments = reply.data.iter().filter(|s| s.seg_type() == P::TYPE);
-    let first = segments
-        .next()
-        .ok_or(Error::Protocol("missing scheduled batch confirmation"))?;
-    if segments.next().is_some() {
-        return Err(Error::Protocol("duplicate scheduled batch confirmation"));
-    }
-    first.decode_as().map_err(Error::Decode)
 }
 
 /// Limits an inventory request to execution dates or a maximum page size.
@@ -355,7 +344,7 @@ impl<T: Transport> Client<T> {
                     self.exchange(cancellation!(Hkbml1, batch)).await?
                 }
             };
-            require_acceptance(&response)?;
+            self.confirm_mutation(deletion_disposition(&response, &[]))?;
             Ok(response.codes)
         })
     }
@@ -515,8 +504,10 @@ impl<T: Transport> Client<T> {
                             document
                         ))
                         .await?;
-                    require_acceptance(&response)?;
-                    let order_id = receipt::<hi::$ack>(&response)?.0.order_id;
+                    let order_id = self
+                        .confirm_mutation(receipt::<hi::$ack>(&response))?
+                        .0
+                        .order_id;
                     Ok(DebitBatchConfirmation {
                         order_id,
                         feedback: response.codes,
@@ -553,7 +544,10 @@ mod tests {
             Client, Error,
             debits::document::{Pain008, SUPPORTED_DESCRIPTORS},
         },
-        dialog::{DialogConfig, request::ResponseSegments},
+        dialog::{
+            DialogConfig,
+            request::{ResponseCode, ResponseSegments},
+        },
         transport::Transport,
         wire::{parse_message, writer::MessageWriter},
     };
@@ -752,7 +746,7 @@ mod tests {
     fn bank_may_omit_id_but_not_acknowledgement() {
         let reply = ResponseSegments {
             data: parse_message(b"HIDME:4:2:3'").expect("empty ID"),
-            codes: vec![],
+            codes: vec![ResponseCode::new("0010".into(), "OK".into())],
         };
         assert_eq!(
             receipt::<hi::Hidme2>(&reply)

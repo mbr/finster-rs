@@ -3,7 +3,11 @@
 use std::collections::HashSet;
 
 use crate::{
-    client::{Client, Error, capabilities::AccountId},
+    client::{
+        Client, Error,
+        capabilities::AccountId,
+        payments::transfers::{accepted, single_confirmation},
+    },
     dialog::request::ResponseSegments,
     field::{Bic, schema::layouts::KontoverbindungInternationalV1},
     segments::{
@@ -137,28 +141,23 @@ impl Pages {
 
 /// Requires an explicit order receipt, never inferred from global success.
 fn require_acceptance(response: &ResponseSegments) -> Result<(), Error> {
-    let mut accepted = false;
-    for entry in &response.codes {
-        match entry.message.code() {
-            "0010" | "0020" => accepted = true,
-            "3030" => (),
-            _ => {
-                return Err(Error::Protocol(
-                    "debit status requires review; do not resubmit",
-                ));
-            }
-        }
-    }
-    if !accepted {
-        return Err(Error::Protocol("missing debit receipt; do not resubmit"));
-    }
-    Ok(())
+    accepted(response, &["3030"]).map(|_| ())
+}
+
+/// Validates the complete debit receipt, including job-specific reference advice.
+fn receipt<P: SegmentPayload>(response: &ResponseSegments) -> Result<P, Error> {
+    require_acceptance(response)?;
+    single_confirmation(response)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Pages, require_acceptance};
-    use crate::dialog::request::{ResponseCode, ResponseSegments};
+    use super::{Pages, receipt, require_acceptance};
+    use crate::{
+        dialog::request::{ResponseCode, ResponseSegments},
+        parse_message,
+        segments::hi,
+    };
 
     /// Builds feedback with an optional continuation parameter.
     fn entry(code: &str, parameter: Option<&str>) -> ResponseCode {
@@ -189,9 +188,22 @@ mod tests {
         assert!(require_acceptance(&response).is_err());
         response.codes = vec![entry("0010", None), entry("3030", None)];
         assert!(require_acceptance(&response).is_ok());
-        for code in ["0030", "3000", "3210", "3956", "9210"] {
+        for code in ["0010", "0020", "0030", "3000", "3210", "3956", "9210"] {
             response.codes[1] = entry(code, None);
             assert!(require_acceptance(&response).is_err());
         }
+    }
+
+    /// Unrelated data cannot be silently discarded alongside a valid receipt.
+    #[test]
+    fn debit_confirmation_consumes_the_entire_reply() {
+        let r = ResponseSegments {
+            codes: vec![entry("0020", None)],
+            data: parse_message(b"HIDSE:4:1:3+ord'HIDME:5:1:3+batch'HIDDE:6:1:3+standing'")
+                .expect("receipts"),
+        };
+        assert!(receipt::<hi::Hidse1>(&r).is_err());
+        assert!(receipt::<hi::Hidme1>(&r).is_err());
+        assert!(receipt::<hi::Hidde1>(&r).is_err());
     }
 }
