@@ -135,6 +135,11 @@ impl Policy {
     }
     /// Rejects documents inconsistent with transfer purpose, size or timing.
     pub(super) fn check(&self, job: &str, s: &Summary) -> Result<(), Error> {
+        if job == "HKCME" && !s.has_control_sum {
+            return Err(Error::Protocol(
+                "scheduled batch requires a group header control sum",
+            ));
+        }
         if s.separate_bookings && matches!(job, "HKCCM" | "HKCME" | "HKCMU" | "HKIPE" | "HKIPM") {
             return Err(Error::Unsupported(
                 "individual booking request in batch document",

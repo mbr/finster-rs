@@ -25,6 +25,7 @@ fn validates_transaction_data_against_summary_and_bank_limits() {
         .inspect("DE123", Some("TESTBIC1"))
         .expect("matching account");
     assert_eq!((s.cents, s.count), (1021, 2));
+    assert!(s.has_control_sum);
     assert!(d.single_account("DE123", Some("TESTBIC1")).is_err());
     assert!(d.inspect("DE123", Some("WRONGBIC")).is_err());
     for (from, to) in [
@@ -83,7 +84,7 @@ fn scheduled_batch_limits_distinguish_zero_and_one() {
         .checked_add(jiff::Span::new().days(7))
         .expect("scheduled date");
     let xml = XML.replace("1999-01-01", &execution_date.to_string());
-    let summary = TransferDocument::new(FORMAT, xml.as_bytes())
+    let mut summary = TransferDocument::new(FORMAT, xml.as_bytes())
         .expect("batch")
         .inspect("DE123", Some("TESTBIC1"))
         .expect("matching debtor");
@@ -92,6 +93,9 @@ fn scheduled_batch_limits_distinguish_zero_and_one() {
         let segments = parse_message(wire.as_bytes()).expect("bank parameter");
         let policy = Policy::decode("HKCME", 1, &segments[0]).expect("batch constraints");
         assert_eq!(policy.check("HKCME", &summary).is_ok(), allowed);
+        summary.has_control_sum = false;
+        assert!(policy.check("HKCME", &summary).is_err());
+        summary.has_control_sum = true;
     }
 }
 

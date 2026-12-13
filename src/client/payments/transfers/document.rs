@@ -28,6 +28,8 @@ pub struct TransferDocument<'a> {
 pub(crate) struct Summary {
     /// Number of individual transfer instructions.
     pub count: u64,
+    /// Whether the message header includes a reconciled control sum.
+    pub has_control_sum: bool,
     /// Exact EUR minor units.
     pub cents: u64,
     /// Execution date in the document.
@@ -124,6 +126,7 @@ impl Summary {
         Ok(Self {
             separate_bookings: group.batch_booking == Some(false),
             count,
+            has_control_sum: header.control_sum.is_some(),
             cents: sum,
             date,
             purposes,
