@@ -24,9 +24,9 @@ use crate::{
 impl Authorization {
     /// Requests a particular TAN medium by its exact inventory name.
     ///
-    /// Applies to methods requiring or permitting a designation, not to methods
-    /// forbidding one. The name must identify exactly one eligible entry;
-    /// it does not authorize a TAN submission or a decoupled status query.
+    /// The name must identify exactly one eligible entry. [`Self::headless`]
+    /// skips two-step methods that forbid a designation; otherwise such methods
+    /// ignore this setting. Selection never authorizes a TAN or a status query.
     pub fn with_medium(mut self, name: Secret<String>) -> Self {
         self.preferred_medium = Some(name);
         self
@@ -106,8 +106,6 @@ fn eligible(entry: &Medium, method: &Method) -> bool {
 struct Candidates {
     /// Bank designations, preserving duplicates for ambiguity checks.
     names: Vec<Secret<String>>,
-    /// Entries attributable only by the cardless app compatibility rule.
-    cardless: Vec<bool>,
     /// The inventory does not identify a method for every candidate.
     uncertain: bool,
 }
@@ -125,7 +123,6 @@ impl Candidates {
             if let Some(name) = entry.name.filter(|s| !s.reveal().trim().is_empty()) {
                 candidates.names.push(name);
                 let cardless = entry.class == 'G' && entry.card_number.is_none();
-                candidates.cardless.push(cardless);
                 candidates.uncertain |= unspecified || cardless;
             }
         }
@@ -180,25 +177,23 @@ impl Inventory {
         {
             return Err(self.candidates.unresolved());
         }
-        if self.candidates.cardless[i] {
-            tracing::warn!(
-                "Selected a cardless HITAB:4 class G entry for Decoupled authentication by compatibility rule; the inventory does not declare this method binding"
-            );
-        }
         auth.medium = Some(self.candidates.names.swap_remove(i));
         Ok(self.closed)
     }
 
-    /// Resolves an exact preference or unique certain device, otherwise pauses.
+    /// Only headless callers opt into resolving a legacy device by elimination.
     fn resolve(self, auth: &mut Authorization) -> Result<MediumDiscovery, AuthError> {
         let i = if let Some(name) = &auth.preferred_medium {
             self.names()
                 .iter()
                 .position(|n| n == name)
                 .ok_or_else(|| self.candidates.unresolved())?
-        } else if self.names().len() == 1 && !self.candidates.uncertain {
+        } else if self.names().len() == 1
+            && (!self.candidates.uncertain
+                || auth.two_step.as_ref().is_some_and(|s| s.sole_automatic))
+        {
             0
-        } else if self.names().is_empty() {
+        } else if self.names().is_empty() || auth.headless {
             return Err(self.candidates.unresolved());
         } else {
             return Ok(MediumDiscovery::Choose(self));
@@ -315,6 +310,36 @@ mod tests {
             assert_eq!(choices.names[0].reveal(), expected);
             assert!(!choices.uncertain);
         }
+    }
+
+    /// An unbound name is not enough to distinguish between two app methods.
+    #[test]
+    fn legacy_inventory_requires_one_automatic_method() {
+        let mut auth = super::Authorization::headless();
+        let app = "2:APP:Decoupled::Approve:::Status:80:N:4:N:0:2:N:N:00:2:N:9:2:15:3::J";
+        let params = format!(
+            "HIRMS:2:2:4+3920::Allowed:921:922'HITANS:3:7:4+1+1+1+N:N:0:921:{app}:922:{app}'"
+        );
+        let caps =
+            super::Capabilities::from_init(&parse_message(params.as_bytes()).expect("parameters"))
+                .expect("capabilities");
+        auth.after_sync(&caps).expect("app method");
+        let list = parse_message(b"HITAB:5:4:3+0+G:1:::::::::::Phone'").expect("inventory");
+        let (version, entries) = inventory(&list, 3, Some(4)).expect("cardless app");
+        let (_, method) = auth
+            .two_step
+            .as_ref()
+            .and_then(|s| s.selected.as_ref())
+            .expect("method binding");
+        let candidates = Candidates::from_inventory(version, entries, method);
+        let devices = super::Inventory {
+            closed: "media".into(),
+            candidates,
+        };
+        assert!(
+            matches!(devices.resolve(&mut auth), Err(super::AuthError::MediumSelectionRequired { candidates }) if candidates.len() == 1)
+        );
+        assert!(auth.medium.is_none());
     }
 
     /// Neither the probe nor an explicit order accepts an unrelated inventory.

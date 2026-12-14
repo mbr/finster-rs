@@ -203,7 +203,7 @@ impl Transport for Peer {
                 4,
                 Case::Unique | Case::Preferred | Case::Mediated | Case::Manual | Case::CachedManual,
             )
-            | (5, Case::LegacyPreferred | Case::CardlessApp) => (
+            | (5, Case::Legacy | Case::LegacyPreferred | Case::CardlessApp) => (
                 "0",
                 "login",
                 1,
@@ -277,7 +277,10 @@ impl Transport for Peer {
                 assert_eq!(prepare.de(0, 0), Some(b"0".as_slice()));
                 ("HKTAB", "noreference")
             } else if self.case.preferred()
-                || matches!(self.case, Case::Mediated | Case::CachedManual)
+                || matches!(
+                    self.case,
+                    Case::Legacy | Case::Mediated | Case::CachedManual
+                )
             {
                 ("HKIDN", "Tablet")
             } else {
@@ -389,6 +392,58 @@ async fn manual_login_requests_confirmation_even_after_pending() {
             peer.calls.load(Ordering::Relaxed),
             if retry { 7 } else { 6 }
         );
+    }
+}
+
+/// Headless login may resolve a sole app without a method slot, but not
+/// override a configured name or skip the actual approval challenge.
+#[tokio::test]
+async fn headless_login_selects_only_a_single_eligible_device() {
+    for (case, preference, expected) in [
+        (Case::Unique, None, Ok(5)),
+        (Case::CardlessApp, None, Ok(6)),
+        (Case::Legacy, None, Ok(6)),
+        (Case::Preferred, Some("Tablet"), Ok(5)),
+        (Case::Ambiguous, None, Err(4)),
+        (Case::Duplicate, None, Err(4)),
+        (Case::Duplicate, Some("Phone"), Err(4)),
+        (Case::Missing, Some("Stale"), Err(4)),
+        (Case::CardlessApp, Some("Stale"), Err(5)),
+    ] {
+        let peer = Peer {
+            case,
+            calls: Arc::default(),
+        };
+        let mut client = Client::new(
+            peer.clone(),
+            DialogConfig {
+                bank_code: "10020030".into(),
+                user_id: "12345".into(),
+                pin: Secret::new("test".into()),
+                system_id: None,
+            },
+        );
+        let mut auth = Authorization::headless();
+        if let Some(name) = preference {
+            auth = auth.with_medium(Secret::new(name.into()));
+        }
+        client
+            .set_authorization(auth)
+            .expect("configure authorization");
+        match (expected, client.login().await) {
+            (Ok(calls), Ok(LoginStep::ConfirmOnDevice(step))) => {
+                assert!(!step.manual());
+                assert_eq!(peer.calls.load(Ordering::Relaxed), calls);
+            }
+            (
+                Err(calls),
+                Err(Error::Authorization(AuthError::MediumSelectionRequired { candidates })),
+            ) => {
+                assert!(!candidates.is_empty());
+                assert_eq!(peer.calls.load(Ordering::Relaxed), calls);
+            }
+            _ => panic!("unexpected headless login result for {case:?}"),
+        }
     }
 }
 

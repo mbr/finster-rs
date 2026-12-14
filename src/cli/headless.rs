@@ -26,9 +26,6 @@ use tracing_subscriber::{
 
 /// Bounds time spent awaiting automatic status checks.
 const POLL_TIMEOUT: Duration = Duration::from_secs(120);
-/// Explains how to resolve a missing or ambiguous medium without listing devices.
-const MEDIUM: AuthError =
-    AuthError::Unsupported("set tan_medium to the exact name of an active registered device");
 /// Directs TAN entry to an interactive client.
 const TAN: AuthError = AuthError::Unsupported(
     "bank requires TAN entry; use a client that supports interactive authorization",
@@ -110,7 +107,12 @@ async fn login(client: &mut Client<HttpsTransport>) -> Result<(), ClientError> {
     loop {
         step = match step {
             LoginStep::Ready(_) => return Ok(()),
-            LoginStep::ChooseDevice(_) => return Err(MEDIUM.into()),
+            LoginStep::ChooseDevice(choice) => {
+                return Err(AuthError::MediumSelectionRequired {
+                    candidates: choice.candidates().to_vec(),
+                }
+                .into());
+            }
             LoginStep::EnterTan(_) => return Err(TAN.into()),
             LoginStep::ConfirmOnDevice(approval) => {
                 let until = *deadline.get_or_insert_with(|| Instant::now() + POLL_TIMEOUT);
@@ -148,7 +150,7 @@ pub(super) fn client(creds: Credentials) -> Result<Client<HttpsTransport>, Box<d
         system_id: creds.system_id,
     };
     let mut client = Client::new(HttpsTransport::new(&creds.endpoint)?, config);
-    let mut auth = Authorization::default().with_poll_timeout(POLL_TIMEOUT);
+    let mut auth = Authorization::headless().with_poll_timeout(POLL_TIMEOUT);
     if let Some(name) = creds.tan_medium {
         auth = auth.with_medium(name);
     }
@@ -156,19 +158,81 @@ pub(super) fn client(creds: Credentials) -> Result<Client<HttpsTransport>, Box<d
     Ok(client)
 }
 
+/// Only unique bank designations can be used in the configuration. Never echo
+/// a rejected config value, which might contain a misplaced credential.
+fn device_error(names: &[Secret<String>], configured: Option<&Secret<String>>) -> String {
+    if names.is_empty() {
+        return "The bank listed no active device with a name for this TAN method.".into();
+    }
+    let matches = |name: &Secret<String>| names.iter().filter(|n| *n == name).count();
+    let choices = names
+        .iter()
+        .filter(|name| matches(name) == 1)
+        .map(|name| serde_json::to_string(name.reveal()).expect("device name is a string"))
+        .collect::<Vec<_>>();
+    if choices.is_empty() {
+        return "Duplicate TAN device names. Give them distinct names at the bank.".into();
+    }
+    let reason = match configured {
+        Some(name) if matches(name) > 1 => "Multiple TAN devices match tan_medium.",
+        Some(_) => "No active TAN device matches tan_medium.",
+        None if names.len() == 1 => "The bank didn't identify the device's TAN method.",
+        None => "Multiple TAN devices available.",
+    };
+    match choices.as_slice() {
+        [name] => format!("{reason} Set tan_medium = {name}"),
+        _ => format!("{reason} Set tan_medium to one of: {}", choices.join(", ")),
+    }
+}
+
 /// Logs in and retains the headless policy for business authorization.
 pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>, Box<dyn Error>> {
+    let configured = creds.tan_medium.clone();
     let mut client = client(creds)?;
-    login(&mut client).await.map_err(|error| match error {
-        ClientError::Authorization(AuthError::MediumSelectionRequired { .. }) => MEDIUM.into(),
-        other => other,
-    })?;
-    Ok(client)
+    match login(&mut client).await {
+        Ok(()) => Ok(client),
+        Err(ClientError::Authorization(AuthError::MediumSelectionRequired { candidates })) => {
+            Err(device_error(&candidates, configured.as_ref()).into())
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthError, ChallengeDetails, Secret, automatic, display};
+    use super::{AuthError, ChallengeDetails, Secret, automatic, device_error, display};
+
+    /// Keep actionable settings separate from stale, ambiguous or absent names.
+    #[test]
+    fn device_selection_messages() {
+        let phone = Secret::new("Phone".to_owned());
+        let tablet = Secret::new("Tablet".to_owned());
+        let stale = Secret::new("private".to_owned());
+        assert_eq!(
+            device_error(&[], None),
+            "The bank listed no active device with a name for this TAN method."
+        );
+        let mut names = vec![phone.clone(), tablet];
+        assert_eq!(
+            device_error(&names, None),
+            "Multiple TAN devices available. Set tan_medium to one of: \"Phone\", \"Tablet\""
+        );
+        assert_eq!(
+            device_error(&names[..1], Some(&stale)),
+            "No active TAN device matches tan_medium. Set tan_medium = \"Phone\""
+        );
+        names.push(phone.clone());
+        assert_eq!(
+            device_error(&names, Some(&phone)),
+            "Multiple TAN devices match tan_medium. Set tan_medium = \"Tablet\""
+        );
+        names.remove(1);
+        assert!(device_error(&names, None).contains("distinct names"));
+        let special = Secret::new("Phone \"1\"\n\\test".into());
+        let message = device_error(&[special], Some(&stale));
+        assert_eq!(message.lines().count(), 1);
+        assert!(message.ends_with(r#"tan_medium = "Phone \"1\"\n\\test""#));
+    }
 
     /// Only automatic decoupled checks can proceed without a user gesture.
     #[test]

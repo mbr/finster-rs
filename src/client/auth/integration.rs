@@ -34,6 +34,8 @@ use crate::{
 pub struct Authorization {
     /// Absent while using the PIN-only subset of the one-step procedure.
     two_step: Option<TwoStep>,
+    /// Prefer automatic app approval and resolve device selection without a prompt.
+    headless: bool,
     /// Caller's preferred name, never used without checking the inventory.
     preferred_medium: Option<Secret<String>>,
     /// Verified name for the pinned function.
@@ -48,9 +50,26 @@ struct TwoStep {
     function: u16,
     /// Method parameters verified against the initialization reply.
     selected: Option<(u16, Method)>,
+    /// Only one permitted method supports automatic app status queries.
+    sole_automatic: bool,
 }
 
 impl Authorization {
+    /// Prefers methods that allow automatic polling, in bank order. If none
+    /// do, login can still succeed without a challenge. This does not submit
+    /// a TAN, grant approval or perform a manual status check.
+    ///
+    /// With just one such method, a sole eligible named device is selected
+    /// even if a legacy inventory omits its method binding. An explicit
+    /// [`Self::with_medium`] still takes precedence. Unresolved choices return
+    /// [`AuthError::MediumSelectionRequired`] instead of prompting for selection.
+    pub fn headless() -> Self {
+        Self {
+            headless: true,
+            ..Default::default()
+        }
+    }
+
     /// Chooses a known two-step function; the current BPD and user permissions
     /// must confirm it before any business request can be sent.
     pub fn two_step(function: u16) -> Result<Self, AuthError> {
@@ -61,6 +80,7 @@ impl Authorization {
             two_step: Some(TwoStep {
                 function,
                 selected: None,
+                sole_automatic: false,
             }),
             ..Default::default()
         })
@@ -110,7 +130,7 @@ impl Authorization {
         cached_id || self.two_step.is_some()
     }
 
-    /// Pins the first supported user-permitted method after closing sync.
+    /// Pins a supported user-permitted method after closing sync.
     pub(crate) fn after_sync(&mut self, caps: &Capabilities) -> Result<(), AuthError> {
         if self.two_step.is_some() {
             // Explicit bindings were verified on the signed sync reply.
@@ -129,26 +149,61 @@ impl Authorization {
             return self.prepare(bank, user);
         }
         let mut decode_error = None;
+        let mut selected = None;
+        let mut automatic = 0;
+        let mut forbids_name = false;
         for &function in user.allowed_functions().unwrap_or_default() {
             if function == 999 {
                 continue;
             }
-            match select(bank, function) {
-                Ok((version, method)) if method.initialization == 0 => {
-                    self.two_step = Some(TwoStep {
-                        function,
-                        selected: Some((version, method)),
-                    });
-                    return Ok(());
-                }
+            let binding = match select(bank, function) {
+                Ok(binding) if binding.1.initialization == 0 => binding,
                 Ok(_) | Err(AuthError::NoMethod | AuthError::Unsupported(_)) => continue,
                 // Another function may have a fully decodable newer layout.
-                Err(error @ AuthError::Decode(_)) => decode_error = Some(error),
+                Err(error @ AuthError::Decode(_)) => {
+                    decode_error = Some(error);
+                    continue;
+                }
                 Err(error) => return Err(error),
+            };
+            if !self.headless {
+                selected = Some(binding);
+                break;
             }
+            let (_, method) = &binding;
+            if self.preferred_medium.is_some() && method.medium_name == 0 {
+                forbids_name = true;
+                continue;
+            }
+            if method
+                .polling
+                .as_ref()
+                .is_some_and(|p| p.automated == Some(true))
+            {
+                automatic += 1;
+                if automatic > 1 {
+                    break;
+                }
+                selected = Some(binding);
+            } else {
+                selected.get_or_insert(binding);
+            }
+        }
+        if let Some((version, method)) = selected {
+            self.two_step = Some(TwoStep {
+                function: method.function,
+                selected: Some((version, method)),
+                sole_automatic: automatic == 1 && decode_error.is_none(),
+            });
+            return Ok(());
         }
         if let Some(error) = decode_error {
             return Err(error);
+        }
+        if forbids_name {
+            return Err(AuthError::Unsupported(
+                "no permitted method accepts a device name",
+            ));
         }
         self.prepare(bank, user)
     }

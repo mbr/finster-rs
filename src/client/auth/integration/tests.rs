@@ -54,6 +54,53 @@ fn automatic_binding_needs_permission_and_supported_parameters() {
     ));
 }
 
+/// Only a permitted app method with automatic polling outranks the bank's
+/// first supported method for headless login. No challenge has been sent yet.
+#[test]
+fn headless_method_selection() {
+    let app = "HITANS:6:7:4+1+1+1+N:N:0:921:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:2:N:N:00:2:N:9:2:15:3::J'";
+    let second = app.replace(":6:7:", ":7:7:").replace(":921:", ":922:");
+    for (allowed, automatic, expected, sole) in [
+        ("900:921", true, 921, true),
+        ("921:900", true, 921, true),
+        ("900:921:922", true, 921, false),
+        ("900:921", false, 900, false),
+        ("900", true, 900, false),
+    ] {
+        let params = PARAMETERS.replace("Allowed:900", &format!("Allowed:{allowed}"));
+        let wire = format!("{params}{app}{second}");
+        let wire = if automatic {
+            wire
+        } else {
+            wire.replace("::J'", "::N'")
+        };
+        let caps = Capabilities::from_init(&parse_message(wire.as_bytes()).expect("parameters"))
+            .expect("capabilities");
+        let mut auth = Authorization::headless();
+        auth.after_sync(&caps).expect("permitted method");
+        let method = auth.two_step.expect("two-step method");
+        assert_eq!((method.function, method.sole_automatic), (expected, sole));
+        let mut interactive = Authorization::default();
+        interactive
+            .after_sync(&caps)
+            .expect("first permitted method");
+        assert_eq!(interactive.function(), &allowed[..3]);
+    }
+}
+
+/// The headless client must not ignore an explicit device preference.
+#[test]
+fn headless_does_not_discard_a_configured_device() {
+    let caps = Capabilities::from_init(&parse_message(PARAMETERS.as_bytes()).expect("parameters"))
+        .expect("capabilities");
+    let mut auth = Authorization::headless().with_medium(Secret::new("Phone".into()));
+    assert!(matches!(
+        auth.after_sync(&caps),
+        Err(AuthError::Unsupported(_))
+    ));
+    assert!(auth.requested_function().is_none());
+}
+
 /// An order correction requiring a TAN, with a bank-assigned reference.
 const CORRECTION: &str = concat!(
     "HIRMG:2:2+0010::OK+3060::Warnings'",
