@@ -2,7 +2,11 @@
 
 use std::{error::Error, path::Path};
 
-use finster::{client::Client, transport::https::HttpsTransport, wire::writer::WireText};
+use finster::{
+    client::{Client, Error as ClientError},
+    transport::https::HttpsTransport,
+    wire::writer::WireText,
+};
 use sec::Secret;
 
 #[path = "headless.rs"]
@@ -35,6 +39,49 @@ fn assignment(id: &str) -> Result<String, Box<dyn Error>> {
     Ok(format!("system_id = {}", serde_json::to_string(id)?))
 }
 
+/// Shows the reported scope without treating misbound feedback as a rejection.
+fn sync_error(error: ClientError, feedback: &[(Option<u16>, String)]) -> String {
+    if feedback.is_empty() {
+        return error.to_string();
+    }
+    let codes = feedback
+        .iter()
+        .map(|(reference, code)| match reference {
+            None => code.clone(),
+            Some(n) => format!("{code} (segment {n})"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match error {
+        // 9040 has several meanings. Only the reference ties it to the signature.
+        ClientError::BankRejected { .. }
+            if feedback
+                .iter()
+                .any(|(r, code)| *r == Some(2) && code == "9040") =>
+        {
+            let reason = if feedback
+                .iter()
+                .any(|(r, code)| r.is_none() && code == "9800")
+            {
+                "The bank closed the session and reported a problem with the request signature"
+            } else {
+                "The bank reported a problem with the request signature"
+            };
+            format!(
+                "{reason}.\n\
+                 Check your user ID and PIN, and confirm that your bank has enabled FinTS access.\n\
+                 Repeated failed logins can lock your account.\n\
+                 Bank codes: {codes}"
+            )
+        }
+        ClientError::BankRejected { .. } => format!("bank rejected request: {codes}"),
+        ClientError::Dialog(_) | ClientError::Protocol(_) => {
+            format!("{error}; unverified feedback: {codes}")
+        }
+        _ => error.to_string(),
+    }
+}
+
 /// Requests an ID for an unconfigured profile without opening a business dialog.
 pub(super) async fn synchronize(path: &Path) -> Result<(), Box<dyn Error>> {
     let creds = credentials(path).await?;
@@ -45,7 +92,10 @@ pub(super) async fn synchronize(path: &Path) -> Result<(), Box<dyn Error>> {
         );
     }
     let mut client = headless::client(creds)?;
-    client.synchronize_system_id().await?;
+    client
+        .synchronize_system_id()
+        .await
+        .map_err(|error| sync_error(error, client.rejection_feedback()))?;
     println!(
         "{}",
         assignment(
@@ -68,7 +118,35 @@ pub(super) async fn connect(path: &Path) -> Result<Client<HttpsTransport>, Box<d
 
 #[cfg(test)]
 mod tests {
-    use super::assignment;
+    use finster::{client::Error, dialog::DialogError};
+
+    use super::{assignment, sync_error};
+
+    /// Distinguishes a reported rejection from uncorrelated diagnostics.
+    #[test]
+    fn displays_scoped_sync_feedback() {
+        let feedback = [(None, "9800".into()), (Some(2), "9040".into())];
+        let rejected = || Error::BankRejected {
+            codes: vec!["9040".into(), "9800".into()],
+            explanations: Vec::new(),
+        };
+        let message = sync_error(rejected(), &feedback);
+        assert!(message.contains("closed the session"));
+        assert!(message.contains("request signature"));
+        assert!(message.contains("9800"));
+        assert!(message.contains("9040 (segment 2)"));
+        assert!(message.contains("can lock your account"));
+        let other = [(None, "9800".into()), (Some(5), "9040".into())];
+        assert_eq!(
+            sync_error(rejected(), &other),
+            "bank rejected request: 9800, 9040 (segment 5)"
+        );
+        let invalid = Error::Dialog(DialogError::InconsistentFrame);
+        assert_eq!(
+            sync_error(invalid, &feedback),
+            "inconsistent FinTS frame or response reference; unverified feedback: 9800, 9040 (segment 2)"
+        );
+    }
 
     /// Preserves an opaque bank ID as one TOML field, including quotes and escapes.
     #[test]

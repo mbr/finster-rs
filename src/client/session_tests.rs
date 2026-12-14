@@ -11,7 +11,7 @@ use sec::Secret;
 
 use super::{Client, Error, login::LoginStep};
 use crate::{
-    dialog::DialogConfig,
+    dialog::{DialogConfig, DialogError},
     parse_message,
     segments::hn::{Hnhbk3, Hnvsd1},
     transport::Transport,
@@ -69,6 +69,7 @@ impl Transport for Peer {
                 .eq(jobs.iter().copied())
         );
         assert_eq!(inner[0].seg_type(), "HNSHK");
+        assert_eq!(inner[0].seg_num(), 2);
         assert_eq!(inner[0].de(1, 0), Some(b"999".as_slice()));
         let trailer = inner.last().expect("signature trailer");
         assert_eq!(trailer.seg_type(), "HNSHA");
@@ -163,6 +164,77 @@ async fn standalone_sync_closes_without_selecting_a_method() {
     assert!(matches!(c.login().await, Err(Error::State)));
     assert!(matches!(c.synchronize_system_id().await, Err(Error::State)));
     assert_eq!(c.transport.count.load(Ordering::Relaxed), 2);
+}
+
+/// The bank can abort on the signature before processing any order, including
+/// `HKSYN`. Neither bank text nor parameters belong in the diagnostic.
+#[tokio::test]
+async fn sync_reports_a_signature_rejection_without_retrying() {
+    for inner in [
+        "HIRMG:2:2+9800::Abort'HIRMS:3:2:2+9040::Rejected'",
+        "HIRMG:2:2+9800::private-reason'HIRMS:3:2:2+9040::private-detail:private-token'",
+    ] {
+        let mut c = client(Peer {
+            rejection: Some(inner),
+            ..Peer::default()
+        });
+        let error = c
+            .synchronize_system_id()
+            .await
+            .expect_err("signature rejected");
+        assert!(matches!(&error, Error::BankRejected { codes, .. } if codes == &["9040", "9800"]));
+        assert_eq!(
+            c.rejection_feedback(),
+            &[(None, "9800".into()), (Some(2), "9040".into())]
+        );
+        assert!(!format!("{error} {error:?}").contains("private"));
+        assert_eq!(c.system_id(), None);
+        assert!(matches!(
+            c.synchronize_system_id().await,
+            Err(Error::Poisoned)
+        ));
+        assert_eq!(c.transport.count.load(Ordering::Relaxed), 1);
+    }
+}
+
+/// The signature is never a job. An abort cannot excuse an unrelated
+/// reference, a success bound to the signature or data supplied for it.
+#[tokio::test]
+async fn sync_preserves_reference_errors_even_on_abort() {
+    for (inner, reference) in [
+        ("HIRMG:2:2+9800::Abort'HIRMS:3:2:9+9040::Rejected'", Some(9)),
+        (
+            "HIRMG:2:2+9800::Abort'HIRMS:3:2:2+9040::Rejected'HIRMS:4:2:9+9210::Invalid'",
+            Some(2),
+        ),
+        (
+            "HIRMG:2:2+9800::Abort'HIRMS:3:2:2+9040::Rejected'HISYN:4:4:2+wrong'",
+            Some(2),
+        ),
+        (
+            "HIRMG:2:2+0010::OK'HIRMS:3:2:2+0020::OK'HISYN:4:4:5+wrong'",
+            None,
+        ),
+    ] {
+        let mut c = client(Peer {
+            rejection: Some(inner),
+            ..Peer::default()
+        });
+        assert!(matches!(
+            c.synchronize_system_id().await,
+            Err(Error::Dialog(DialogError::InconsistentFrame))
+        ));
+        if let Some(reference) = reference {
+            assert!(c.rejection_feedback().contains(&(None, "9800".into())));
+            assert!(
+                c.rejection_feedback()
+                    .contains(&(Some(reference), "9040".into()))
+            );
+        }
+        assert_eq!(c.system_id(), None);
+        assert!(matches!(c.login().await, Err(Error::Poisoned)));
+        assert_eq!(c.transport.count.load(Ordering::Relaxed), 1);
+    }
 }
 
 /// Only an absent configured ID requests synchronization.

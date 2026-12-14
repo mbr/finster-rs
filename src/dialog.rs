@@ -51,6 +51,9 @@ use crate::{
     },
 };
 
+/// The signature header precedes every order in a signed customer message.
+pub(crate) const SIGNATURE_HEADER: u16 = 2;
+
 /// Parsed responses from the bank.
 pub struct Responses {
     /// Initialization orders covered by the typed request, if any.
@@ -239,10 +242,18 @@ impl Responses {
         Ok(segments)
     }
 
-    /// Rejects references outside the transmitted message.
+    /// The signature header is a customer segment (Formals B.7.3), but never
+    /// an order. Only an explicit rejection can refer to it, not data or an
+    /// acknowledgment. Check all other bindings even on a dialog abort.
     pub(crate) fn validate_references(&self, references: &[u16]) -> Result<(), DialogError> {
-        if self.by_reference.keys().any(|r| !references.contains(r)) {
-            return Err(DialogError::InconsistentFrame);
+        for (reference, reply) in &self.by_reference {
+            if *reference == SIGNATURE_HEADER {
+                if !reply.data.is_empty() || !reply.codes.iter().all(ResponseCode::is_error) {
+                    return Err(DialogError::InconsistentFrame);
+                }
+            } else if !references.contains(reference) {
+                return Err(DialogError::InconsistentFrame);
+            }
         }
         Ok(())
     }
@@ -639,7 +650,7 @@ impl Dialog {
         // Inner: HNSHK(2) + business segments + HNSHA
         let mut inner = Vec::new();
         let mut hnshk = Hnshk4::one_step(
-            2,
+            SIGNATURE_HEADER,
             &security_reference,
             self.sequencer.security_ref_number,
             &self.bank_code,

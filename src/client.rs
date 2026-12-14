@@ -179,6 +179,8 @@ pub struct Client<T: Transport> {
     auth: Authorization,
     /// Tracks dialog state and hands challenges to the current operation.
     steps: operation::Steps,
+    /// Diagnostic codes only, never feedback text or parameters.
+    rejection_feedback: Vec<(Option<u16>, String)>,
 }
 
 impl<T: Transport> std::fmt::Debug for Client<T> {
