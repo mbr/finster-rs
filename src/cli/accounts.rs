@@ -27,10 +27,10 @@ pub(super) async fn run<T: Transport>(client: &mut Client<T>) -> Result<(), Erro
         println!();
         match super::session::headless::run(client.balance(id)).await {
             Ok(balance) => println!("   Booked balance: {}", balance.booked),
-            Err(Error::NotAllowed { codes }) if codes.is_empty() => {
+            Err(Error::NotAllowed { feedback }) if feedback.is_empty() => {
                 println!("   Balance unavailable: not permitted.")
             }
-            Err(Error::NotSupported { codes }) if codes.is_empty() => {
+            Err(Error::NotSupported { feedback }) if feedback.is_empty() => {
                 println!("   Balance unavailable: not supported.")
             }
             Err(error) => return Err(error),
@@ -127,11 +127,14 @@ mod tests {
             assert!(matches!(client.login().await, Ok(LoginStep::Ready(_))));
             match (denial, run(&mut client).await) {
                 (None, Ok(())) => (),
-                (Some("9380"), Err(Error::NotAllowed { codes })) => {
-                    assert_eq!(codes, ["9050", "9380"])
-                }
-                (Some("9185"), Err(Error::NotSupported { codes })) => {
-                    assert_eq!(codes, ["9050", "9185"])
+                (Some(code @ "9380"), Err(Error::NotAllowed { feedback }))
+                | (Some(code @ "9185"), Err(Error::NotSupported { feedback })) => {
+                    assert!(
+                        feedback
+                            .iter()
+                            .map(|f| f.entry.message.code())
+                            .eq(["9050", code])
+                    );
                 }
                 result => panic!("unexpected balance outcome: {result:?}"),
             }

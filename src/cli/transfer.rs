@@ -341,9 +341,9 @@ fn describe_error(error: ClientError, show_bank_messages: bool) -> String {
                 group_notices.reveal(),
             );
         }
-        ClientError::BankRejected { explanations, .. } if show_bank_messages => {
-            for message in explanations {
-                display_message(message);
+        ClientError::BankRejected { feedback } if show_bank_messages => {
+            for item in feedback {
+                display_message(&item.entry.message);
             }
         }
         _ => (),

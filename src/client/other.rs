@@ -22,15 +22,9 @@ fn records<R: SegmentPayload>(page: &ResponseSegments) -> Result<Vec<R>, Error> 
         .collect()
 }
 
-/// Keeps actionable return codes without including bank text or TAN parameters.
+/// Retains the order feedback for reconciliation.
 fn unconfirmed(reply: &ResponseSegments) -> Error {
-    Error::Unconfirmed {
-        codes: reply
-            .codes
-            .iter()
-            .map(|c| c.message.code().to_owned())
-            .collect(),
-    }
+    Error::unconfirmed(&reply.codes)
 }
 
 /// Requires positive job-level acceptance, not just receipt of the message.

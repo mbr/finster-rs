@@ -12,6 +12,7 @@ use sec::Secret;
 use super::{Client, Error, login::LoginStep};
 use crate::{
     dialog::{DialogConfig, DialogError},
+    field::administration::feedback::Scope,
     parse_message,
     segments::hn::{Hnhbk3, Hnvsd1},
     transport::Transport,
@@ -182,10 +183,13 @@ async fn sync_reports_a_signature_rejection_without_retrying() {
             .synchronize_system_id()
             .await
             .expect_err("signature rejected");
-        assert!(matches!(&error, Error::BankRejected { codes, .. } if codes == &["9040", "9800"]));
-        assert_eq!(
-            c.rejection_feedback(),
-            &[(None, "9800".into()), (Some(2), "9040".into())]
+        assert!(matches!(&error, Error::BankRejected { .. }));
+        assert!(
+            error
+                .feedback()
+                .iter()
+                .map(|f| (f.scope, f.entry.message.code()))
+                .eq([(Scope::Message, "9800"), (Scope::Segment(2), "9040")])
         );
         assert!(!format!("{error} {error:?}").contains("private"));
         assert_eq!(c.system_id(), None);
@@ -220,16 +224,25 @@ async fn sync_preserves_reference_errors_even_on_abort() {
             rejection: Some(inner),
             ..Peer::default()
         });
-        assert!(matches!(
-            c.synchronize_system_id().await,
-            Err(Error::Dialog(DialogError::InconsistentFrame))
-        ));
+        let error = c
+            .synchronize_system_id()
+            .await
+            .expect_err("invalid reference");
         if let Some(reference) = reference {
-            assert!(c.rejection_feedback().contains(&(None, "9800".into())));
-            assert!(
-                c.rejection_feedback()
-                    .contains(&(Some(reference), "9040".into()))
-            );
+            assert!(matches!(
+                error,
+                Error::Dialog(DialogError::InvalidReferences { .. })
+            ));
+            let feedback = error.feedback();
+            assert_eq!(feedback[0].scope, Scope::Message);
+            assert_eq!(feedback[0].entry.message.code(), "9800");
+            assert_eq!(feedback[1].scope, Scope::Segment(reference));
+            assert_eq!(feedback[1].entry.message.text(), Some("Rejected"));
+        } else {
+            assert!(matches!(
+                error,
+                Error::Dialog(DialogError::InconsistentFrame)
+            ));
         }
         assert_eq!(c.system_id(), None);
         assert!(matches!(c.login().await, Err(Error::Poisoned)));
@@ -300,18 +313,51 @@ async fn incomplete_sync_or_ambiguous_end_never_opens_a_business_dialog() {
     }
 }
 
+/// Keep the original groups and positional fields even after dropping the client.
 #[tokio::test]
-async fn bank_denial_preserves_codes_without_leaking_feedback() {
+async fn bank_denial_preserves_scoped_feedback_in_wire_order() {
     let mut c = client(Peer {
-        rejection: Some(
-            "HIRMG:2:2+9050::Rejected'HIRMS:3:2:3+9380::Private reason+3090::private-token'",
-        ),
+        rejection: Some(concat!(
+            "HIRMG:2:2+9050::Rejected'",
+            "HIRMS:3:2:4+9380:2,1:private reason:first::last+3090::private-token'",
+            "HIRMS:4:2:3+9210::Detail+9210::Detail'",
+        )),
         ..Peer::default()
     });
     let err = c.login().await.expect_err("denied");
-    assert!(matches!(&err, Error::NotAllowed{codes} if codes == &["3090","9050","9380"]));
-    assert!(!format!("{err:?}").contains("private"));
+    assert!(matches!(err, Error::NotAllowed { .. }));
     assert!(matches!(c.login().await, Err(Error::Poisoned)));
+    drop(c);
+    let display = format!("{err} {err:?} {:?}", err.feedback());
+    assert!(!display.contains("private") && !display.contains("first"));
+    let entries = err.feedback();
+    assert!(
+        entries
+            .iter()
+            .map(|f| (f.scope, f.entry.message.code()))
+            .eq([
+                (Scope::Message, "9050"),
+                (Scope::Segment(4), "9380"),
+                (Scope::Segment(4), "3090"),
+                (Scope::Segment(3), "9210"),
+                (Scope::Segment(3), "9210"),
+            ])
+    );
+    assert_eq!(entries[0].entry.message.text(), Some("Rejected"));
+    assert_eq!(entries[1].entry.message.text(), Some("private reason"));
+    assert_eq!(entries[1].entry.element.as_deref(), Some("2,1"));
+    assert_eq!(entries[1].entry.parameters, ["first", "", "last"]);
+    assert!(entries[2].entry.message.text().is_none());
+    assert_eq!(
+        entries[2]
+            .entry
+            .message
+            .push_token()
+            .expect("protected credential")
+            .reveal(),
+        "private-token"
+    );
+    assert_eq!(entries[3], entries[4]);
 }
 
 /// Cancellation while awaiting dialog end cannot be mistaken for success.

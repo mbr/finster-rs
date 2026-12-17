@@ -85,7 +85,7 @@ fn decodes_latin1_bank_error() {
     let error = responses.get(&handle).expect_err("rejection");
     assert_eq!(error.to_string(), "bank error 9800: Ung\u{fc}ltig");
     assert!(
-        matches!(error, DialogError::BankError { message } if message.text() == Some("Ung\u{fc}ltig"))
+        matches!(error, DialogError::BankError { message, .. } if message.text() == Some("Ung\u{fc}ltig"))
     );
 }
 
@@ -110,6 +110,7 @@ fn push_token_is_not_diagnostic_prose() {
     );
     let error = DialogError::BankError {
         message: code.message.clone(),
+        feedback: responses.bank_feedback(),
     };
     for rendered in [
         format!("{code:?}"),
@@ -277,7 +278,7 @@ fn global_rejection_is_a_typed_error_even_without_segment_codes() {
         let handle = init(&mut d);
         let responses = d.handle(&data).expect("parsed rejection");
         assert!(
-            matches!(responses.get(&handle), Err(DialogError::BankError { message }) if message.code() == "9800" && message.text() == Some("Aborted"))
+            matches!(responses.get(&handle), Err(DialogError::BankError { message, .. }) if message.code() == "9800" && message.text() == Some("Aborted"))
         );
         assert_initial(&d);
     }

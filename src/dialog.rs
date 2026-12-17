@@ -37,7 +37,10 @@ use sec::Secret;
 use thiserror::Error;
 
 use crate::{
-    field::{administration::feedback::FeedbackMessage, security::envelope::Authentication},
+    field::{
+        administration::feedback::{Feedback, FeedbackMessage, Scope},
+        security::envelope::Authentication,
+    },
     parse_message,
     segments::{
         DecodeError, Segment, SegmentPayload,
@@ -95,6 +98,7 @@ impl Responses {
         {
             return Err(DialogError::BankError {
                 message: err.message.clone(),
+                feedback: self.bank_feedback(),
             });
         }
 
@@ -246,25 +250,44 @@ impl Responses {
     /// an order. Only an explicit rejection can refer to it, not data or an
     /// acknowledgment. Check all other bindings even on a dialog abort.
     pub(crate) fn validate_references(&self, references: &[u16]) -> Result<(), DialogError> {
-        for (reference, reply) in &self.by_reference {
+        let valid = self.by_reference.iter().all(|(reference, reply)| {
             if *reference == SIGNATURE_HEADER {
-                if !reply.data.is_empty() || !reply.codes.iter().all(ResponseCode::is_error) {
-                    return Err(DialogError::InconsistentFrame);
-                }
-            } else if !references.contains(reference) {
-                return Err(DialogError::InconsistentFrame);
+                reply.data.is_empty() && reply.codes.iter().all(ResponseCode::is_error)
+            } else {
+                references.contains(reference)
             }
+        });
+        if valid {
+            Ok(())
+        } else if self.feedback().any(|(_, code)| code.is_error()) {
+            Err(DialogError::InvalidReferences {
+                feedback: self.bank_feedback(),
+            })
+        } else {
+            Err(DialogError::InconsistentFrame)
         }
-        Ok(())
     }
 
-    /// Returns feedback with its originating reference, if any.
+    /// Visits the remaining feedback groups in wire order, not hash map order.
     pub(crate) fn feedback(&self) -> impl Iterator<Item = (Option<u16>, &ResponseCode)> {
-        self.global_codes.iter().map(|c| (None, c)).chain(
-            self.by_reference
-                .iter()
-                .flat_map(|(r, s)| s.codes.iter().map(|c| (Some(*r), c))),
-        )
+        self.raw
+            .iter()
+            .filter_map(|segment| match segment.seg_type() {
+                "HIRMG" => Some((None, &self.global_codes)),
+                "HIRMS" => {
+                    let reference = segment.reference()?;
+                    Some((Some(reference), &self.by_reference.get(&reference)?.codes))
+                }
+                _ => None,
+            })
+            .flat_map(|(reference, codes)| codes.iter().map(move |code| (reference, code)))
+    }
+
+    /// Copies the decoded entries for an error that outlives this response.
+    pub(crate) fn bank_feedback(&self) -> Vec<Feedback> {
+        self.feedback()
+            .map(|(_, code)| Feedback::from(code))
+            .collect()
     }
 
     /// Returns all unreferenced segments (global data like BPD).
@@ -426,6 +449,13 @@ pub enum DialogError {
     #[error("inconsistent FinTS frame or response reference")]
     InconsistentFrame,
 
+    /// The reply reports a rejection but fails request correlation.
+    #[error("inconsistent FinTS frame or response reference")]
+    InvalidReferences {
+        /// Unverified diagnostics, not evidence about the submitted order.
+        feedback: Vec<Feedback>,
+    },
+
     /// The binary security container violates its declared schema.
     #[error("invalid bank response container: {0}")]
     InvalidContainer(#[source] DecodeError),
@@ -447,6 +477,8 @@ pub enum DialogError {
     BankError {
         /// Original classified feedback; normal bank rejection text is printable.
         message: FeedbackMessage,
+        /// All entries in transmission order, including the reported error.
+        feedback: Vec<Feedback>,
     },
 }
 
@@ -860,9 +892,13 @@ impl Dialog {
                     if !response.codes.is_empty() {
                         return Err(DialogError::InconsistentFrame);
                     }
-                    response
-                        .codes
-                        .extend(feedback.entries.into_iter().map(ResponseCode::from));
+                    let scope = Scope::Segment(feedback.reference);
+                    response.codes.extend(
+                        feedback
+                            .entries
+                            .into_iter()
+                            .map(|entry| ResponseCode::from(Feedback { scope, entry })),
+                    );
                 }
                 _ => {
                     // Data segment - store by reference

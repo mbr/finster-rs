@@ -4,6 +4,8 @@ use std::{error::Error, path::Path};
 
 use finster::{
     client::{Client, Error as ClientError},
+    dialog::DialogError,
+    field::administration::feedback::Scope,
     transport::https::HttpsTransport,
     wire::writer::WireText,
 };
@@ -40,29 +42,25 @@ fn assignment(id: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// Shows the reported scope without treating misbound feedback as a rejection.
-fn sync_error(error: ClientError, feedback: &[(Option<u16>, String)]) -> String {
-    if feedback.is_empty() {
-        return error.to_string();
-    }
+fn sync_error(error: ClientError) -> String {
+    let feedback = error.feedback();
+    let has = |scope, code: &str| {
+        feedback
+            .iter()
+            .any(|f| f.scope == scope && f.entry.message.code() == code)
+    };
     let codes = feedback
         .iter()
-        .map(|(reference, code)| match reference {
-            None => code.clone(),
-            Some(n) => format!("{code} (segment {n})"),
+        .map(|f| match f.scope {
+            Scope::Message => f.entry.message.code().to_owned(),
+            Scope::Segment(n) => format!("{} (segment {n})", f.entry.message.code()),
         })
         .collect::<Vec<_>>()
         .join(", ");
     match error {
         // 9040 has several meanings. Only the reference ties it to the signature.
-        ClientError::BankRejected { .. }
-            if feedback
-                .iter()
-                .any(|(r, code)| *r == Some(2) && code == "9040") =>
-        {
-            let reason = if feedback
-                .iter()
-                .any(|(r, code)| r.is_none() && code == "9800")
-            {
+        ClientError::BankRejected { .. } if has(Scope::Segment(2), "9040") => {
+            let reason = if has(Scope::Message, "9800") {
                 "The bank closed the session and reported a problem with the request signature"
             } else {
                 "The bank reported a problem with the request signature"
@@ -75,7 +73,7 @@ fn sync_error(error: ClientError, feedback: &[(Option<u16>, String)]) -> String 
             )
         }
         ClientError::BankRejected { .. } => format!("bank rejected request: {codes}"),
-        ClientError::Dialog(_) | ClientError::Protocol(_) => {
+        ClientError::Dialog(DialogError::InvalidReferences { .. }) => {
             format!("{error}; unverified feedback: {codes}")
         }
         _ => error.to_string(),
@@ -92,10 +90,7 @@ pub(super) async fn synchronize(path: &Path) -> Result<(), Box<dyn Error>> {
         );
     }
     let mut client = headless::client(creds)?;
-    client
-        .synchronize_system_id()
-        .await
-        .map_err(|error| sync_error(error, client.rejection_feedback()))?;
+    client.synchronize_system_id().await.map_err(sync_error)?;
     println!(
         "{}",
         assignment(
@@ -118,32 +113,42 @@ pub(super) async fn connect(path: &Path) -> Result<Client<HttpsTransport>, Box<d
 
 #[cfg(test)]
 mod tests {
-    use finster::{client::Error, dialog::DialogError};
+    use finster::{
+        client::Error,
+        dialog::{DialogError, request::ResponseCode},
+        field::administration::feedback::{Feedback, Scope},
+    };
 
     use super::{assignment, sync_error};
 
     /// Distinguishes a reported rejection from uncorrelated diagnostics.
     #[test]
     fn displays_scoped_sync_feedback() {
-        let feedback = [(None, "9800".into()), (Some(2), "9040".into())];
-        let rejected = || Error::BankRejected {
-            codes: vec!["9040".into(), "9800".into()],
-            explanations: Vec::new(),
+        let feedback = |segment| {
+            let global = ResponseCode::new("9800".into(), "Closed".into());
+            let mut scoped = ResponseCode::new("9040".into(), "Rejected".into());
+            scoped.scope = Scope::Segment(segment);
+            vec![Feedback::from(&global), Feedback::from(&scoped)]
         };
-        let message = sync_error(rejected(), &feedback);
+        let message = sync_error(Error::BankRejected {
+            feedback: feedback(2),
+        });
         assert!(message.contains("closed the session"));
         assert!(message.contains("request signature"));
         assert!(message.contains("9800"));
         assert!(message.contains("9040 (segment 2)"));
         assert!(message.contains("can lock your account"));
-        let other = [(None, "9800".into()), (Some(5), "9040".into())];
         assert_eq!(
-            sync_error(rejected(), &other),
+            sync_error(Error::BankRejected {
+                feedback: feedback(5)
+            }),
             "bank rejected request: 9800, 9040 (segment 5)"
         );
-        let invalid = Error::Dialog(DialogError::InconsistentFrame);
+        let invalid = Error::Dialog(DialogError::InvalidReferences {
+            feedback: feedback(2),
+        });
         assert_eq!(
-            sync_error(invalid, &feedback),
+            sync_error(invalid),
             "inconsistent FinTS frame or response reference; unverified feedback: 9800, 9040 (segment 2)"
         );
     }

@@ -168,16 +168,16 @@ impl<T: Transport> Client<T> {
             )
             .await
             .map_err(|error| match error {
-                // The session has already flattened feedback references. On
-                // this frame 9210 may mean already executed (VOP C.10.7.1.2).
-                Error::BankRejected { codes, .. }
-                | Error::NotAllowed { codes }
-                | Error::NotSupported { codes }
-                | Error::Unconfirmed { codes }
-                    if C::TYPE == Hkvpa1::TYPE && codes.iter().any(|c| c == "9210") =>
+                // On this frame 9210 may mean already executed (VOP C.10.7.1.2).
+                Error::BankRejected { feedback }
+                | Error::NotAllowed { feedback }
+                | Error::NotSupported { feedback }
+                | Error::Unconfirmed { feedback }
+                    if C::TYPE == Hkvpa1::TYPE
+                        && feedback.iter().any(|f| f.entry.message.code() == "9210") =>
                 {
                     Error::PayeeConfirmationUncertain {
-                        codes,
+                        feedback,
                         dialog: sec::Secret::new(self.dialog.id().to_owned()),
                         message,
                         payment,
@@ -202,18 +202,10 @@ impl<T: Transport> Client<T> {
         payment: Single,
     ) -> Result<Checked, Error> {
         let mut pair = self.paired_payment(check, &payment).await?;
+        // Splitting the companion loses its position relative to the order.
+        let feedback = pair.reply.bank_feedback();
         let companion = pair.take(Some("HIVPP"))?;
-        let uncertain = || {
-            let mut codes: Vec<_> = pair
-                .reply
-                .feedback()
-                .map(|(_, code)| code)
-                .chain(&companion.codes)
-                .map(|c| c.message.code().to_owned())
-                .collect();
-            codes.sort();
-            Error::Unconfirmed { codes }
-        };
+        let uncertain = || Error::Unconfirmed { feedback };
         let mut success = None;
         let mut control = None;
         for code in &companion.codes {

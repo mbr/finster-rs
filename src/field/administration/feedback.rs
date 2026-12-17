@@ -20,6 +20,15 @@ pub enum Scope {
     Segment(u16),
 }
 
+/// One bank response entry and the request it refers to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Feedback {
+    /// Whether the bank addressed the message or a numbered request segment.
+    pub scope: Scope,
+    /// Original code, text, element position and positional parameters.
+    pub entry: FeedbackEntry,
+}
+
 /// A return code and its text, classified together so a push password cannot
 /// become ordinary display text. FinTS push authentication uses the text of
 /// code `3090` as the password (Echtzeitbenachrichtigungen, WebSocket login).

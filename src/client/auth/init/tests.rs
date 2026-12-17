@@ -204,10 +204,6 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
             true,
         ),
         ("HIRMG:2:2+0020::OK'", false),
-        (
-            "HIRMG:2:2+9800::Ended'HIRMS:3:2:3+9942::Bad PIN'HIRMS:4:2:4+3920::Allowed:921'",
-            false,
-        ),
     ] {
         let mut client = Client::new(Once(body, AtomicUsize::default()), config(Some("owned")));
         match client.login().await {
@@ -224,6 +220,25 @@ async fn cached_pin_login_requires_positive_personalized_reply() {
         ));
         assert_eq!(client.transport.1.load(Ordering::SeqCst), 1);
     }
+}
+
+/// A permission list does not cancel a rejection on another segment.
+#[tokio::test]
+async fn cached_login_retains_rejection_alongside_permissions() {
+    let body = concat!(
+        "HIRMG:2:2+9800::Ended'",
+        "HIRMS:3:2:3+9942::Signature rejected'",
+        "HIRMS:4:2:4+3920::Allowed:921'",
+    );
+    let mut client = Client::new(Once(body, AtomicUsize::default()), config(Some("owned")));
+    let error = client.login().await.expect_err("login rejected");
+    assert!(matches!(error, Error::BankRejected { .. }));
+    assert_eq!(
+        error.feedback()[1].entry.message.text(),
+        Some("Signature rejected")
+    );
+    assert_eq!(error.feedback()[2].entry.parameters, ["921"]);
+    assert_eq!(client.transport.1.load(Ordering::SeqCst), 1);
 }
 
 /// Starts without a system ID and requests the peer's interactive method.

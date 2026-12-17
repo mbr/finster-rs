@@ -50,7 +50,7 @@ async fn cached_accounts_govern_the_signed_balance_exchange() {
     assert_eq!(savings.product.as_deref(), Some("Sparen"));
     assert!(matches!(
         client.balance(restricted).await,
-        Err(Error::NotAllowed { codes }) if codes.is_empty()
+        Err(Error::NotAllowed { feedback }) if feedback.is_empty()
     ));
     assert_eq!(
         peer.count(),

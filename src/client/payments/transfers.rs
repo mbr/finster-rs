@@ -80,13 +80,6 @@ fn check_limit(limit: &Limit, cents: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Preserves only the feedback codes for reconciliation after submission.
-fn unconfirmed(codes: &[ResponseCode]) -> Error {
-    Error::Unconfirmed {
-        codes: codes.iter().map(|c| c.message.code().to_owned()).collect(),
-    }
-}
-
 /// Returns the sole disposition, if present, separately from job-specific advice.
 fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Option<bool>, Error> {
     let mut executed = None;
@@ -94,11 +87,11 @@ fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Op
         match entry.message.code() {
             code @ ("0010" | "0020") => {
                 if executed.replace(code == "0020").is_some() {
-                    return Err(unconfirmed(&r.codes));
+                    return Err(Error::unconfirmed(&r.codes));
                 }
             }
             code if notice(code) => (),
-            _ => return Err(unconfirmed(&r.codes)),
+            _ => return Err(Error::unconfirmed(&r.codes)),
         }
     }
     Ok(executed)
@@ -106,7 +99,7 @@ fn disposition(r: &ResponseSegments, notice: impl Fn(&str) -> bool) -> Result<Op
 
 /// Requires one explicit acceptance and distinguishes execution from receipt.
 pub(in crate::client) fn accepted(r: &ResponseSegments, notices: &[&str]) -> Result<bool, Error> {
-    disposition(r, |code| notices.contains(&code))?.ok_or_else(|| unconfirmed(&r.codes))
+    disposition(r, |code| notices.contains(&code))?.ok_or_else(|| Error::unconfirmed(&r.codes))
 }
 
 /// Requires the entire data reply to be one confirmation of the expected layout.
@@ -114,9 +107,11 @@ pub(in crate::client) fn single_confirmation<P: SegmentPayload>(
     r: &ResponseSegments,
 ) -> Result<P, Error> {
     let [segment] = r.data.as_slice() else {
-        return Err(unconfirmed(&r.codes));
+        return Err(Error::unconfirmed(&r.codes));
     };
-    segment.decode_as().map_err(|_| unconfirmed(&r.codes))
+    segment
+        .decode_as()
+        .map_err(|_| Error::unconfirmed(&r.codes))
 }
 
 /// A deletion returns only feedback, never business data.
@@ -125,7 +120,7 @@ pub(in crate::client) fn deletion_disposition(
     notices: &[&str],
 ) -> Result<bool, Error> {
     if !r.data.is_empty() {
-        return Err(unconfirmed(&r.codes));
+        return Err(Error::unconfirmed(&r.codes));
     }
     accepted(r, notices)
 }
@@ -141,7 +136,7 @@ pub(in crate::client) fn checked_change(
         .as_deref()
         .unwrap_or(&order.order_id);
     if Some(original) != requested {
-        return Err(unconfirmed(codes));
+        return Err(Error::unconfirmed(codes));
     }
     Ok(order)
 }
@@ -172,11 +167,11 @@ fn receipt(
             || code == "3030" && matches!(job, "HKCSE" | "HKCME")
     })?;
     if outcome.is_none() && !r.codes.iter().any(|c| follow_up(c.message.code())) {
-        return Err(unconfirmed(&r.codes));
+        return Err(Error::unconfirmed(&r.codes));
     }
     let mut orders = Vec::new();
     if matches!(job, "HKCVE" | "HKCSE" | "HKCSA" | "HKCME") && r.data.len() != 1 {
-        return Err(unconfirmed(&r.codes));
+        return Err(Error::unconfirmed(&r.codes));
     }
     for seg in r.data {
         macro_rules! read {

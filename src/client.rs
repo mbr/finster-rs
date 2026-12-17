@@ -37,7 +37,8 @@ use auth::{AuthError, integration::Authorization};
 use capabilities::{Capabilities, CapabilityError};
 
 use crate::{
-    dialog::{Dialog, DialogError},
+    dialog::{Dialog, DialogError, request::ResponseCode},
+    field::administration::feedback::Feedback,
     segments::DecodeError,
     transport::Transport,
     wire::writer::WriteError,
@@ -87,31 +88,28 @@ pub enum Error {
     #[error("unsupported operation: {0}")]
     Unsupported(&'static str),
     /// User permissions prohibit the operation or the bank denied authority.
-    #[error("operation not allowed (bank codes: {codes:?})")]
+    #[error("operation not allowed{}", bank_codes(.feedback))]
     NotAllowed {
-        /// Feedback codes only; empty for a local UPD decision.
-        codes: Vec<String>,
+        /// Bank feedback, empty for a local permission decision.
+        feedback: Vec<Feedback>,
     },
     /// No mutually supported version or bank-advertised layout is available.
-    #[error("operation not supported (bank codes: {codes:?})")]
+    #[error("operation not supported{}", bank_codes(.feedback))]
     NotSupported {
-        /// Feedback codes only; empty for local capability decisions.
-        codes: Vec<String>,
+        /// Bank feedback, empty for a local capability decision.
+        feedback: Vec<Feedback>,
     },
     /// The bank rejected the request for a reason not classified locally.
-    #[error("bank rejected request: {codes:?}")]
+    #[error("bank rejected request{}", bank_codes(.feedback))]
     BankRejected {
-        /// Received return codes without credential-bearing text or parameters.
-        codes: Vec<String>,
-        /// Bank explanations for invalid orders (`9210`), without parameters.
-        /// May contain private data. Not included in `Display` or `Debug`.
-        explanations: Vec<crate::field::administration::feedback::FeedbackMessage>,
+        /// All feedback from the rejecting reply, in transmission order.
+        feedback: Vec<Feedback>,
     },
     /// The outcome is partial or ambiguous and must be reconciled, not retried.
-    #[error("unconfirmed order outcome; do not resubmit (bank codes: {codes:?})")]
+    #[error("unconfirmed order outcome; do not resubmit{}", bank_codes(.feedback))]
     Unconfirmed {
-        /// Received feedback codes.
-        codes: Vec<String>,
+        /// Feedback from the ambiguous response or order receipt.
+        feedback: Vec<Feedback>,
     },
     /// Bank parameters are ambiguous or require capabilities not implemented.
     #[error("{0}")]
@@ -119,11 +117,11 @@ pub enum Error {
     /// A rejected `HKVPA` may mean that the bank already executed the transfer.
     /// Retains the identifiers of the submission for reconciliation, not replay.
     #[error(
-        "payee confirmation failed; payment may already have executed; do not resubmit (bank codes: {codes:?})"
+        "payee confirmation failed; payment may already have executed; do not resubmit{}", bank_codes(.feedback)
     )]
     PayeeConfirmationUncertain {
-        /// Feedback codes without bank prose or parameters.
-        codes: Vec<String>,
+        /// Feedback from the failed confirmation, not a payment disposition.
+        feedback: Vec<Feedback>,
         /// Bank dialog identifier, excluded from error messages.
         dialog: sec::Secret<String>,
         /// Customer message containing the confirmation.
@@ -147,6 +145,60 @@ pub enum Error {
     Authorization(#[from] AuthError),
 }
 
+/// Formats codes without putting bank text or parameters in diagnostics.
+fn bank_codes(feedback: &[Feedback]) -> String {
+    if feedback.is_empty() {
+        return String::new();
+    }
+    let codes = feedback
+        .iter()
+        .map(|f| f.entry.message.code())
+        .collect::<Vec<_>>();
+    format!(" (bank codes: {})", codes.join(", "))
+}
+
+impl Error {
+    /// Returns the bank feedback attached to this error, in transmission order.
+    ///
+    /// Entries may include private text, credentials and continuation tokens.
+    /// For [`DialogError::InvalidReferences`], the scopes are unverified.
+    /// An empty slice means no feedback is attached, not that an order failed.
+    ///
+    /// ```
+    /// use finster::client::Error;
+    ///
+    /// fn show_bank_messages(error: &Error) {
+    ///     for feedback in error.feedback() {
+    ///         let message = &feedback.entry.message;
+    ///         if let Some(text) = message.text() {
+    ///             eprintln!("{}: {text:?}", message.code());
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn feedback(&self) -> &[Feedback] {
+        match self {
+            Self::NotAllowed { feedback }
+            | Self::NotSupported { feedback }
+            | Self::BankRejected { feedback }
+            | Self::Unconfirmed { feedback }
+            | Self::PayeeConfirmationUncertain { feedback, .. }
+            | Self::Dialog(
+                DialogError::BankError { feedback, .. }
+                | DialogError::InvalidReferences { feedback },
+            ) => feedback,
+            _ => &[],
+        }
+    }
+
+    /// Preserves the scoped feedback from an inconclusive order receipt.
+    fn unconfirmed(codes: &[ResponseCode]) -> Self {
+        Self::Unconfirmed {
+            feedback: codes.iter().map(Feedback::from).collect(),
+        }
+    }
+}
+
 impl std::fmt::Debug for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // A caller-supplied transport error may contain request credentials.
@@ -157,8 +209,12 @@ impl std::fmt::Debug for Error {
 impl From<CapabilityError> for Error {
     fn from(error: CapabilityError) -> Self {
         match error {
-            CapabilityError::Forbidden => Self::NotAllowed { codes: Vec::new() },
-            CapabilityError::Unsupported => Self::NotSupported { codes: Vec::new() },
+            CapabilityError::Forbidden => Self::NotAllowed {
+                feedback: Vec::new(),
+            },
+            CapabilityError::Unsupported => Self::NotSupported {
+                feedback: Vec::new(),
+            },
             other => Self::Capability(other),
         }
     }
@@ -179,8 +235,6 @@ pub struct Client<T: Transport> {
     auth: Authorization,
     /// Tracks dialog state and hands challenges to the current operation.
     steps: operation::Steps,
-    /// Diagnostic codes only, never feedback text or parameters.
-    rejection_feedback: Vec<(Option<u16>, String)>,
 }
 
 impl<T: Transport> std::fmt::Debug for Client<T> {

@@ -287,15 +287,12 @@ pub(super) fn select(caps: &Capabilities, function: u16) -> Result<(u16, Method)
     Err(AuthError::NoMethod)
 }
 
-/// Keeps all code numbers for reconciliation without exposing bank prose.
+/// Keeps both order and authorization feedback on partial replies.
 fn business_error(reply: &Responses, error: AuthError) -> Error {
     if matches!(error, AuthError::Feedback(3040 | 3060)) {
-        let mut codes: Vec<_> = reply
-            .feedback()
-            .map(|(_, c)| c.message.code().to_owned())
-            .collect();
-        codes.sort();
-        Error::Unconfirmed { codes }
+        Error::Unconfirmed {
+            feedback: reply.bank_feedback(),
+        }
     } else {
         error.into()
     }

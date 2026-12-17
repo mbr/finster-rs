@@ -8,6 +8,7 @@ use crate::{
     dialog::{DialogError, init::InitRequest},
     field::{
         CountryCode,
+        administration::feedback::{Feedback, Scope},
         security::tan::{OrderDetails, Process},
     },
     parse_message,
@@ -84,7 +85,15 @@ fn reply(
     {
         return Err(DialogError::InconsistentFrame.into());
     }
-    let mut entries = global.decode_as::<Hirmg2>()?.entries;
+    let mut entries: Vec<_> = global
+        .decode_as::<Hirmg2>()?
+        .entries
+        .into_iter()
+        .map(|entry| Feedback {
+            scope: Scope::Message,
+            entry,
+        })
+        .collect();
     let mut seen = [false; 5];
     let mut data = Vec::new();
     for seg in rest {
@@ -96,12 +105,12 @@ fn reply(
                 {
                     return Err(DialogError::InconsistentFrame.into());
                 }
-                // HKVVB may announce replacement parameters (Formals C.3.1).
+                let scope = Scope::Segment(feedback.reference);
                 entries.extend(
                     feedback
                         .entries
                         .into_iter()
-                        .filter(|entry| feedback.reference != 3 || entry.message.code() != "3050"),
+                        .map(|entry| Feedback { scope, entry }),
                 );
             }
             _ if id.is_some() => return Err(Error::Protocol("unexpected anonymous close payload")),
@@ -118,22 +127,16 @@ fn reply(
             }
         }
     }
-    for entry in &entries {
-        warnings.observe(entry.message.code());
-    }
-    let acknowledged = entries.iter().any(|entry| match id {
-        Some(_) => entry.message.code() == "0100",
-        None => matches!(entry.message.code(), "0010" | "0020"),
-    });
-    for entry in entries {
-        match (id.is_some(), entry.message.code()) {
-            (_, "0010" | "0020") | (true, "0100") | (false, "1040" | "1041" | "3060" | "3076") => {}
-            (_, code) => {
-                return Err(Error::BankRejected {
-                    codes: vec![code.into()],
-                    explanations: Vec::new(),
-                });
-            }
+    let mut acknowledged = false;
+    for feedback in &entries {
+        let code = feedback.entry.message.code();
+        warnings.observe(code);
+        match (id.is_some(), code) {
+            (false, "0010" | "0020") | (true, "0100") => acknowledged = true,
+            (true, "0010" | "0020") | (false, "1040" | "1041" | "3060" | "3076") => (),
+            // HKVVB may announce replacement parameters (Formals C.3.1).
+            (_, "3050") if feedback.scope == Scope::Segment(3) => (),
+            _ => return Err(Error::BankRejected { feedback: entries }),
         }
     }
     if !acknowledged {
@@ -256,6 +259,28 @@ mod tests {
         assert!(caps.allowed_functions().is_none());
         assert_eq!(caps.upd_version(), 0);
         assert_eq!(client.dialog.id(), "0");
+    }
+
+    /// An unsigned rejection includes the surrounding notices and references.
+    #[test]
+    fn anonymous_rejection_retains_all_feedback() {
+        let body = concat!(
+            "HIRMG:2:2+9050::Rejected'",
+            "HIRMS:3:2:3+3050::Parameters+9210:2:Invalid product'",
+        );
+        let error = reply(
+            &response("guest", 1, body, 4),
+            None,
+            1,
+            &mut Default::default(),
+        )
+        .expect_err("rejected discovery");
+        let feedback = error.feedback();
+        assert_eq!(feedback.len(), 3);
+        assert_eq!(feedback[0].scope, super::Scope::Message);
+        assert_eq!(feedback[1].entry.message.code(), "3050");
+        assert_eq!(feedback[2].scope, super::Scope::Segment(3));
+        assert_eq!(feedback[2].entry.message.text(), Some("Invalid product"));
     }
 
     #[test]

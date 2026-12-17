@@ -20,6 +20,7 @@ use crate::{
         payments::transfers::euro::{EuroTransfer, MatchReview, Outcome},
     },
     dialog::DialogConfig,
+    field::administration::feedback::Scope,
     parse_message,
     transport::Transport,
 };
@@ -413,7 +414,7 @@ async fn confirmation_9210_is_not_payment_rejection() {
         !display.contains("Private") && !display.contains("parameter") && !display.contains("4711")
     );
     let Error::PayeeConfirmationUncertain {
-        codes,
+        feedback,
         dialog,
         message,
         payment,
@@ -421,7 +422,10 @@ async fn confirmation_9210_is_not_payment_rejection() {
     else {
         panic!("must not infer payment rejection");
     };
-    assert!(codes.iter().any(|c| c == "9210"));
+    assert_eq!(feedback[1].scope, Scope::Segment(3));
+    assert_eq!(feedback[1].entry.message.code(), "9210");
+    assert_eq!(feedback[1].entry.message.text(), Some("Private reason"));
+    assert_eq!(feedback[1].entry.parameters, ["parameter"]);
     assert_eq!(dialog.reveal(), "4711");
     assert_eq!((message, payment), (3, 4));
     assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
@@ -529,7 +533,7 @@ async fn instant_payment_after_review() {
 
 /// Bank explanations remain accessible without logging text or parameters.
 #[tokio::test]
-async fn rejected_approval_preserves_only_the_explanation() {
+async fn rejected_approval_preserves_the_complete_feedback() {
     let mut client = instant(
         1,
         false,
@@ -560,16 +564,16 @@ async fn rejected_approval_preserves_only_the_explanation() {
     };
     let display = format!("{error} {error:?}");
     assert!(!display.contains("Private") && !display.contains("parameter"));
-    let Error::BankRejected {
-        codes,
-        explanations,
-    } = error
-    else {
+    let Error::BankRejected { feedback } = error else {
         panic!("expected bank rejection")
     };
-    assert!(codes.iter().any(|c| c == "9210"));
-    assert_eq!(explanations.len(), 1);
-    assert_eq!(explanations[0].text(), Some("Private reason"));
+    assert_eq!(feedback.len(), 3);
+    assert_eq!(feedback[0].scope, Scope::Message);
+    assert_eq!(feedback[1].scope, Scope::Segment(3));
+    assert_eq!(feedback[1].entry.message.text(), Some("Summary"));
+    assert_eq!(feedback[2].entry.message.code(), "9210");
+    assert_eq!(feedback[2].entry.message.text(), Some("Private reason"));
+    assert_eq!(feedback[2].entry.parameters, ["parameter"]);
     assert!(matches!(client.ensure_active(), Err(Error::Poisoned)));
     assert_eq!(client.transport.sent.load(Ordering::Relaxed), 4);
 }
@@ -692,8 +696,15 @@ async fn verified_payment() {
                     assert_eq!(receipt.feedback[1].parameters, ["id"]);
                 }
             }
-            Err(Error::Unconfirmed { codes }) if last.contains("3040") => {
-                assert_eq!(codes, ["0010", "0020", "3040"]);
+            Err(Error::Unconfirmed { feedback }) if last.contains("3040") => {
+                assert!(
+                    feedback
+                        .iter()
+                        .map(|f| f.entry.message.code())
+                        .eq(["0010", "0020", "3040"])
+                );
+                assert_eq!(feedback[2].entry.parameters, ["cursor"]);
+                assert_ne!(feedback[1].scope, feedback[2].scope);
             }
             Err(_) if !accepted && !last.contains("3040") => (),
             _ => panic!("unexpected outcome for {last}"),

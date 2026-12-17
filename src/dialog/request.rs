@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 
 use super::DialogError;
 use crate::{
-    field::administration::feedback::{FeedbackEntry, FeedbackMessage},
+    field::administration::feedback::{Feedback, FeedbackEntry, FeedbackMessage, Scope},
     wire::ParsedSegment,
 };
 
@@ -37,6 +37,10 @@ impl Severity {
 /// A response code from HIRMG or HIRMS.
 #[derive(Clone)]
 pub struct ResponseCode {
+    /// Original scope, even when several responses are combined.
+    pub scope: Scope,
+    /// Element position within the referenced request segment, if supplied.
+    pub element: Option<String>,
     /// Bank code and its display-safe text or protected credential.
     pub message: FeedbackMessage,
     /// Positional feedback parameters, including continuation tokens.
@@ -55,7 +59,7 @@ impl std::fmt::Debug for ResponseCode {
 }
 
 impl ResponseCode {
-    /// Creates a response code, deriving severity from the code string.
+    /// Creates a message-wide response, deriving severity from the code.
     pub fn new(code: String, text: String) -> Self {
         FeedbackMessage::new(code, text).into()
     }
@@ -68,20 +72,52 @@ impl ResponseCode {
 
 impl From<FeedbackMessage> for ResponseCode {
     fn from(message: FeedbackMessage) -> Self {
-        let severity = Severity::from_code(message.code()).unwrap_or(Severity::Error);
-        Self {
+        FeedbackEntry {
             message,
-            severity,
+            element: None,
             parameters: Vec::new(),
         }
+        .into()
     }
 }
 
 impl From<FeedbackEntry> for ResponseCode {
     fn from(entry: FeedbackEntry) -> Self {
-        let mut code = Self::from(entry.message);
-        code.parameters = entry.parameters;
-        code
+        Feedback {
+            scope: Scope::Message,
+            entry,
+        }
+        .into()
+    }
+}
+
+impl From<Feedback> for ResponseCode {
+    fn from(feedback: Feedback) -> Self {
+        let FeedbackEntry {
+            message,
+            element,
+            parameters,
+        } = feedback.entry;
+        Self {
+            severity: Severity::from_code(message.code()).unwrap_or(Severity::Error),
+            scope: feedback.scope,
+            message,
+            element,
+            parameters,
+        }
+    }
+}
+
+impl From<&ResponseCode> for Feedback {
+    fn from(code: &ResponseCode) -> Self {
+        Self {
+            scope: code.scope,
+            entry: FeedbackEntry {
+                message: code.message.clone(),
+                element: code.element.clone(),
+                parameters: code.parameters.clone(),
+            },
+        }
     }
 }
 

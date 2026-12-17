@@ -82,13 +82,7 @@ impl<T: Transport> Client<T> {
                     .iter()
                     .any(|c| !matches!(c.message.code(), "0010" | "0020"))
             {
-                return Err(Error::Unconfirmed {
-                    codes: response
-                        .codes
-                        .iter()
-                        .map(|c| c.message.code().to_owned())
-                        .collect(),
-                });
+                return Err(Error::unconfirmed(&response.codes));
             }
             Ok(response.codes)
         })

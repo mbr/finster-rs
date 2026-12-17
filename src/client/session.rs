@@ -7,10 +7,7 @@ use super::{
     capabilities::{AccountId, Capabilities},
 };
 use crate::{
-    dialog::{
-        Dialog, DialogConfig, MessageBuilder, Responses, SIGNATURE_HEADER,
-        request::ResponseSegments,
-    },
+    dialog::{Dialog, DialogConfig, MessageBuilder, Responses, request::ResponseSegments},
     segments::{SegmentPayload, hi::Hiupd6, hk::Hkend1},
     transport::Transport,
 };
@@ -59,19 +56,8 @@ impl<T: Transport> Client<T> {
             dialog: Dialog::new(config),
             auth: Default::default(),
             steps: Default::default(),
-            rejection_feedback: Vec::new(),
             capabilities: Default::default(),
         }
-    }
-
-    /// Returns the feedback codes if the last signed reply included a rejection,
-    /// grouped by reported request segment (`None` for message-wide feedback).
-    ///
-    /// For diagnostics only: references may be invalid if the exchange failed
-    /// correlation. An empty slice does not establish success. Bank text and
-    /// parameters are never included.
-    pub fn rejection_feedback(&self) -> &[(Option<u16>, String)] {
-        &self.rejection_feedback
     }
 
     /// Returns the bank and user parameters from login, or an empty snapshot
@@ -212,8 +198,12 @@ impl<T: Transport> Client<T> {
         let reply = self
             .exchange_frame(builder, function, Submission::Control(None), refs)
             .await?;
-        // A signature rejection is never a negotiation of TAN methods.
-        if reply.feedback().any(|(r, _)| r == Some(SIGNATURE_HEADER)) {
+        // A global abort can accompany a list of permitted TAN methods.
+        // No other rejection, including one on the signature, is negotiation.
+        let methods = reply.feedback().any(|(_, c)| c.message.code() == "3920");
+        if reply.feedback().any(|(r, c)| {
+            c.is_error() && !(methods && r.is_none() && matches!(c.message.code(), "9800" | "9955"))
+        }) {
             check_feedback(&reply)?;
         }
         Ok(reply)
@@ -251,21 +241,11 @@ impl<T: Transport> Client<T> {
         if let Submission::Job(job, version) = submission {
             tracing::info!(job, version, "Submitting FinTS job");
         }
-        self.rejection_feedback.clear();
         let bytes = crate::diagnostics::exchange(&self.transport, message.reveal().as_bytes())
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
         let profile = if function == "999" { 1 } else { 2 };
         let response = self.dialog.handle_profile(&bytes, profile)?;
-        if response.feedback().any(|(_, code)| code.is_error()) {
-            self.rejection_feedback.extend(
-                response
-                    .feedback()
-                    .map(|(reference, code)| (reference, code.message.code().to_owned())),
-            );
-            self.rejection_feedback
-                .sort_by_key(|(reference, _)| *reference);
-        }
         response.validate_references(refs)?;
         Ok(response)
     }
@@ -290,26 +270,14 @@ pub(super) fn check_feedback(response: &Responses) -> Result<(), Error> {
     if !(failed || incomplete) {
         return Ok(());
     }
-    let mut codes: Vec<_> = response
-        .feedback()
-        .map(|(_, c)| c.message.code().to_owned())
-        .collect();
-    codes.sort();
+    let feedback = response.bank_feedback();
     Err(if incomplete {
-        Error::Unconfirmed { codes }
+        Error::Unconfirmed { feedback }
     } else if denied && !unsupported {
-        Error::NotAllowed { codes }
+        Error::NotAllowed { feedback }
     } else if unsupported && !denied {
-        Error::NotSupported { codes }
+        Error::NotSupported { feedback }
     } else {
-        let explanations = response
-            .feedback()
-            .filter(|(_, c)| c.message.code() == "9210")
-            .map(|(_, c)| c.message.clone())
-            .collect();
-        Error::BankRejected {
-            codes,
-            explanations,
-        }
+        Error::BankRejected { feedback }
     })
 }
