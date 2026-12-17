@@ -14,7 +14,10 @@ use finster::{
         operation::{Operation, Step},
     },
     dialog::DialogConfig,
-    field::security::tan::ChallengeDetails,
+    field::{
+        administration::feedback::{Feedback, Scope},
+        security::tan::ChallengeDetails,
+    },
     transport::https::HttpsTransport,
 };
 use sec::Secret;
@@ -49,6 +52,29 @@ pub(super) struct Credentials {
     pub(super) system_id: Option<String>,
     /// Bank-registered device name when a TAN medium must be selected.
     tan_medium: Option<Secret<String>>,
+}
+
+/// Prints each bank entry on one line, escaping untrusted text and parameters.
+pub(crate) fn write_feedback(mut output: impl Write, feedback: &[Feedback]) -> io::Result<()> {
+    for Feedback { scope, entry } in feedback {
+        write!(output, "Bank {}", entry.message.code())?;
+        if let Scope::Segment(n) = scope {
+            write!(output, " (segment {n}")?;
+            if let Some(position) = &entry.element {
+                write!(output, ", element {}", position.escape_debug())?;
+            }
+            write!(output, ")")?;
+        }
+        match entry.message.text() {
+            Some(text) => write!(output, ": {text:?}")?,
+            None => write!(output, ": [redacted]")?,
+        }
+        if !entry.parameters.is_empty() {
+            write!(output, "; parameters: {:?}", entry.parameters)?;
+        }
+        writeln!(output)?;
+    }
+    Ok(())
 }
 
 /// Displays only inert challenge text, never identifiers or unsupported media.
@@ -150,6 +176,9 @@ pub(super) fn client(creds: Credentials) -> Result<Client<HttpsTransport>, Box<d
         system_id: creds.system_id,
     };
     let mut client = Client::new(HttpsTransport::new(&creds.endpoint)?, config);
+    client.on_feedback(|feedback| {
+        let _ = write_feedback(io::stderr().lock(), feedback);
+    });
     let mut auth = Authorization::headless().with_poll_timeout(POLL_TIMEOUT);
     if let Some(name) = creds.tan_medium {
         auth = auth.with_medium(name);
@@ -200,7 +229,40 @@ pub(super) async fn connect(creds: Credentials) -> Result<Client<HttpsTransport>
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthError, ChallengeDetails, Secret, automatic, device_error, display};
+    use finster::field::administration::feedback::{FeedbackEntry, FeedbackMessage};
+
+    use super::{
+        AuthError, ChallengeDetails, Feedback, Scope, Secret, automatic, device_error, display,
+        write_feedback,
+    };
+
+    /// Display repeated and unknown notices without leaking push credentials.
+    #[test]
+    fn displays_bank_feedback_in_wire_order() {
+        let notice = Feedback {
+            scope: Scope::Segment(4),
+            entry: FeedbackEntry {
+                message: FeedbackMessage::new("3998".into(), "Notice\n\x1b[2J".into()),
+                element: Some("2,1".into()),
+                parameters: vec!["first".into(), String::new(), "a\nb".into()],
+            },
+        };
+        let token = Feedback {
+            scope: Scope::Message,
+            entry: FeedbackEntry {
+                message: FeedbackMessage::new("3090".into(), "secret".into()),
+                element: None,
+                parameters: vec![],
+            },
+        };
+        let mut output = Vec::new();
+        write_feedback(&mut output, &[notice.clone(), token, notice]).expect("write to memory");
+        let line = r#"Bank 3998 (segment 4, element 2,1): "Notice\n\u{1b}[2J"; parameters: ["first", "", "a\nb"]"#;
+        assert_eq!(
+            String::from_utf8(output).expect("UTF-8"),
+            format!("{line}\nBank 3090: [redacted]\n{line}\n")
+        );
+    }
 
     /// Keep actionable settings separate from stale, ambiguous or absent names.
     #[test]

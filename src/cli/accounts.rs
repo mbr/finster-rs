@@ -44,13 +44,17 @@ pub(super) async fn run<T: Transport>(client: &mut Client<T>) -> Result<(), Erro
 mod tests {
     use std::{
         convert::Infallible,
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
     use finster::{client::login::LoginStep, dialog::DialogConfig, parse_message};
     use sec::Secret;
 
     use super::{Client, Error, Transport, run};
+    use crate::session::headless::write_feedback;
 
     /// Prohibits the first balance locally or rejects it on submission.
     struct Peer<'a> {
@@ -124,6 +128,11 @@ mod tests {
                     system_id: Some("2".into()),
                 },
             );
+            let output = Arc::new(Mutex::new(Vec::new()));
+            let sink = output.clone();
+            client.on_feedback(move |entries| {
+                write_feedback(&mut *sink.lock().expect("output"), entries).expect("feedback");
+            });
             assert!(matches!(client.login().await, Ok(LoginStep::Ready(_))));
             match (denial, run(&mut client).await) {
                 (None, Ok(())) => (),
@@ -139,6 +148,16 @@ mod tests {
                 result => panic!("unexpected balance outcome: {result:?}"),
             }
             assert_eq!(calls.load(Ordering::Relaxed), 2);
+            let expected = match denial {
+                Some(code) => {
+                    format!("Bank 9050: \"Rejected\"\nBank {code} (segment 3): \"Denied\"\n")
+                }
+                None => "Bank 0010: \"OK\"\nBank 0020 (segment 3): \"Executed\"\n".to_owned(),
+            };
+            assert_eq!(
+                *output.lock().expect("output"),
+                format!("Bank 0010: \"OK\"\n{expected}").as_bytes()
+            );
         }
     }
 }

@@ -17,7 +17,7 @@ use finster::{
             euro::{EuroTransfer, Outcome},
         },
     },
-    field::{Iban, administration::feedback::FeedbackMessage, extensions::vop::result::ResultCode},
+    field::{Iban, extensions::vop::result::ResultCode},
     transport::Transport,
 };
 
@@ -57,12 +57,12 @@ pub(super) struct Transfer {
     /// The bank may reject a confirmation if it already sent the money.
     /// If in doubt, check your bank records. Don't repeat --send: each
     /// invocation starts a new payment.
+    ///
+    /// Bank feedback goes to stderr and may contain private information.
     #[arg(long, verbatim_doc_comment)]
     send: bool,
-    /// Show status notices (3982) and rejection messages (9210) on stderr.
-    ///
-    /// Requires --send. Bank messages may contain private information.
-    #[arg(long, requires = "send", verbatim_doc_comment)]
+    /// Accepted for compatibility. Bank feedback is always displayed.
+    #[arg(long, requires = "send", hide = true)]
     show_bank_messages: bool,
     /// Confirm an exact payee match after reviewing the bank's notices.
     ///
@@ -199,7 +199,7 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
     let failure = |error| {
         format!(
             "{}; check bank status before sending another transfer",
-            describe_error(error, args.show_bank_messages)
+            describe_error(error)
         )
     };
     let receipt = match session::headless::run(client.send_euro_transfer(&id, payment))
@@ -228,7 +228,7 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
         }
     };
     let result = if args.instant {
-        instant_result(&mut client, &id, &receipt, args.show_bank_messages).await
+        instant_result(&mut client, &id, &receipt).await
     } else {
         Ok("Bank accepted the transfer. Settlement is not confirmed.")
     };
@@ -244,7 +244,6 @@ async fn instant_result<T: Transport>(
     client: &mut Client<T>,
     account: &AccountId,
     receipt: &TransferReceipt,
-    show_bank_messages: bool,
 ) -> Result<&'static str, Box<dyn Error>> {
     let has = |code: &str| receipt.feedback.iter().any(|c| c.message.code() == code);
     let order = match receipt.orders.as_slice() {
@@ -263,15 +262,10 @@ async fn instant_result<T: Transport>(
         let reference = order
             .and_then(|r| r.order_id.as_deref())
             .ok_or("missing instant order ID; do not resubmit")?;
-        if show_bank_messages {
-            for code in &receipt.feedback {
-                display_message(&code.message);
-            }
-        }
         let inquiry_failed = |error| {
             format!(
                 "instant status inquiry failed: {}; payment outcome unknown, do not resubmit",
-                describe_error(error, show_bank_messages)
+                describe_error(error)
             )
         };
         let since = Instant::now();
@@ -317,36 +311,20 @@ fn describe_instant(status: Option<&str>, executed: bool) -> Result<&'static str
     }
 }
 
-/// Shows only requested bank prose, escaping controls and excluding parameters.
-fn display_message(message: &FeedbackMessage) {
-    if matches!(message.code(), "3982" | "9210")
-        && let Some(text) = message.text()
+/// Payee disclosures come from the verification report, not bank feedback.
+fn describe_error(error: ClientError) -> String {
+    if let ClientError::PayeeReview {
+        status,
+        disclosure,
+        group_notices,
+    } = &error
     {
-        eprintln!("Bank ({}): {text:?}", message.code());
-    }
-}
-
-/// Keeps bank prose out of error strings even when explicitly displayed.
-fn describe_error(error: ClientError, show_bank_messages: bool) -> String {
-    match &error {
-        ClientError::PayeeReview {
-            status,
-            disclosure,
-            group_notices,
-        } => {
-            let _ = review(
-                io::stderr().lock(),
-                *status,
-                disclosure.as_ref().map(|t| t.reveal().as_str()),
-                group_notices.reveal(),
-            );
-        }
-        ClientError::BankRejected { feedback } if show_bank_messages => {
-            for item in feedback {
-                display_message(&item.entry.message);
-            }
-        }
-        _ => (),
+        let _ = review(
+            io::stderr().lock(),
+            *status,
+            disclosure.as_ref().map(|t| t.reveal().as_str()),
+            group_notices.reveal(),
+        );
     }
     error.to_string()
 }
@@ -384,6 +362,7 @@ mod tests {
             "bank.toml",
             "transfer",
             "--send",
+            "--show-bank-messages",
             "--to",
             "DE09000000000000000001",
             "--amount",

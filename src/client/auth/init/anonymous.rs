@@ -2,7 +2,7 @@
 
 use crate::{
     client::{
-        Client, Error,
+        Client, Error, FeedbackHandler,
         capabilities::{Capabilities, is_bpd_parameter},
     },
     dialog::{DialogError, init::InitRequest},
@@ -62,6 +62,7 @@ fn reply(
     id: Option<&str>,
     number: u16,
     warnings: &mut crate::diagnostics::FeedbackWarnings,
+    handler: Option<&FeedbackHandler>,
 ) -> Result<(String, Vec<ParsedSegment>), Error> {
     let segments = parse_message(bytes).map_err(DialogError::Parse)?;
     let [header, global, rest @ .., trailer] = segments.as_slice() else {
@@ -127,6 +128,9 @@ fn reply(
             }
         }
     }
+    if let Some(handler) = handler {
+        handler(&entries);
+    }
     let mut acknowledged = false;
     for feedback in &entries {
         let code = feedback.entry.message.code();
@@ -154,7 +158,8 @@ impl<T: Transport> Client<T> {
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
         let mut warnings = Default::default();
-        let (id, data) = reply(&bytes, None, 1, &mut warnings)?;
+        let handler = self.feedback_handler.as_deref();
+        let (id, data) = reply(&bytes, None, 1, &mut warnings, handler)?;
         let bpa = data
             .iter()
             .find(|s| s.seg_type() == "HIBPA")
@@ -173,7 +178,7 @@ impl<T: Transport> Client<T> {
         let bytes = crate::diagnostics::exchange(&self.transport, &request)
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
-        reply(&bytes, Some(&id), 2, &mut warnings)?;
+        reply(&bytes, Some(&id), 2, &mut warnings, handler)?;
         Ok(caps)
     }
 }
@@ -182,7 +187,10 @@ impl<T: Transport> Client<T> {
 mod tests {
     use std::{
         convert::Infallible,
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
     use sec::Secret;
@@ -251,10 +259,21 @@ mod tests {
                 system_id: Some("unused".into()),
             },
         );
+        let replies = Arc::new(AtomicUsize::new(0));
+        let count = replies.clone();
+        client.on_feedback(move |feedback| {
+            let expected = match count.fetch_add(1, Ordering::Relaxed) {
+                0 => ["0010", "1040"],
+                1 => ["0010", "0100"],
+                _ => panic!("duplicate guest feedback"),
+            };
+            assert!(feedback.iter().map(|f| f.entry.message.code()).eq(expected));
+        });
         let caps = client
             .anonymous_bpd(&InitRequest::with_product("test", "1"))
             .await
             .expect("guest BPD");
+        assert_eq!(replies.load(Ordering::Relaxed), 2);
         assert_eq!(caps.bpd_version(), 3);
         assert!(caps.allowed_functions().is_none());
         assert_eq!(caps.upd_version(), 0);
@@ -273,6 +292,7 @@ mod tests {
             None,
             1,
             &mut Default::default(),
+            None,
         )
         .expect_err("rejected discovery");
         let feedback = error.feedback();
@@ -297,7 +317,8 @@ mod tests {
                     &response("guest", 1, &body, 4),
                     None,
                     1,
-                    &mut Default::default()
+                    &mut Default::default(),
+                    None,
                 )
                 .is_err()
             );
@@ -307,7 +328,8 @@ mod tests {
                 &response("other", 2, "HIRMG:2:2+0100::Closed'", 3),
                 Some("guest"),
                 2,
-                &mut Default::default()
+                &mut Default::default(),
+                None,
             )
             .is_err()
         );

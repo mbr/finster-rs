@@ -220,6 +220,9 @@ impl From<CapabilityError> for Error {
     }
 }
 
+/// Receives the feedback from a single bank reply without driving the dialog.
+type FeedbackHandler = dyn Fn(&[Feedback]) + Send + Sync;
+
 /// Owns the transport, credentials, counters, parameters and authorization state.
 ///
 /// A client is single-use. After closing or losing a reply, create a new
@@ -235,6 +238,8 @@ pub struct Client<T: Transport> {
     auth: Authorization,
     /// Tracks dialog state and hands challenges to the current operation.
     steps: operation::Steps,
+    /// Optional observer for intermediate and final bank replies.
+    feedback_handler: Option<Box<FeedbackHandler>>,
 }
 
 impl<T: Transport> std::fmt::Debug for Client<T> {

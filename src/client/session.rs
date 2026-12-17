@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     dialog::{Dialog, DialogConfig, MessageBuilder, Responses, request::ResponseSegments},
+    field::administration::feedback::Feedback,
     segments::{SegmentPayload, hi::Hiupd6, hk::Hkend1},
     transport::Transport,
 };
@@ -56,8 +57,19 @@ impl<T: Transport> Client<T> {
             dialog: Dialog::new(config),
             auth: Default::default(),
             steps: Default::default(),
+            feedback_handler: None,
             capabilities: Default::default(),
         }
+    }
+
+    /// Observes decoded bank feedback in wire order, replacing any prior handler.
+    ///
+    /// The handler runs synchronously once per decoded reply, including login,
+    /// discovery, approval polls and termination. Feedback may contain private
+    /// data. References are as reported, before order validation. Use the
+    /// operation result, not these notifications, to determine the outcome.
+    pub fn on_feedback(&mut self, handler: impl Fn(&[Feedback]) + Send + Sync + 'static) {
+        self.feedback_handler = Some(Box::new(handler));
     }
 
     /// Returns the bank and user parameters from login, or an empty snapshot
@@ -246,6 +258,9 @@ impl<T: Transport> Client<T> {
             .map_err(|e| Error::Transport(Box::new(e)))?;
         let profile = if function == "999" { 1 } else { 2 };
         let response = self.dialog.handle_profile(&bytes, profile)?;
+        if let Some(handler) = &self.feedback_handler {
+            handler(&response.bank_feedback());
+        }
         response.validate_references(refs)?;
         Ok(response)
     }

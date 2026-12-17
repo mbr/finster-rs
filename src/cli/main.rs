@@ -14,7 +14,8 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "finster",
     version,
-    about = "Query FinTS accounts, export booked transactions and send SEPA transfers"
+    about = "Query FinTS accounts, export booked transactions and send SEPA transfers",
+    after_long_help = "Bank feedback goes to stderr and may contain private information."
 )]
 struct Cli {
     /// Bank login configuration (TOML).
