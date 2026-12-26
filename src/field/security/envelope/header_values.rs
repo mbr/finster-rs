@@ -5,7 +5,7 @@ use sec::Secret;
 use super::{
     encryption::EncryptionAlgorithm,
     fields::Certificate,
-    policy,
+    policy::{self, PinSystemId},
     signature::{HashAlgorithm, SignatureAlgorithm},
     values::{binary, bytes, num, string, text},
 };
@@ -228,7 +228,8 @@ impl TryFrom<&Hnvsk3> for Body {
     type Error = Error;
 
     fn try_from(h: &Hnvsk3) -> Result<Self, Error> {
-        policy::encryption(h).map_err(|_| Error::Invalid("encryption header policy"))?;
+        policy::encryption(h, PinSystemId::Required)
+            .map_err(|_| Error::Invalid("encryption header policy"))?;
         let mut groups = vec![
             (&h.profile).try_into()?,
             Group(vec![text(&h.function, 3)?]),
@@ -274,7 +275,8 @@ impl TryFrom<Body> for Hnvsk3 {
             compression: scalar(&compression, 3)?.into(),
             certificate: certificate.map(Certificate::try_from).transpose()?,
         };
-        policy::encryption(&h).map_err(|_| Error::Invalid("encryption header policy"))?;
+        policy::encryption(&h, PinSystemId::OptionalForReceiver)
+            .map_err(|_| Error::Invalid("encryption header policy"))?;
         Ok(h)
     }
 }

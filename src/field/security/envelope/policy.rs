@@ -14,15 +14,27 @@ fn require(condition: bool, field: &'static str) -> Result<(), WriteError> {
         .ok_or(WriteError::InvalidField(field))
 }
 
+/// Determines when PIN/TAN identification must include a system ID.
+pub(super) enum PinSystemId {
+    /// Enforce B.9.3 for signatures and outgoing encryption headers.
+    Required,
+    /// Some banks omit the receiver's ID on plaintext reply containers.
+    OptionalForReceiver,
+}
+
 /// Checks PIN/TAN and Secoder identification constraints (B.9.3 and C.2.4).
 fn identity(
     profile: &SecurityProfile,
     function: &str,
     id: &Identification,
+    system_id: PinSystemId,
 ) -> Result<(), WriteError> {
     if profile.method == "PIN" {
+        let optional = id.party == 2 && matches!(system_id, PinSystemId::OptionalForReceiver);
         require(
-            matches!(profile.version, 1 | 2) && id.cid.is_none() && id.system_id.is_some(),
+            matches!(profile.version, 1 | 2)
+                && id.cid.is_none()
+                && (id.system_id.is_some() || optional),
             "PIN/TAN identification",
         )?;
     }
@@ -43,7 +55,12 @@ fn identity(
 pub(super) fn signature(h: &Hnshk4) -> Result<(), WriteError> {
     require(matches!(h.role.as_str(), "1" | "3" | "4"), "signature role")?;
     require(h.timestamp.kind == 1, "security timestamp")?;
-    identity(&h.profile, &h.function, &h.identification)?;
+    identity(
+        &h.profile,
+        &h.function,
+        &h.identification,
+        PinSystemId::Required,
+    )?;
     if h.profile.method == "PIN" {
         let allowed = match h.profile.version {
             1 => h.function == "999",
@@ -80,13 +97,13 @@ pub(super) fn signature(h: &Hnshk4) -> Result<(), WriteError> {
 }
 
 /// Checks encryption roles, timestamp use and known profile-specific fields.
-pub(super) fn encryption(h: &Hnvsk3) -> Result<(), WriteError> {
+pub(super) fn encryption(h: &Hnvsk3, system_id: PinSystemId) -> Result<(), WriteError> {
     require(matches!(h.role.as_str(), "1" | "4"), "encryption role")?;
     require(
         h.timestamp.kind == 1 && h.key_name.key_type == KeyType::Encryption,
         "encryption header",
     )?;
-    identity(&h.profile, &h.function, &h.identification)?;
+    identity(&h.profile, &h.function, &h.identification, system_id)?;
     if h.profile.method == "PIN" {
         require(
             h.function == "998" && h.certificate.is_none(),
