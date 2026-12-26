@@ -352,6 +352,31 @@ fn misplaced_advice_cannot_disappear_on_exemption() {
     }
 }
 
+/// Sparda-Bank Suedwest permits 150 polls and DKB permits 999. Zero is unlimited.
+#[test]
+fn decoupled_status_honors_the_advertised_query_count() {
+    let start = "HIRMS:2:2:4+3955::Approve in app'HITAN:3:7:4+4++ref+Approve'";
+    let wait = body("HIRMS:2:2:3+3956::Pending'HITAN:3:7:3+S++ref'");
+    for (limit, first, retry) in [(150, 2, 2), (999, 5, 3), (0, 1, 1)] {
+        let method = APP.replace(":2:15:3::J", &format!(":{limit}:{first}:{retry}::J"));
+        let mut next = pending(flow(&method), start, 4);
+        for query in 1..=if limit == 0 { 1000 } else { limit } {
+            let delay = if query == 1 { first } else { retry };
+            assert_eq!(next.delay(), Duration::from_secs(delay));
+            let (flow, n, _) = next.resume(&mut MessageBuilder::new(), None).expect("poll");
+            let result = flow.receive(&wait, 3, n);
+            if query == limit {
+                assert!(matches!(result, Err(AuthError::PollLimit)));
+                break;
+            }
+            let AuthOutcome::Challenge(pending) = result.expect("more polls allowed") else {
+                panic!("pending status cannot complete approval");
+            };
+            next = pending;
+        }
+    }
+}
+
 /// Pending status cannot override query limits, change the reference or trigger a TAN prompt.
 #[test]
 fn decoupled_status_is_bounded_and_never_resubmits() {
