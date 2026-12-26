@@ -31,7 +31,7 @@ use finster::{
 pub(super) enum Format {
     /// Original camt.052 XML reports.
     Camt,
-    /// One journal per account using equity:unclassified (camt.052.001.08 only).
+    /// One journal per account using equity:unclassified (camt.052.001.02 or .08).
     Hledger,
 }
 
@@ -45,16 +45,17 @@ fn descriptor(caps: &Capabilities, id: &AccountId, format: Format) -> Result<Str
         .parameter("HICAZS", version)
         .ok_or(Error::Unsupported("missing HKCAZ parameters"))?
         .decode_as::<Hicazs1>()?;
-    let mut formats = params.0.formats.into_iter();
+    let formats = params.0.formats.into_iter();
     match format {
         Format::Camt => formats
             .filter(|s| matches!(s.parse(), Ok(Namespace::Report(_))))
             .max()
             .ok_or(Error::Unsupported("no camt.052 schema advertised")),
         Format::Hledger => formats
-            .find(|s| s == camt::NAMESPACE)
+            .filter(|s| s.parse::<camt::Version>().is_ok())
+            .max()
             .ok_or(Error::Unsupported(
-                "hledger export requires camt.052.001.08",
+                "hledger export requires camt.052.001.02 or camt.052.001.08",
             )),
     }
 }

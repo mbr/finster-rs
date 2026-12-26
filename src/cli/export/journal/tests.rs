@@ -102,11 +102,23 @@ fn journal_from_camt_052_02() {
         </TxDtls></NtryDtls></Ntry></Rpt></BkToCstmrAcctRpt></Document>",
         NAMESPACE.replace(".08", ".02")
     );
+    let batch = document.replace(
+        "<TxDtls>",
+        "<Btch><NbOfTxs>2</NbOfTxs></Btch><TxDtls>
+        <AmtDtls><TxAmt><Amt Ccy='EUR'>7.30</Amt></TxAmt></AmtDtls>
+        </TxDtls><TxDtls><AmtDtls><TxAmt><Amt Ccy='EUR'>5.00</Amt></TxAmt></AmtDtls>",
+    );
     let (bytes, count) = render(vec![document.into_bytes()]).expect("read legacy report");
     assert_eq!(count, 1);
     let journal = String::from_utf8(bytes).expect("UTF-8");
     assert!(journal.starts_with("2025-03-01 Shop\n"));
     assert!(journal.contains("assets:bank:DE09000000000000000001  -12.30 EUR"));
+
+    let (bytes, count) = render(vec![batch.into_bytes()]).expect("read legacy batch");
+    assert_eq!(count, 1);
+    let journal = String::from_utf8(bytes).expect("UTF-8");
+    assert!(journal.contains("payment-amount: 7.30 EUR"));
+    assert!(journal.contains("payment-amount: 5.00 EUR"));
 }
 
 /// Late errors must not produce an apparently complete journal.

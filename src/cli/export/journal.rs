@@ -125,7 +125,11 @@ fn transaction(iban: &str, entry: &Entry) -> Result<Transaction, Box<dyn Error>>
         let description = describe(name, payment);
         if batch {
             comments.push(format!("payment: {}", description.replace(':', "\\x3a")));
-            if let Some(amount) = &payment.amount {
+            // In camt.052.001.02 the transaction amount lives under AmtDtls.
+            if let Some(amount) = payment.amount.as_ref().or_else(|| {
+                let details = payment.amount_details.as_ref()?;
+                Some(&details.transaction.as_ref()?.amount)
+            }) {
                 comments.push(format!(
                     "payment-amount: {} {}",
                     amount.value, amount.currency
