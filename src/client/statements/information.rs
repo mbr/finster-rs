@@ -670,11 +670,12 @@ mod tests {
         );
     }
 
-    /// A v3 request still requires a v1 response with consistent eligibility.
+    /// Rejects unlisted versions and inconsistent SEPA eligibility.
     #[test]
     fn rejects_wrong_report_version_and_incomplete_identifiers() {
         for wire in [
-            &b"HISPA:4:3:3+N:::123::280:10020030'"[..],
+            &b"HISPA:4:4:3+N:::123::280:10020030'"[..],
+            b"HISPA:4:3:3+J:::123::280:10020030'",
             b"HISPA:4:1:3+J:::123::280:10020030'",
         ] {
             let response = ResponseSegments {

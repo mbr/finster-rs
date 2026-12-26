@@ -29,8 +29,8 @@ enum Directory {
     Complete,
     /// The UPD does not list HKSPA.
     Unlisted,
-    /// Discovery returns this response to the unfiltered account inquiry.
-    Lookup(&'static str),
+    /// Negotiated `HKSPA` version and reply to the unfiltered account inquiry.
+    Lookup(u16, &'static str),
 }
 
 /// Serves deterministic BPD, UPD and discovery rows without a network transport.
@@ -58,6 +58,10 @@ impl Transport for Bank {
         let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("signed body");
         let data = match (self.directory, n) {
             (directory, 1) => {
+                let (version, reserved) = match directory {
+                    Directory::Lookup(2, _) => (2, ""),
+                    _ => (3, ":0"),
+                };
                 let permission = if matches!(directory, Directory::Unlisted) {
                     ""
                 } else {
@@ -73,28 +77,36 @@ impl Transport for Bank {
                     concat!(
                         "HIBPA:3:3:4+3+280:10020030+Bank+1+1:2:3+300+100'",
                         "HICAZS:4:1:4+1+1+1+90:N:N:urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08'",
-                        "HISPAS:5:3:4+1+1+1+N:{}:N:N:0'",
+                        "HISPAS:5:{}:4+1+1+1+N:{}:N:N{}'",
                         "HIPINS:6:1:4+1+1+0+:::::HKCAZ:N:HKSPA:N'HIUPA:7:4:4+12345+4+0'",
                         "HIUPD:8:6:4+{}+{}+12345+1+EUR+Holder++Giro++HKCAZ:1{}{}'"
                     ),
-                    self.policy, self.national, self.iban, permission, extension
+                    version, self.policy, reserved, self.national, self.iban, permission, extension
                 )
             }
-            (Directory::Lookup(reply), 2) => {
+            (Directory::Lookup(version, reply), 2) => {
                 let [_, order, _] = inner.as_slice() else {
                     panic!("expected one discovery order")
                 };
-                assert_eq!((order.seg_type(), order.version()), ("HKSPA", 3));
-                assert!(
-                    order
-                        .decode_as::<crate::segments::hk::Hkspa3>()
-                        .expect("discovery")
-                        .kontoverbindung
-                        .is_empty()
-                );
+                assert_eq!((order.seg_type(), order.version()), ("HKSPA", version));
+                let accounts = match version {
+                    2 => {
+                        order
+                            .decode_as::<crate::segments::hk::Hkspa2>()
+                            .expect("discovery")
+                            .kontoverbindung
+                    }
+                    _ => {
+                        order
+                            .decode_as::<crate::segments::hk::Hkspa3>()
+                            .expect("discovery")
+                            .kontoverbindung
+                    }
+                };
+                assert!(accounts.is_empty());
                 reply.into()
             }
-            (Directory::Complete | Directory::Unlisted, 2) | (Directory::Lookup(_), 3) => {
+            (Directory::Complete | Directory::Unlisted, 2) | (Directory::Lookup(..), 3) => {
                 let expected = self
                     .expected
                     .expect("unexpected turnover after failed resolution");
@@ -156,18 +168,37 @@ async fn exercise(
     assert_eq!(result.is_ok(), expected.is_some(), "{result:?}");
     assert_eq!(
         client.transport.exchanges.load(Ordering::Relaxed),
-        1 + usize::from(matches!(directory, Directory::Lookup(_)))
+        1 + usize::from(matches!(directory, Directory::Lookup(..)))
             + usize::from(expected.is_some())
     );
+}
+
+/// DKB answers `HKSPA:3` with the matching `HISPA` version from the index.
+#[tokio::test]
+async fn discovers_kti_from_hispa3() {
+    let reply = "HIRMS:3:2:3+0020::OK'HISPA:4:3:3+J:DE00123:ABCDEF12:123:01:280:10020030'";
+    exercise(Directory::Lookup(2, reply), 'N', NATIONAL, "", None).await;
+    exercise(Directory::Lookup(3, reply), 'N', NATIONAL, "", Some(PAIR)).await;
+}
+
+/// The DKB version convention also applies to the index entry for `HKSPA:2`.
+#[tokio::test]
+async fn discovers_kti_from_hispa2() {
+    let reply = "HIRMS:3:2:3+0020::OK'HISPA:4:2:3+J:DE00123:ABCDEF12:123:01:280:10020030'";
+    exercise(Directory::Lookup(3, reply), 'N', NATIONAL, "", None).await;
+    exercise(Directory::Lookup(2, reply), 'N', NATIONAL, "", Some(PAIR)).await;
 }
 
 /// Applies national permission to both complete UPD and discovered identifiers.
 #[tokio::test]
 async fn policy_selects_exact_kti() {
-    let lookup = Directory::Lookup(concat!(
-        "HIRMS:3:2:3+0020::OK'HISPA:4:1:3+J:DE00456:OTHERB12:123:02:280:10020030",
-        "+J:DE00789:THIRDB12:123:01:280:10020030+J:DE00123:ABCDEF12:123:01:280:10020030'"
-    ));
+    let lookup = Directory::Lookup(
+        3,
+        concat!(
+            "HIRMS:3:2:3+0020::OK'HISPA:4:1:3+J:DE00456:OTHERB12:123:02:280:10020030",
+            "+J:DE00789:THIRDB12:123:01:280:10020030+J:DE00123:ABCDEF12:123:01:280:10020030'"
+        ),
+    );
     for (policy, expected) in [('N', PAIR), ('J', BOTH)] {
         exercise(
             Directory::Complete,
@@ -185,7 +216,10 @@ async fn policy_selects_exact_kti() {
 /// Requires national permission for unlisted discovery or a matched non-SEPA row.
 #[tokio::test]
 async fn domestic_only_requires_national_permission() {
-    let non_sepa = Directory::Lookup("HIRMS:3:2:3+0020::OK'HISPA:4:1:3+N:::123:01:280:10020030'");
+    let non_sepa = Directory::Lookup(
+        3,
+        "HIRMS:3:2:3+0020::OK'HISPA:4:1:3+N:::123:01:280:10020030'",
+    );
     for (policy, expected) in [('N', None), ('J', Some("::123:01:280:10020030"))] {
         exercise(Directory::Unlisted, policy, NATIONAL, "DE00123", expected).await;
         exercise(non_sepa, policy, NATIONAL, "", expected).await;
@@ -216,6 +250,6 @@ async fn failed_discovery_blocks_turnover() {
             "HIRMS:3:2:3+9010::Rejected'HISPA:4:1:3+J:DE00123:ABCDEF12:123:01:280:10020030'",
         ),
     ] {
-        exercise(Directory::Lookup(reply), 'J', NATIONAL, iban, None).await;
+        exercise(Directory::Lookup(3, reply), 'J', NATIONAL, iban, None).await;
     }
 }
