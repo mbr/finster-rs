@@ -53,7 +53,8 @@ pub enum TurnoverReport {
 /// One response page, preserving field and record boundaries for reassembly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnoverPage<R> {
-    /// All data segments on this page, or none for an explicit no-entries reply.
+    /// All data segments on this page, including any `camt.052` period
+    /// documents returned with no-entries feedback.
     pub records: Vec<R>,
     /// Whether the bank has more data for this order.
     pub more: bool,

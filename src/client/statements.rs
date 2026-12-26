@@ -99,15 +99,20 @@ impl Pages {
     }
 }
 
-/// Identifies an explicit empty result rather than treating missing data as success.
+/// Identifies explicit no-entries feedback, independent of document presence.
 fn has_no_entries(response: &ResponseSegments) -> bool {
     response.codes.iter().any(|c| c.message.code() == "3010")
 }
 
 /// Decodes the complete data set for a single already-correlated order.
 fn records<P: SegmentPayload>(response: &ResponseSegments) -> Result<Vec<P>, Error> {
-    if has_no_entries(response) != response.data.is_empty() {
-        return Err(Error::Protocol("missing or contradictory statement data"));
+    match (response.data.is_empty(), has_no_entries(response)) {
+        (true, false) => return Err(Error::Protocol("missing statement data")),
+        // A camt.052 period document can contain balances but no entries.
+        (false, true) if (P::TYPE, P::VERSION) != ("HICAZ", 1) => {
+            return Err(Error::Protocol("contradictory statement data"));
+        }
+        _ => (),
     }
     response
         .data
