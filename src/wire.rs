@@ -294,7 +294,7 @@ impl ParsedSegment {
                 "invalid segment header",
             )));
         }
-        let result = crate::serde::de::from_body(self).map_err(DecodeError::Payload);
+        let result = T::decode_body(self);
         tracing::debug!(
             segment_type = T::TYPE,
             version = T::VERSION,
@@ -303,9 +303,10 @@ impl ParsedSegment {
             groups = self.data.len(),
             binary_elements = self.binary_fields.len(),
             decoded = result.is_ok(),
+            reason = result.as_ref().err().map(tracing::field::display),
             "interpreted FinTS segment"
         );
-        result
+        result.map_err(DecodeError::Payload)
     }
 
     /// Returns the segment type identifier (e.g., "HNHBK", "HIRMG").

@@ -275,8 +275,7 @@ impl TryFrom<Body> for Hnvsk3 {
             compression: scalar(&compression, 3)?.into(),
             certificate: certificate.map(Certificate::try_from).transpose()?,
         };
-        policy::encryption(&h, PinSystemId::OptionalForReceiver)
-            .map_err(|_| Error::Invalid("encryption header policy"))?;
+        policy::encryption(&h, PinSystemId::OptionalForReceiver).map_err(Error::validation)?;
         Ok(h)
     }
 }

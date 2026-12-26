@@ -6,7 +6,11 @@ use std::fmt;
 
 use sec::Secret;
 
-use crate::segments::{SegmentPayload, hn::Hnvsk3};
+use crate::{
+    segments::{SegmentPayload, hn::Hnvsk3},
+    serde::{Error, de::from_body, value::Body},
+    wire::ParsedSegment,
+};
 
 /// Encryption algorithm and parameters in HBCI's `Verschluesselungsalgorithmus` DEG.
 #[derive(Clone, Eq, PartialEq)]
@@ -41,6 +45,10 @@ impl fmt::Debug for Hnvsk3 {
 impl SegmentPayload for Hnvsk3 {
     const TYPE: &'static str = "HNVSK";
     const VERSION: u16 = 3;
+
+    fn decode_body(segment: &ParsedSegment) -> Result<Self, Error> {
+        Self::try_from(from_body::<Body>(segment)?)
+    }
 }
 
 #[cfg(test)]

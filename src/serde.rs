@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use crate::wire::writer::WriteError;
+
 pub mod de;
 pub mod ser;
 pub mod value;
@@ -19,6 +21,18 @@ pub enum Error {
     /// A Serde implementation rejected the data.
     #[error("invalid FinTS payload")]
     Custom,
+}
+
+impl Error {
+    /// Retains only static diagnostics from shared read/write validators.
+    pub(crate) fn validation(error: impl Into<WriteError>) -> Self {
+        match error.into() {
+            WriteError::InvalidField(field) => Self::Invalid(field),
+            WriteError::InvalidCharacter => Self::Invalid("invalid FinTS character"),
+            WriteError::Payload(error) => error,
+            WriteError::InvalidHeader | WriteError::MessageTooLarge => Self::Custom,
+        }
+    }
 }
 
 impl ::serde::ser::Error for Error {

@@ -188,6 +188,23 @@ macro_rules! legacy_mobile_parameters {
     };
 }
 
+/// Decodes `HITANS` layouts without losing their field validation errors.
+macro_rules! tan_parameter_layout {
+    ($name:ident, $version:literal) => {
+        impl crate::segments::SegmentPayload for $name {
+            const TYPE: &'static str = "HITANS";
+            const VERSION: u16 = $version;
+
+            fn decode_body(
+                segment: &crate::wire::ParsedSegment,
+            ) -> Result<Self, crate::serde::Error> {
+                let body = crate::serde::de::from_body::<crate::serde::value::Body>(segment)?;
+                Self::try_from(body).map_err(crate::serde::Error::validation)
+            }
+        }
+    };
+}
+
 /// Defines a parameter segment with its version-specific method layout.
 macro_rules! legacy_params_payload {
     ($name:ident, $version:literal, $method:ident, |$m:ident, $o:ident| $valid:expr $(, $signature:ident)?) => {
@@ -266,10 +283,7 @@ macro_rules! legacy_params_payload {
             }
         }
 
-        impl crate::segments::SegmentPayload for $name {
-            const TYPE: &'static str = "HITANS";
-            const VERSION: u16 = $version;
-        }
+        tan_parameter_layout!($name, $version);
     };
 }
 

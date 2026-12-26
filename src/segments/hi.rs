@@ -330,10 +330,7 @@ macro_rules! tan_advertisement {
             }
         }
 
-        impl crate::segments::SegmentPayload for $name {
-            const TYPE: &'static str = "HITANS";
-            const VERSION: u16 = $version;
-        }
+        tan_parameter_layout!($name, $version);
     };
 }
 

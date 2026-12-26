@@ -25,6 +25,13 @@ pub trait SegmentPayload: ::serde::Serialize + ::serde::de::DeserializeOwned + S
     /// Segment version number.
     const VERSION: u16;
 
+    /// Reads the body after [`crate::wire::ParsedSegment::decode_as`] has
+    /// checked the header. Layouts with typed validation can convert the body
+    /// directly to preserve static reasons that Serde's `custom` must discard.
+    fn decode_body(segment: &crate::wire::ParsedSegment) -> Result<Self, crate::serde::Error> {
+        crate::serde::de::from_body(segment)
+    }
+
     /// Checks the layout's reference policy, not the identity of the referenced segment.
     ///
     /// Most bank information layouts (`HI`) require a reference; other layouts
