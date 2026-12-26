@@ -58,6 +58,31 @@ fn canonicalizes_absent_signature_fields() {
     check_write(header, 2, canonical);
 }
 
+/// DKB omits the receiver's system ID on inbound PIN `HNVSK` headers only.
+#[test]
+fn pin_receiver_without_system_id_is_read_only() {
+    let wire = "HNVSK:998:3+PIN:1+998+1+2+1+2:2:13:@8@        :5:1+280:10020030:A:V:0:0+0'";
+    let header = read::<Hnvsk3>(wire.as_bytes()).expect("receiver without a system ID");
+    assert_eq!(header.identification.party, 2);
+    assert!(header.identification.system_id.is_none());
+    assert!(header.identification.cid.is_none());
+    let mut out = Vec::new();
+    assert!(
+        MessageWriter::new(&mut out)
+            .write_payload(998, None, &header)
+            .is_err()
+    );
+    assert!(out.is_empty());
+    for (from, to) in [
+        ("+2+", "+1+"),
+        ("+2+", "+2:@1@x+"),
+        ("PIN:1", "PIN:3"),
+        ("+998+", "+999+"),
+    ] {
+        assert!(read::<Hnvsk3>(wire.replace(from, to).as_bytes()).is_err());
+    }
+}
+
 /// The profile, key use and procedure in a header must be mutually consistent
 /// even when parsing the segment without dialog state.
 #[test]
@@ -69,6 +94,7 @@ fn rejects_contradictory_header_fields_on_read_and_write() {
         ("+1+1::S1", "+2+1::S1"),
         ("1::S1", "1:@1@x:S1"),
         ("1::S1", "1"),
+        ("1::S1", "2"),
         (":S:0:0", ":V:0:0"),
         ("+1:2024", "+6:2024"),
         ("'", "+3:@1@x'"),
