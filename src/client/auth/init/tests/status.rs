@@ -10,7 +10,11 @@ use std::{
 
 use super::{config, response};
 use crate::{
-    client::{Client, Error, capabilities::Capabilities, login::LoginStep},
+    client::{
+        Client, Error,
+        capabilities::{Capabilities, PermissionStatus},
+        login::LoginStep,
+    },
     parse_message,
     transport::Transport,
 };
@@ -109,6 +113,44 @@ async fn login(status: &str) -> Result<Arc<Capabilities>, Error> {
         assert_eq!(client.accounts().count(), 0);
     }
     result
+}
+
+/// Sparda announces replacement UPD on the status order without sending BPD.
+/// Both reference conventions must preserve the unlisted-order policy.
+#[tokio::test]
+async fn replacement_upd_matches_its_announcement() {
+    let status = concat!(
+        "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+3050::Updated+0900::Approved+0020::OK'",
+        "HIUPA:4:4:3+12345+1+0'HIUPD:5:6:3+01::280:10020030++12345+++Holder'",
+        "HITAN:6:7:3+S++ref'",
+    );
+    let caps = login(status).await.expect("replacement UPD");
+    let (id, _) = caps.accounts().next().expect("account");
+    assert_eq!(
+        caps.account_permission(id, "HKSAL"),
+        Ok(PermissionStatus::Forbidden)
+    );
+    let original = concat!(
+        "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+0020::OK'HIRMS:4:2:4+3050::Updated'",
+        "HIUPA:5:4:4+12345+2+1'HIUPD:6:6:4+01::280:10020030++12345+++Holder'",
+        "HITAN:7:7:3+S++ref'",
+    );
+    let caps = login(original).await.expect("original settings reference");
+    let (id, _) = caps.accounts().next().expect("account");
+    assert_eq!(
+        caps.account_permission(id, "HKSAL"),
+        Ok(PermissionStatus::CheckOnline)
+    );
+    for wrong in [
+        status.replace("HIUPA:4:4:3", "HIUPA:4:4:4"),
+        "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+3050::Updated+0020::OK'HITAN:4:7:3+S++ref'".into(),
+        status.replace("3050::", "3050:1:"),
+        original
+            .replace("HIUPA:5:4:4", "HIUPA:5:4:3")
+            .replace("HIUPD:6:6:4", "HIUPD:6:6:3"),
+    ] {
+        assert!(login(&wrong).await.is_err(), "{wrong}");
+    }
 }
 
 /// DKB binds the entire snapshot to the standalone `HKTAN`. Keep that
