@@ -3473,11 +3473,19 @@ payload!(hi::Hipwe2, "HIPWE", 2, true);
 payload!(hi::Hipwes1, "HIPWES", 1, true);
 payload!(hi::Hipwls1, "HIPWLS", 1, true);
 payload!(hi::Hisccs1, "HISCCS", 1, true);
-value_record!(hi::Hispa1, Segment,
-    sepakontoverbindung: list(1, 0, 999) put group(KontoverbindungZvInternationalV1);
-);
-value_serde!(hi::Hispa1, Body, new);
-payload!(hi::Hispa1, "HISPA", 1, true);
+/// Binds each indexed `HISPA` version to the common `ktz` layout in C.10.1.
+macro_rules! hispa_layout {
+    ($name:path, $version:literal) => {
+        value_record!($name, Segment,
+            sepakontoverbindung: list(1, 0, 999) put group(KontoverbindungZvInternationalV1);
+        );
+        value_serde!($name, Body, new);
+        payload!($name, "HISPA", $version, true);
+    };
+}
+hispa_layout!(hi::Hispa1, 1);
+hispa_layout!(hi::Hispa2, 2);
+hispa_layout!(hi::Hispa3, 3);
 payload!(hi::Hispas1, "HISPAS", 1, true);
 payload!(hi::Hispas2, "HISPAS", 2, true);
 payload!(hi::Hispas3, "HISPAS", 3, true);

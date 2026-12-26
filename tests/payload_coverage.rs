@@ -53,5 +53,5 @@ fn recognized_layouts_have_versioned_segment_payloads() {
         expected.difference(&pairs).collect::<Vec<_>>(),
         pairs.difference(&expected).collect::<Vec<_>>(),
     );
-    assert_eq!(pairs.len(), 715);
+    assert_eq!(pairs.len(), 717);
 }

@@ -401,8 +401,8 @@ HISHV	3	recognized	definition	FinTS_3.0_Formals.pdf#page=89
 HISLAS	2	source-only	reference-only	FinTS_3.0_Security_PINTAN.pdf#page=236
 HISLAS	6	source-only	reference-only	FinTS_3.0_Formals.pdf#page=162
 HISPA	1	recognized	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=408;FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=411;FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=414
-HISPA	2	source-only	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=971
-HISPA	3	source-only	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=971
+HISPA	2	recognized	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=971
+HISPA	3	recognized	reference-only	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=971
 HISPAS	1	recognized	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=408
 HISPAS	2	recognized	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=411
 HISPAS	3	recognized	definition	FinTS_3.0_Messages_Geschaeftsvorfaelle.pdf#page=414

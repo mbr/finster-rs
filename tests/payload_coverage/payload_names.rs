@@ -28,7 +28,7 @@ payloads! {
         Hipros4 Hipsas1 Hipsps1 Hipua1 Hipuas1 Hipur1 Hipurs1 Hipvb1 Hipvb2 Hipvbs1 Hipvbs2 Hipvls1
         Hipvls2 Hipwas1 Hipwas2 Hipwb1 Hipwb2 Hipwbs1 Hipwbs2 Hipwe1 Hipwe2 Hipwes1 Hipwes2 Hipwls1
         Hiqtgs1 Hirmg2 Hirms2 Hisal6 Hisal7 Hisal8 Hisals6 Hisals7 Hisals8 Hisccs1 Hishv3 Hispa1
-        Hispas1 Hispas2 Hispas3 Hisrbs2 Hisrk2 Hisrks2 Hissp3 Hissr1 Hissrs1 Hisyn4 Hiszt1 Hiszts1
+        Hispa2 Hispa3 Hispas1 Hispas2 Hispas3 Hisrbs2 Hisrk2 Hisrks2 Hissp3 Hissr1 Hissrs1 Hisyn4 Hiszt1 Hiszts1
         Hitab1 Hitab2 Hitab3 Hitab4 Hitab5 Hitabs1 Hitabs2 Hitabs3 Hitabs4 Hitabs5 Hitan1 Hitan2
         Hitan3 Hitan4 Hitan5 Hitan6 Hitan7 Hitans1 Hitans2 Hitans3 Hitans4 Hitans5 Hitans6 Hitans7
         Hitaus1 Hitaus2 Hitaus3 Hitaz1 Hitaz2 Hitazs1 Hitazs2 Hitmls1 Hitmls2 Hitmvs3 Hitsys1 Hiupa4

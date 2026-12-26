@@ -144,18 +144,38 @@ fn allows_all(segment: &ParsedSegment) -> Result<bool, Error> {
 }
 
 /// Collects every account group and checks the conditional international fields.
-fn sepa_page(response: &ResponseSegments) -> Result<Vec<KontoverbindungZvInternationalV1>, Error> {
+fn sepa_page(
+    response: &ResponseSegments,
+    request_version: u16,
+) -> Result<Vec<KontoverbindungZvInternationalV1>, Error> {
     if response.data.is_empty() && !super::has_no_entries(response) {
         return Err(Error::Protocol("missing HISPA"));
     }
     let mut rows = Vec::new();
     for segment in &response.data {
-        rows.extend(
-            segment
-                .decode_as::<hi::Hispa1>()
-                .map_err(Error::Decode)?
-                .sepakontoverbindung,
-        );
+        // Messages C.10.1 prints version 1 for every HISPA body, but E.1
+        // also lists the versions matching the corresponding HKSPA orders.
+        rows.extend(match (request_version, segment.version()) {
+            (_, 1) => {
+                segment
+                    .decode_as::<hi::Hispa1>()
+                    .map_err(Error::Decode)?
+                    .sepakontoverbindung
+            }
+            (2, 2) => {
+                segment
+                    .decode_as::<hi::Hispa2>()
+                    .map_err(Error::Decode)?
+                    .sepakontoverbindung
+            }
+            (3, 3) => {
+                segment
+                    .decode_as::<hi::Hispa3>()
+                    .map_err(Error::Decode)?
+                    .sepakontoverbindung
+            }
+            _ => return Err(Error::Protocol("unexpected HISPA version for HKSPA")),
+        });
     }
     if !rows.is_empty() && super::has_no_entries(response) {
         return Err(Error::Protocol("contradictory HISPA empty result"));
@@ -408,7 +428,7 @@ impl<T: Transport> Client<T> {
                     }
                     _ => return Err(Error::Unsupported("HKSPA version")),
                 };
-                let rows = sepa_page(&response)?;
+                let rows = sepa_page(&response, version)?;
                 if !selected.is_empty()
                     && rows.iter().any(|r| !selected.iter().any(|a| matches(r, a)))
                 {
@@ -682,7 +702,7 @@ mod tests {
                 data: parse_message(wire).expect("fixture"),
                 codes: Vec::new(),
             };
-            assert!(sepa_page(&response).is_err());
+            assert!(sepa_page(&response, 3).is_err());
         }
     }
 }

@@ -66,6 +66,8 @@ fn report() -> String {
         let status = match (source, id, version) {
             // HITAUS v3 has a concrete PIN/TAN codec despite its provenance.
             ("reference-only", "HITAUS", Some(3)) => "recognized",
+            // The indexed HISPA versions share the printed version 1 body.
+            ("reference-only", "HISPA", Some(2 | 3)) => "recognized",
             ("reference-only", _, _) => "source-only",
             (_, _, None) => panic!("definition without a version: {id}"),
             (_, _, Some(v)) if unsupported.remove(&(id, v)) => "known-unimplemented",

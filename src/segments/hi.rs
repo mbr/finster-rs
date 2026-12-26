@@ -2955,6 +2955,14 @@ record!(Hispa1,
     sepakontoverbindung: Vec<schema_layouts::KontoverbindungZvInternationalV1>,
 );
 
+record!(Hispa2,
+    sepakontoverbindung: Vec<schema_layouts::KontoverbindungZvInternationalV1>,
+);
+
+record!(Hispa3,
+    sepakontoverbindung: Vec<schema_layouts::KontoverbindungZvInternationalV1>,
+);
+
 record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hispas1,
     #[serde(serialize_with = "schema_layouts::RowHiaoms2MaximaleAnzahlAuftraege::put", deserialize_with = "schema_layouts::RowHiaoms2MaximaleAnzahlAuftraege::required")] maximale_anzahl_auftraege: u64,
     #[serde(serialize_with = "schema_layouts::RowHiaoms2AnzahlSignaturenMindestens::put", deserialize_with = "schema_layouts::RowHiaoms2AnzahlSignaturenMindestens::required")] anzahl_signaturen_mindestens: u64,
