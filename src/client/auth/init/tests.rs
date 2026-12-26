@@ -52,6 +52,25 @@ fn permission_probe_rejects_mixed_failures_and_personal_data() {
     }
 }
 
+/// Sparda includes PIN validity on `HKVVB` alongside the permission list.
+/// It neither acknowledges the probe nor cancels a denial.
+#[test]
+fn permission_probe_allows_pin_notice_without_counting_it_as_success() {
+    let probe = |feedback: &str| {
+        let wire = format!("HIRMG:2:2+3060::Warnings'HIRMS:3:2:4+3920::Allowed:900+{feedback}'");
+        discovery_closed(&parse_message(wire.as_bytes()).expect("feedback"), 4)
+    };
+    assert!(!probe("0901::Valid+0020::OK").expect("acknowledged probe"));
+    for wrong in [
+        "0901::Valid",
+        "0901::Valid+0020::OK+9942::Rejected",
+        "0900::Valid+0020::OK",
+        "0902::Unknown+0020::OK",
+    ] {
+        assert!(probe(wrong).is_err());
+    }
+}
+
 /// Responds to a permission probe, its end, a fresh login, and its continuation.
 #[derive(Default)]
 struct Peer {
