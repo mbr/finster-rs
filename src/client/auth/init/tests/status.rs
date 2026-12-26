@@ -111,6 +111,35 @@ async fn login(status: &str) -> Result<Arc<Capabilities>, Error> {
     result
 }
 
+/// DKB acknowledges the login message and returns personalized parameters,
+/// but reports only `0900` on the status order.
+#[tokio::test]
+async fn approval_with_acknowledged_personalized_login() {
+    let status = concat!(
+        "HIRMG:2:2+0010::Received'HIRMS:3:2:3+0900::Approved'",
+        "HITAN:4:7:3+S++ref+'HIUPA:5:4:4+12345+0+0'",
+    );
+    login(status).await.expect("acknowledged login");
+    for wrong in [
+        status.replace("0010", "0940"),
+        status.replace("0010", "0901"),
+        status.replace("0900", "0090"),
+        status.replace("0900", "0901"),
+        status.replace("0900", "3913"),
+        status.replace("0900::", "0900:1:"),
+        status.replace("0900::", "3956::Pending+0900::"),
+        status.replace("HIRMS:3:2:3", "HIRMS:3:2:4"),
+        status.replace("S++ref+", "S++other+"),
+        status.replace("S++ref+", "S++ref+New"),
+        status.replace("S++ref+", "2++ref+"),
+        status.replace("12345", "other"),
+        status.replace("HIUPA:5:4:4+12345+0+0'", ""),
+        status.replace("HIUPA:5:4:4+12345+0+0'", &bank(4, 5)),
+    ] {
+        assert!(login(&wrong).await.is_err(), "{wrong}");
+    }
+}
+
 /// DKB summarizes a permitted-method warning on final login with `3060`.
 #[tokio::test]
 async fn method_warning_explains_login_summary() {
