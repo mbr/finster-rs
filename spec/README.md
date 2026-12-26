@@ -32,7 +32,9 @@ The Markdown companions reproduce the German text, page by page. Each `Seite` he
 
 Official source: <https://www.fints.org/>
 
-## Historical extension
+## Historical specifications
+
+The [HBCI 2.2 base specification](extensions/hbci22/README.md) includes the version 5 `HKKAZ`, `HIKAZ` and `HIKAZS` layouts. Its own redistribution terms apply.
 
 The [HBCI 2.2 PIN/TAN extension](extensions/hbci22-pintan/README.md) (SIZ/GAD, version 1.01, 08.05.2002) is catalogued separately, with its own publishers, source, PDF and page-linked transcription. It is not part of the FinTS 3.0 document set above.
 
