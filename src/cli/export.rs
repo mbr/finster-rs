@@ -224,6 +224,7 @@ mod tests {
     fn negotiates_only_booked_camt_period_orders() {
         let report = buchfink::camt::NAMESPACE;
         let newer = report.replace(".08", ".09");
+        let older = report.replace(".08", ".02");
         let statement = report.replace(".052.", ".053.");
         for (job, offered, raw, journal) in [
             (
@@ -232,6 +233,14 @@ mod tests {
                 Some(newer.as_str()),
                 Some(report),
             ),
+            // ING offers only camt.052.001.02. Prefer .08 when both are available.
+            (
+                "HKCAZ",
+                vec![&older],
+                Some(older.as_str()),
+                Some(older.as_str()),
+            ),
+            ("HKCAZ", vec![&older, report], Some(report), Some(report)),
             ("HKCAZ", vec![&newer], Some(newer.as_str()), None),
             ("HKCAN", vec![report], None, None),
             ("HKCAZ", vec![&statement], None, None),

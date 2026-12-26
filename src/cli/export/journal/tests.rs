@@ -88,6 +88,27 @@ fn booked_movements_and_matching_evidence() {
     );
 }
 
+/// ING sends a scalar booking status and names the creditor directly.
+#[test]
+fn journal_from_camt_052_02() {
+    let document = format!(
+        "<Document xmlns='{}'><BkToCstmrAcctRpt>
+        <GrpHdr><MsgId>01</MsgId><CreDtTm>2025-03-03T11:00:00Z</CreDtTm></GrpHdr>
+        <Rpt><Id>1</Id><CreDtTm>2025-03-03T11:00:00Z</CreDtTm>
+        <Acct><Id><IBAN>DE09000000000000000001</IBAN></Id></Acct>
+        <Ntry><Amt Ccy='EUR'>12.30</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts>
+        <BookgDt><Dt>2025-03-01</Dt></BookgDt><BkTxCd><Prtry><Cd>001</Cd></Prtry></BkTxCd>
+        <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Shop</Nm></Cdtr></RltdPties>
+        </TxDtls></NtryDtls></Ntry></Rpt></BkToCstmrAcctRpt></Document>",
+        NAMESPACE.replace(".08", ".02")
+    );
+    let (bytes, count) = render(vec![document.into_bytes()]).expect("read legacy report");
+    assert_eq!(count, 1);
+    let journal = String::from_utf8(bytes).expect("UTF-8");
+    assert!(journal.starts_with("2025-03-01 Shop\n"));
+    assert!(journal.contains("assets:bank:DE09000000000000000001  -12.30 EUR"));
+}
+
 /// Late errors must not produce an apparently complete journal.
 #[test]
 fn rejects_ambiguous_or_incomplete_history() {
