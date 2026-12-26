@@ -1,5 +1,6 @@
 //! Exercises permission discovery and a subsequent authenticated dialog on a synthetic transport.
 
+mod legacy;
 mod status;
 
 use std::{
