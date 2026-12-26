@@ -111,6 +111,44 @@ async fn login(status: &str) -> Result<Arc<Capabilities>, Error> {
     result
 }
 
+/// DKB binds the entire snapshot to the standalone `HKTAN`. Keep that
+/// reference on indexed parameters and still check the pinned method.
+#[tokio::test]
+async fn status_bound_parameters_keep_their_references() {
+    let status = format!(
+        "HIRMG:2:2+0010::OK'HIRMS:3:2:3+3920::Allowed:900+0020::OK'\
+         HITAN:4:7:3+S++ref'{}HIUPA:7:4:3+12345+1+0'\
+         HIUPD:8:6:3+01::280:10020030++12345+++Holder'",
+        bank(3, 5)
+    );
+    let caps = login(&status).await.expect("status snapshot");
+    assert_eq!(
+        caps.parameter("HITANS", 7).expect("method").reference(),
+        Some(3)
+    );
+    assert_eq!(caps.allowed_functions(), Some([900].as_slice()));
+    assert_eq!(caps.accounts().count(), 1);
+    let approved = status
+        .replace("0010", "3060::Warnings+0010")
+        .replace("0020::", "0900::");
+    login(&approved)
+        .await
+        .expect("approved login with warnings");
+    for wrong in [
+        status.replace("HIUPD:8:6:3", "HIUPD:8:6:4"),
+        status.replace("HITANS:6:7:3", "HITANS:6:7:4"),
+        status.replace("HIBPA:5:3:3", "HIBPA:5:3:4"),
+        status.replace("HIUPA:7:4:3", "HIUPA:7:4:5"),
+        status.replace("Allowed:900", "Allowed:901"),
+        status.replace("Allowed:900", "Allowed:900:900"),
+        status.replace("280:10020030+Bank", "280:10020031+Bank"),
+        status.replace("0020::", "3956::"),
+        status.replace("+S++", "+4++"),
+    ] {
+        assert!(login(&wrong).await.is_err(), "{wrong}");
+    }
+}
+
 /// DKB acknowledges the login message and returns personalized parameters,
 /// but reports only `0900` on the status order.
 #[tokio::test]
