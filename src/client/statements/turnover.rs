@@ -620,6 +620,7 @@ mod tests {
         );
     }
 
+    /// The DKB and ING `3010` exception for `HICAZ` does not apply to SWIFT.
     #[test]
     fn preserves_swift_field_boundaries_and_accepts_explicitly_empty_pending_set() {
         let reply = response(b"HIKAZ:5:7:3+@2@AB+@1@P'HIKAZ:6:7:3+@1@C'");
@@ -646,5 +647,7 @@ mod tests {
                 .records
                 .is_empty()
         );
+        empty.data = reply.data;
+        assert!(read_page(&empty, false, |r: Hikaz7| Ok(swift(r.booked, r.pending))).is_err());
     }
 }

@@ -9,7 +9,10 @@ use sec::Secret;
 
 use super::envelope;
 use crate::{
-    client::{Client, statements::turnover::TurnoverFormat},
+    client::{
+        Client, Error,
+        statements::turnover::{TurnoverFormat, TurnoverPage, TurnoverReport},
+    },
     dialog::DialogConfig,
     parse_message,
     transport::Transport,
@@ -45,6 +48,8 @@ struct Bank {
     directory: Directory,
     /// Exact permitted HKCAZ selector, or none if resolution must fail.
     expected: Option<&'static str>,
+    /// Optional complete reply to the period inquiry.
+    turnover_reply: Option<String>,
     /// Counts all requests including initialization.
     exchanges: AtomicUsize,
 }
@@ -118,6 +123,9 @@ impl Transport for Bank {
                     order.deg(0).expect("account KTI"),
                     expected.split(':').map(str::as_bytes).collect::<Vec<_>>()
                 );
+                if let Some(reply) = &self.turnover_reply {
+                    return Ok(envelope(n, reply));
+                }
                 format!(
                     "HIRMS:3:2:3+0020::OK'HICAZ:4:1:3+{expected}+urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08+@1@x'"
                 )
@@ -136,15 +144,26 @@ async fn exercise(
     iban: &'static str,
     expected: Option<&'static str>,
 ) {
+    let result = transactions(Bank {
+        policy,
+        national,
+        iban,
+        directory,
+        expected,
+        turnover_reply: None,
+        exchanges: AtomicUsize::new(0),
+    })
+    .await;
+    assert_eq!(result.is_ok(), expected.is_some(), "{result:?}");
+}
+
+/// Retrieves one period and checks that no order was skipped or retried.
+async fn transactions(bank: Bank) -> Result<Vec<TurnoverPage<TurnoverReport>>, Error> {
+    let exchanges = 1
+        + usize::from(matches!(bank.directory, Directory::Lookup(..)))
+        + usize::from(bank.expected.is_some());
     let mut client = Client::new(
-        Bank {
-            policy,
-            national,
-            iban,
-            directory,
-            expected,
-            exchanges: AtomicUsize::new(0),
-        },
+        bank,
         DialogConfig {
             bank_code: "10020030".into(),
             user_id: "12345".into(),
@@ -165,12 +184,53 @@ async fn exercise(
             TurnoverFormat::Camt052("urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"),
         )
         .await;
-    assert_eq!(result.is_ok(), expected.is_some(), "{result:?}");
     assert_eq!(
         client.transport.exchanges.load(Ordering::Relaxed),
-        1 + usize::from(matches!(directory, Directory::Lookup(..)))
-            + usize::from(expected.is_some())
+        exchanges
     );
+    result
+}
+
+/// DKB and ING can return a `camt.052` document even with `3010`.
+#[tokio::test]
+async fn preserves_hicaz_with_no_entries() {
+    let query = |data: &str| {
+        transactions(Bank {
+            policy: 'N',
+            national: NATIONAL,
+            iban: "DE00123",
+            directory: Directory::Complete,
+            expected: Some(PAIR),
+            turnover_reply: Some(format!(
+                "HIRMG:2:2+3060::Warning'HIRMS:3:2:3+3010::Empty'{data}"
+            )),
+            exchanges: AtomicUsize::new(0),
+        })
+    };
+    let descriptor = "urn?:iso?:std?:iso?:20022?:tech?:xsd?:camt.052.001.08";
+    let empty = query("").await.expect("explicit empty result");
+    assert!(matches!(empty.as_slice(), [page] if !page.more && page.records.is_empty()));
+    for invalid in [
+        format!("HICAZ:4:1:2+{PAIR}+{descriptor}+@1@x'"),
+        format!("HICAZ:4:1:3+DE00456:ABCDEF12+{descriptor}+@1@x'"),
+        format!("HICAZ:4:1:3+{PAIR}+other+@1@x'"),
+        format!("HICAZ:4:1:3+{PAIR}+{descriptor}'"),
+        format!("HIRMS:4:2:3+3040::More:cursor'HICAZ:5:1:3+{PAIR}+{descriptor}+@1@x'"),
+    ] {
+        assert!(query(&invalid).await.is_err(), "{invalid}");
+    }
+    let pages = query(&format!("HICAZ:4:1:3+{PAIR}+{descriptor}+@4@<r/>+@1@p'"))
+        .await
+        .expect("period document with no entries");
+    let [page] = pages.as_slice() else {
+        panic!("expected one page")
+    };
+    assert!(!page.more);
+    let [TurnoverReport::Camt052(report)] = page.records.as_slice() else {
+        panic!("expected one camt document")
+    };
+    assert_eq!(report.booked, [b"<r/>"]);
+    assert_eq!(report.pending.as_deref(), Some(b"p".as_slice()));
 }
 
 /// DKB answers `HKSPA:3` with the matching `HISPA` version from the index.
