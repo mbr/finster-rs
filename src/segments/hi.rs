@@ -2025,9 +2025,35 @@ catalog_parameter_types! {
     Hikaus3, "HIKAUS", 3, {};
 }
 
+business_statement_documents!(Hikaz5, "HIKAZ", 5);
+
 business_statement_documents!(Hikaz6, "HIKAZ", 6);
 
 business_statement_documents!(Hikaz7, "HIKAZ", 7);
+
+/// HBCI 2.2 IV.6 and VII.2.1.1 specify no security class before the options.
+#[derive(Clone, Copy, Debug, ::serde::Deserialize, Eq, PartialEq, ::serde::Serialize)]
+pub struct Hikazs5 {
+    /// Maximum number of period requests per message.
+    #[serde(
+        serialize_with = "schema_layouts::RowHiaoms2MaximaleAnzahlAuftraege::put",
+        deserialize_with = "schema_layouts::RowHiaoms2MaximaleAnzahlAuftraege::required"
+    )]
+    pub max_orders: u64,
+    /// Minimum number of signatures per request.
+    #[serde(
+        serialize_with = "schema_layouts::RowHiaoms2AnzahlSignaturenMindestens::put",
+        deserialize_with = "schema_layouts::RowHiaoms2AnzahlSignaturenMindestens::required"
+    )]
+    pub min_signatures: u64,
+    /// History window and supported request options.
+    pub options: crate::field::business::settings::TurnoverOptions,
+}
+
+impl crate::segments::SegmentPayload for Hikazs5 {
+    const TYPE: &'static str = "HIKAZS";
+    const VERSION: u16 = 5;
+}
 
 business_turnover_parameters!(Hikazs6, "HIKAZS", 6);
 

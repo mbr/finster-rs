@@ -1,4 +1,4 @@
-//! Account turnover retrieval (Messages C.2.1.1 and C.2.3.1.1).
+//! Account turnover (HBCI 2.2 VII.2.1.1 and FinTS Messages C.2.1.1, C.2.3.1.1).
 
 use jiff::civil::Date;
 
@@ -19,10 +19,10 @@ use crate::{
     segments::{
         SegmentPayload,
         hi::{
-            Hican1, Hicans7, Hicaz1, Hicazs1, Hikan6, Hikan7, Hikans6, Hikans7, Hikaz6, Hikaz7,
-            Hikazs6, Hikazs7, Hiupd6, Hivmk1, Hivmks1,
+            Hican1, Hicans7, Hicaz1, Hicazs1, Hikan6, Hikan7, Hikans6, Hikans7, Hikaz5, Hikaz6,
+            Hikaz7, Hikazs6, Hikazs7, Hiupd6, Hivmk1, Hivmks1,
         },
-        hk::{Hkcan1, Hkcaz1, Hkkan6, Hkkan7, Hkkaz6, Hkkaz7, Hkvmk1},
+        hk::{Hkcan1, Hkcaz1, Hkkan6, Hkkan7, Hkkaz5, Hkkaz6, Hkkaz7, Hkvmk1},
     },
     transport::Transport,
 };
@@ -323,49 +323,57 @@ impl<T: Transport> Client<T> {
                 }
             }
             TurnoverFormat::Swift => {
-                let (job, params) = match selection {
-                    Selection::Period(..) => ("HKKAZ", "HIKAZS"),
-                    Selection::New => ("HKKAN", "HIKANS"),
+                let version = match selection {
+                    Selection::Period(..) => {
+                        caps.negotiate(account, "HKKAZ", "HIKAZS", &[5, 6, 7])?
+                    }
+                    Selection::New => caps.negotiate(account, "HKKAN", "HIKANS", &[6, 7])?,
                 };
-                match caps.negotiate(account, job, params, &[6, 7])? {
-                    6 => {
-                        match selection {
-                            Selection::Period(..) => parameters::<Hikazs6>(caps)?.0,
-                            Selection::New => parameters::<Hikans6>(caps)?.0,
-                        };
+                match (selection, version) {
+                    (Selection::Period(start, end), 5 | 6) => {
+                        // Negotiation already decoded the entire HIKAZS:5 layout.
+                        if version == 6 {
+                            parameters::<Hikazs6>(caps)?;
+                        }
                         let national = national(caps.account(account)?)?;
-                        match selection {
-                            Selection::Period(start, end) => {
-                                self.turnover_pages(
-                                    receive,
-                                    |cursor| Hkkaz6 {
-                                        kontoverbindung_auftraggeber: national.clone(),
-                                        alle_konten: false,
-                                        von_datum: start,
-                                        bis_datum: end,
-                                        maximale_anzahl_eintraege: None,
-                                        aufsetzpunkt: cursor,
-                                    },
-                                    |r: Hikaz6| Ok(swift(r.booked, r.pending)),
-                                )
-                                .await
-                            }
-                            Selection::New => {
-                                self.turnover_pages(
-                                    receive,
-                                    |cursor| Hkkan6 {
-                                        kontoverbindung_auftraggeber: national.clone(),
-                                        alle_konten: false,
-                                        maximale_anzahl_eintraege: None,
-                                        aufsetzpunkt: cursor,
-                                    },
-                                    |r: Hikan6| Ok(swift(r.booked, r.pending)),
-                                )
-                                .await
-                            }
+                        let request = |cursor| Hkkaz6 {
+                            kontoverbindung_auftraggeber: national.clone(),
+                            alle_konten: false,
+                            von_datum: start,
+                            bis_datum: end,
+                            maximale_anzahl_eintraege: None,
+                            aufsetzpunkt: cursor,
+                        };
+                        if version == 5 {
+                            self.turnover_pages(
+                                receive,
+                                |cursor| Hkkaz5(request(cursor)),
+                                |r: Hikaz5| Ok(swift(r.booked, r.pending)),
+                            )
+                            .await
+                        } else {
+                            self.turnover_pages(receive, request, |r: Hikaz6| {
+                                Ok(swift(r.booked, r.pending))
+                            })
+                            .await
                         }
                     }
-                    7 => {
+                    (Selection::New, 6) => {
+                        parameters::<Hikans6>(caps)?;
+                        let national = national(caps.account(account)?)?;
+                        self.turnover_pages(
+                            receive,
+                            |cursor| Hkkan6 {
+                                kontoverbindung_auftraggeber: national.clone(),
+                                alle_konten: false,
+                                maximale_anzahl_eintraege: None,
+                                aufsetzpunkt: cursor,
+                            },
+                            |r: Hikan6| Ok(swift(r.booked, r.pending)),
+                        )
+                        .await
+                    }
+                    (_, 7) => {
                         match selection {
                             Selection::Period(..) => parameters::<Hikazs7>(caps)?.0,
                             Selection::New => parameters::<Hikans7>(caps)?.0,

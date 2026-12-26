@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, fmt};
 
 use crate::{
     field::{CountryCode, administration::parameters::UnlistedTransactions},
-    segments::hi::{Hibpa3, Hikim2, Hipins1, Hirmg2, Hirms2, Hiupa4, Hiupd6},
+    segments::hi::{Hibpa3, Hikazs5, Hikim2, Hipins1, Hirmg2, Hirms2, Hiupa4, Hiupd6},
     wire::ParsedSegment,
 };
 
@@ -317,12 +317,19 @@ impl Capabilities {
             Some([value]) if !segment.is_binary(index, 0) => Some(value.as_slice()),
             _ => None,
         };
+        // HBCI 2.2 IV.6 places the job-specific group where FinTS has a class.
+        if (parameter, v) == ("HIKAZS", 5) {
+            segment
+                .decode_as::<Hikazs5>()
+                .map_err(|_| CapabilityError::InvalidParameters)?;
+        } else if !matches!(scalar(2), Some(b"0" | b"1" | b"2" | b"3" | b"4")) {
+            return Err(CapabilityError::InvalidParameters);
+        }
         let count = scalar(0).ok_or(CapabilityError::InvalidParameters)?;
         if count.is_empty()
             || count.len() > 3
             || !count.iter().all(u8::is_ascii_digit)
             || count.len() > 1 && count[0] == b'0'
-            || !matches!(scalar(2), Some(b"0" | b"1" | b"2" | b"3" | b"4"))
         {
             return Err(CapabilityError::InvalidParameters);
         }

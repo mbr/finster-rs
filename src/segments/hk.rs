@@ -1326,6 +1326,16 @@ record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkau3,
     #[serde(serialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::maybe", deserialize_with = "schema_layouts::RowHiapn1Auftragsreferenz::optional")] aufsetzpunkt: Option<String>,
 );
 
+/// HBCI 2.2 VII.2.1.1 uses the same national period selector as [`Hkkaz6`].
+#[derive(::serde::Deserialize, ::serde::Serialize)]
+#[serde(transparent)]
+pub struct Hkkaz5(#[doc = "National account, period and paging options."] pub Hkkaz6);
+
+impl crate::segments::SegmentPayload for Hkkaz5 {
+    const TYPE: &'static str = "HKKAZ";
+    const VERSION: u16 = 5;
+}
+
 record!(#[derive(::serde::Deserialize, ::serde::Serialize)] Hkkaz6,
     #[serde(serialize_with = "schema_layouts::RowHifga4Anlagekonto::put", deserialize_with = "schema_layouts::RowHifga4Anlagekonto::required")] kontoverbindung_auftraggeber: crate::field::NationalAccount,
     alle_konten: bool,
