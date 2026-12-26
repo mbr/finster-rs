@@ -14,7 +14,7 @@ pub struct Method {
     pub process: u16,
     /// Internal method identifier assigned by the bank.
     pub technical_id: String,
-    /// Standard ZKA or DK method designation.
+    /// ZKA or DK designation, including unrecognized bank extensions.
     pub scheme: Option<String>,
     /// Version of the standardized method.
     pub scheme_version: Option<String>,
@@ -119,10 +119,11 @@ pub(crate) fn validate(
         an(&m.name, 30)?;
         an(&m.return_label, 30)?;
         let scheme = m.scheme.as_deref();
-        match scheme {
-            None | Some("HHD" | "HHDUC" | "HHDOPT1" | "mobileTAN") => (),
-            Some("App" | "Decoupled" | "DecoupledPush") if v7 => (),
-            _ => return Err(SecurityError::Field("standard method")),
+        if let Some(scheme) = scheme {
+            an(scheme, 32)?;
+            if !v7 && matches!(scheme, "App" | "Decoupled" | "DecoupledPush") {
+                return Err(SecurityError::Field("standard method"));
+            }
         }
         if let Some(version) = &m.scheme_version {
             an(version, 10)?;

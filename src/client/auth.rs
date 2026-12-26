@@ -181,11 +181,19 @@ impl AuthFlow {
                     "requires HKTAN 7 Decoupled status queries",
                 ));
             }
-            (_, Some(t), None) if matches!(t.format, 1 | 2) && t.length > 0 => Mode::Interactive {
-                numeric: t.format == 1,
-                length: usize::from(t.length),
-            },
-            _ => return Err(AuthError::Unsupported("unknown TAN input requirements")),
+            (None | Some("HHD" | "HHDUC" | "HHDOPT1" | "mobileTAN" | "App"), Some(t), None)
+                if matches!(t.format, 1 | 2) && t.length > 0 =>
+            {
+                Mode::Interactive {
+                    numeric: t.format == 1,
+                    length: usize::from(t.length),
+                }
+            }
+            _ => {
+                return Err(AuthError::Unsupported(
+                    "unknown TAN scheme or input requirements",
+                ));
+            }
         };
         Ok(mode)
     }
