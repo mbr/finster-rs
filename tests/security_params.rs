@@ -44,6 +44,31 @@ fn v6_methods_and_restrictions() {
     }
 }
 
+/// DKB advertises `Secoder_UC` alongside standard methods in both layouts.
+#[test]
+fn unknown_scheme_preserves_the_method_record() {
+    let six = V6.replace("HHD:1.3.1", "Secoder_UC:1.0");
+    let seven = SINGLE.replace("ID:::", "ID:Secoder_UC:1.0:");
+    let v6 = unpack::<Hitans6>(&six).expect("mixed method list");
+    let v7 = unpack::<Hitans7>(&seven).expect("unknown scheme");
+    for method in [&v6.methods[0], &v7.methods[0]] {
+        assert_eq!(method.scheme.as_deref(), Some("Secoder_UC"));
+        assert_eq!(method.scheme_version.as_deref(), Some("1.0"));
+    }
+    let mut bytes = Vec::new();
+    let mut writer = MessageWriter::new(&mut bytes);
+    writer.write_payload(3, Some(2), &v6).expect("write v6");
+    writer.write_payload(3, Some(2), &v7).expect("write v7");
+    assert_eq!(bytes, format!("{six}{seven}").as_bytes());
+    for invalid in [
+        seven.replace("Secoder_UC", &"X".repeat(33)),
+        seven.replace("Secoder_UC", "@1@x"),
+        seven.replace("6:1:Label", "::Label"),
+    ] {
+        assert!(unpack::<Hitans7>(&invalid).is_err());
+    }
+}
+
 /// Exercises conditional fields of all three version 7 method families.
 #[test]
 fn v7_conditional_records() {

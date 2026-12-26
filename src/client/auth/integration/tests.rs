@@ -88,6 +88,35 @@ fn headless_method_selection() {
     }
 }
 
+/// DKB permits a reader scheme the client cannot use, even by explicit choice.
+#[test]
+fn unknown_scheme_is_never_bound() {
+    let reader = "900:2:QR:Secoder_UC:1.0:Reader:6:1:Label:80:N:4:N:0:0:N:N:00:0:N";
+    for (version, next) in [
+        (6, "::901:2:ID:::Name:6:1:Label:80:N:4:N:0:0:N:N:00:0:N"),
+        (
+            7,
+            ":::::::901:2:APP:Decoupled::App:::Status:80:N:4:N:0:0:N:N:00:0:N::2:1:1::J",
+        ),
+    ] {
+        let wire = format!(
+            "HITANS:3:{version}:4+1+1+0+N:N:0:{reader}{next}'HIRMS:4:2:4+3920::Allowed:900:901'"
+        );
+        let caps = Capabilities::from_init(&parse_message(wire.as_bytes()).expect("parameters"))
+            .expect("capabilities");
+        for mut auth in [Authorization::default(), Authorization::headless()] {
+            auth.after_sync(&caps).expect("supported alternative");
+            assert_eq!(auth.requested_function(), Some(901));
+        }
+        let mut explicit = Authorization::two_step(900).expect("valid function");
+        assert!(matches!(
+            explicit.ingest(&caps),
+            Err(AuthError::Unsupported(_))
+        ));
+        assert!(matches!(explicit.init_flow(), Err(AuthError::NoMethod)));
+    }
+}
+
 /// The headless client must not ignore an explicit device preference.
 #[test]
 fn headless_does_not_discard_a_configured_device() {
