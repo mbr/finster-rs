@@ -126,7 +126,11 @@ async fn read_balance(mut client: Client<Peer>) {
     client
         .preflight_authorization("HKCAZ")
         .expect("TAN-free turnover");
-    let id = caps.accounts().next().expect("business account").0;
+    let (id, account) = caps.accounts().next().expect("business account");
+    assert_eq!(
+        account.account.as_ref().expect("national account").number,
+        "1234567"
+    );
     client.balance(id).await.expect("TAN-free balance");
     client.close().await.expect("close");
     assert_eq!(client.transport.calls.load(Ordering::Relaxed), 5);

@@ -124,23 +124,22 @@ async fn replacement_upd_matches_its_announcement() {
         "HIUPA:4:4:3+12345+1+0'HIUPD:5:6:3+01::280:10020030++12345+++Holder'",
         "HITAN:6:7:3+S++ref'",
     );
-    let caps = login(status).await.expect("replacement UPD");
-    let (id, _) = caps.accounts().next().expect("account");
-    assert_eq!(
-        caps.account_permission(id, "HKSAL"),
-        Ok(PermissionStatus::Forbidden)
-    );
     let original = concat!(
         "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+0020::OK'HIRMS:4:2:4+3050::Updated'",
-        "HIUPA:5:4:4+12345+2+1'HIUPD:6:6:4+01::280:10020030++12345+++Holder'",
+        "HIUPA:5:4:4+12345+1+0'HIUPD:6:6:4+01::280:10020030++12345+++Holder'",
         "HITAN:7:7:3+S++ref'",
     );
-    let caps = login(original).await.expect("original settings reference");
-    let (id, _) = caps.accounts().next().expect("account");
-    assert_eq!(
-        caps.account_permission(id, "HKSAL"),
-        Ok(PermissionStatus::CheckOnline)
-    );
+    for reply in [status, original] {
+        for (mode, permission) in [
+            (0, PermissionStatus::Forbidden),
+            (1, PermissionStatus::CheckOnline),
+        ] {
+            let wire = reply.replace("+12345+1+0'", &format!("+12345+1+{mode}'"));
+            let caps = login(&wire).await.expect("replacement UPD");
+            let (id, _) = caps.accounts().next().expect("account");
+            assert_eq!(caps.account_permission(id, "HKSAL"), Ok(permission));
+        }
+    }
     for wrong in [
         status.replace("HIUPA:4:4:3", "HIUPA:4:4:4"),
         "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+3050::Updated+0020::OK'HITAN:4:7:3+S++ref'".into(),

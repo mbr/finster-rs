@@ -1,4 +1,5 @@
-//! Checks that typed decode diagnostics identify the rule, not the input.
+//! DKB's `HNVSK` and `HITANS` exposed opaque decode errors. These synthetic
+//! violations remain invalid even when the bank's own layouts are accepted.
 
 use std::{
     fmt::Debug,
@@ -56,7 +57,7 @@ fn rejection<T: Debug + SegmentPayload>(wire: &[u8], number: u16, expected: Erro
     );
 }
 
-/// DKB: a forbidden card ID must identify the PIN/TAN rule and envelope.
+/// A forbidden card ID must identify the PIN/TAN rule and envelope.
 #[test]
 fn invalid_encryption_identification() {
     rejection::<Hnvsk3>(
@@ -66,7 +67,7 @@ fn invalid_encryption_identification() {
     );
 }
 
-/// DKB: a rejected method must identify its rule and advertisement.
+/// A rejected method must identify its rule and advertisement.
 #[test]
 fn invalid_tan_input_format() {
     rejection::<Hitans7>(
@@ -94,7 +95,7 @@ impl SegmentPayload for Rejected {
     const VERSION: u16 = 1;
 }
 
-/// DKB: segment diagnostics must still discard arbitrary Serde messages.
+/// Segment diagnostics must still discard arbitrary Serde messages.
 #[test]
 fn untrusted_serde_reason_stays_private() {
     rejection::<Rejected>(b"XTEST:4:1+canary'", 4, Error::Custom);
