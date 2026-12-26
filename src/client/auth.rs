@@ -280,6 +280,7 @@ impl AuthFlow {
             hktan_num,
             allow_cancellation,
             job,
+            None,
         )?;
         if reply.codes.parameter_correction {
             return Err(AuthError::Feedback(3020));
@@ -293,8 +294,9 @@ impl AuthFlow {
         self,
         segments: &[ParsedSegment],
         hktan_num: u16,
+        status: Option<init::LoginStatus>,
     ) -> Result<AuthOutcome, AuthError> {
-        let reply = Reply::inspect(segments, self.version, 3, hktan_num, false, None)?;
+        let reply = Reply::inspect(segments, self.version, 3, hktan_num, false, None, status)?;
         if reply.codes.parameter_correction
             && !(self.reference.is_none()
                 && reply.codes.exempt
@@ -397,7 +399,7 @@ impl AuthFlow {
                 }));
             }
             if codes.pending
-                || !(codes.positive || codes.terminal.is_some())
+                || !(codes.positive || codes.terminal.is_some() || status && codes.login_approved)
                 || !self.terminal_echo(&details)
             {
                 return Err(AuthError::Unexpected("not a terminal acknowledgment"));

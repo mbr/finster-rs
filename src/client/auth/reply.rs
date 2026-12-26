@@ -1,6 +1,6 @@
 //! Correlates authorization feedback and the HITAN payload without depending on wire order.
 
-use super::AuthError;
+use super::{AuthError, init::LoginStatus};
 use crate::{
     field::{
         administration::feedback::FeedbackEntry,
@@ -35,6 +35,8 @@ pub(super) struct Codes {
     pub upd_replaced: bool,
     /// The bank acknowledged the order or the HKTAN at segment scope.
     pub positive: bool,
+    /// A valid status approval corroborated by a personalized login result.
+    pub login_approved: bool,
 }
 
 /// Decodes all feedback groups; never parses untrusted bank display text.
@@ -275,11 +277,13 @@ impl Reply {
         hktan: u16,
         allow_cancellation: bool,
         job: Option<&str>,
+        login: Option<LoginStatus>,
     ) -> Result<Self, AuthError> {
         let (process, details) = Self::hitan(segments, version, hktan)?;
+        let parameters = login.as_ref().map_or(4, |status| status.parameters);
         let mut codes = Codes::default();
         let mut warning_summary = false;
-        let mut refreshed = false;
+        let mut parameter_warning = false;
         let mut conflicting = false;
         let mut status_advice = false;
         for s in segments {
@@ -331,22 +335,42 @@ impl Reply {
                     30 => codes.required = true,
                     1050 if s.reference() == Some(4) => codes.upd_replaced = true,
                     3020 if s.reference() == Some(4) => codes.parameter_correction = true,
-                    // Formals C.4: HKVVB can announce replacement BPD or UPD.
+                    // Formals C.3.1.3: replacement BPD or UPD must accompany
+                    // the warning on the same reference.
                     3050 if job.is_none()
-                        && s.reference() == Some(4)
+                        && s.reference() == Some(parameters)
+                        && (login.is_none()
+                            || entry.element.is_none() && entry.parameters.is_empty())
                         && segments.iter().any(|seg| {
-                            seg.reference() == Some(4)
+                            seg.reference() == Some(parameters)
                                 && matches!(seg.seg_type(), "HIBPA" | "HIUPA")
                         }) =>
                     {
-                        refreshed = true
+                        parameter_warning = true
                     }
                     3060 if s.reference().is_none() => warning_summary = true,
                     3076 => codes.exempt = true,
                     3955 => codes.decoupled = true,
                     3956 => codes.pending = true,
-                    90 | 900 | 3913 => codes.consumed = true,
-                    3920 if job.is_none() => (),
+                    90 | 900 | 3913 => {
+                        if let Some(status) = &login {
+                            if codes.consumed || s.reference() != Some(hktan) {
+                                return Err(AuthError::Unexpected("ambiguous status approval"));
+                            }
+                            codes.login_approved = n == 900
+                                && status.acknowledged
+                                && entry.element.is_none()
+                                && entry.parameters.is_empty();
+                        }
+                        codes.consumed = true;
+                    }
+                    3920 if login.is_some()
+                        && s.reference() == Some(parameters)
+                        && entry.element.is_none() =>
+                    {
+                        parameter_warning = true
+                    }
+                    3920 if job.is_none() && login.is_none() => (),
                     3010 | 3030 | 3040 | 3045..=3048
                         if codes.terminal.is_none()
                             && business.is_some_and(|job| terminal(job, &entry)) =>
@@ -370,7 +394,7 @@ impl Reply {
                 return Err(AuthError::Unexpected("ambiguous cancellation challenge"));
             }
         } else if warning_summary
-            && !(refreshed
+            && !(parameter_warning
                 || codes.exempt
                 || codes.decoupled
                 || codes.pending

@@ -155,14 +155,14 @@ fn accepts_parameter_refresh_only_for_settings_with_replacement_data() {
         "HITAN:4:7:5+4++noref+nochallenge'HIUPA:5:4:4+user+4+0'"
     );
     assert!(matches!(
-        flow(TAN).receive_login(&body(wire), 5),
+        flow(TAN).receive_login(&body(wire), 5, None),
         Ok(AuthOutcome::Complete)
     ));
     for wrong in [
         wire.replace("3:2:4", "3:2:3"),
         wire.replace("HIUPA", "HIUPD"),
     ] {
-        assert!(flow(TAN).receive_login(&body(&wrong), 5).is_err());
+        assert!(flow(TAN).receive_login(&body(&wrong), 5, None).is_err());
     }
     assert!(
         flow(TAN)
@@ -194,7 +194,7 @@ fn correction_is_limited_to_exempt_login_with_replaced_upd() {
             .replace("noref+nochallenge", "ref+Approve"),
         wire.replace("noref+nochallenge", "ref+Approve"),
     ] {
-        assert!(flow(TAN).receive_login(&body(&wrong), 5).is_err());
+        assert!(flow(TAN).receive_login(&body(&wrong), 5, None).is_err());
     }
 }
 

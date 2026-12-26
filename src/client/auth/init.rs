@@ -9,7 +9,7 @@ use std::time::Duration;
 use sec::Secret;
 use tokio::time::Instant;
 
-use super::{AuthError, AuthFlow, AuthOutcome, Pending, check_unchallenged};
+use super::{AuthError, AuthFlow, AuthOutcome, Mode, Pending, check_unchallenged};
 use crate::{
     client::{
         Client, Error,
@@ -98,6 +98,59 @@ struct LoginReferences {
     settings: u16,
     /// Optional synchronization segment awaiting a system ID.
     sync: Option<u16>,
+}
+
+/// Evidence specific to a final decoupled login, never a business order.
+pub(super) struct LoginStatus {
+    /// Single source of parameter data and related feedback.
+    pub(super) parameters: u16,
+    /// Independent message acknowledgment accompanied by fresh UPD.
+    pub(super) acknowledged: bool,
+}
+
+/// PIN/TAN B.4.3: the final status reply carries initialization results.
+/// Some banks bind the entire snapshot to the standalone `HKTAN` rather than
+/// the original `HKVVB`. Never combine sources or rewrite the wire references.
+fn login_status(
+    reply: &Responses,
+    references: LoginReferences,
+    flow: Option<&(AuthFlow, u16)>,
+) -> Result<Option<LoginStatus>, AuthError> {
+    let Some((flow, hktan)) = flow else {
+        return Ok(None);
+    };
+    if references.sync.is_some()
+        || flow.reference.is_none()
+        || !matches!(flow.mode, Mode::Decoupled { .. })
+        || reply.feedback().any(|(_, c)| c.message.code() == "3956")
+    {
+        return Ok(None);
+    }
+    let current = reply
+        .raw()
+        .iter()
+        .any(|s| matches!(s.seg_type(), "HIBPA" | "HIUPA") && s.reference() == Some(*hktan))
+        || reply
+            .feedback()
+            .any(|(r, c)| r == Some(*hktan) && c.message.code() == "3920");
+    let parameters = if current { *hktan } else { references.settings };
+    for seg in reply.raw() {
+        match seg.seg_type() {
+            "HIRMG" | "HIRMS" | "HITAN" | "HNSHK" | "HNSHA" | "HIUPA" | "HIUPD" => (),
+            "HIKIM" if seg.reference().is_none() => (),
+            _ if is_bpd_parameter(seg, parameters) => (),
+            _ => return Err(AuthError::Unexpected("unexpected data in login status")),
+        }
+    }
+    let acknowledged = reply
+        .global_codes
+        .iter()
+        .any(|c| matches!(c.message.code(), "0010" | "0020") && c.parameters.is_empty())
+        && reply.raw().iter().any(|s| s.seg_type() == "HIUPA");
+    Ok(Some(LoginStatus {
+        parameters,
+        acknowledged,
+    }))
 }
 
 /// Owns the one-shot continuation and its original identification references.
@@ -273,9 +326,15 @@ impl<T: Transport> Client<T> {
             return Err(AuthError::Unexpected("incomplete initialization response").into());
         }
         let sync = references.sync;
+        let status = login_status(&reply, references, flow.as_ref())?;
+        let parameters = status
+            .as_ref()
+            .map_or(references.settings, |s| s.parameters);
+        let caps = Capabilities::from_init_for(reply.raw(), parameters)?;
+        caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
         if let Some((current, n)) = flow {
             let outcome = if sync.is_none() {
-                current.receive_login(reply.raw(), n)?
+                current.receive_login(reply.raw(), n, status)?
             } else {
                 current.receive(reply.raw(), 3, n)?
             };
@@ -288,10 +347,7 @@ impl<T: Transport> Client<T> {
                 }) {
                     return Err(AuthError::Unexpected("initialization data before approval").into());
                 }
-                self.auth.ingest(&Capabilities::from_init_for(
-                    reply.raw(),
-                    references.settings,
-                )?)?;
+                self.auth.ingest(&caps)?;
                 let not_before = Instant::now() + pending.delay();
                 return Ok(LoginReply::Challenge(LoginChallenge {
                     pending,
@@ -307,8 +363,6 @@ impl<T: Transport> Client<T> {
             check_unchallenged(reply.raw())?;
             check_login_acknowledgment(&reply, &[3, references.settings])?;
         }
-        let caps = Capabilities::from_init_for(reply.raw(), references.settings)?;
-        caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
         if sync.is_none()
             && self.auth.requested_function().is_none()
             && caps.allowed_functions().is_some()
