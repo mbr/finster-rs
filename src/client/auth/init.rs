@@ -52,7 +52,7 @@ fn discovery_closed(
                 "0940" | "1040" | "1041"
                     if seg.reference().is_none_or(|r| r == settings_reference) => {}
                 "3060" | "3075" if seg.reference().is_none() => (),
-                "3920" if seg.reference() == Some(settings_reference) => (),
+                "0901" | "3920" if seg.reference() == Some(settings_reference) => (),
                 "9800" | "9955" if seg.reference().is_none() => closed = true,
                 code if code.starts_with('9') => {
                     return Err(AuthError::Feedback(code.parse().map_err(|_| {
