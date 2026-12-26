@@ -455,6 +455,7 @@ mod tests {
     };
 
     mod hkcaz;
+    mod hkkaz;
 
     /// Wraps fixture segments in a correlated dialog response.
     fn envelope(n: usize, reply: &str) -> Vec<u8> {
