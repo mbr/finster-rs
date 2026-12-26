@@ -9,7 +9,9 @@ use std::time::Duration;
 use sec::Secret;
 use tokio::time::Instant;
 
-use super::{AuthError, AuthFlow, AuthOutcome, Mode, Pending, check_unchallenged};
+use super::{
+    AuthError, AuthFlow, AuthOutcome, Mode, Pending, check_unchallenged, integration::legacy,
+};
 use crate::{
     client::{
         Client, Error,
@@ -29,6 +31,16 @@ fn discovery_closed(
     segments: &[ParsedSegment],
     settings_reference: u16,
 ) -> Result<bool, AuthError> {
+    identification_closed(segments, settings_reference, false)
+}
+
+/// Validates a permission probe or a personalized pre-SCA identification.
+/// Only the latter may include validated UPD and must leave the dialog open.
+fn identification_closed(
+    segments: &[ParsedSegment],
+    settings_reference: u16,
+    personalized: bool,
+) -> Result<bool, AuthError> {
     let mut closed = false;
     let mut acknowledged = false;
     for seg in segments {
@@ -37,6 +49,9 @@ fn discovery_closed(
             "HIRMS" => seg.decode_as::<Hirms2>().map(|r| r.entries),
             "HNSHK" | "HNSHA" => continue,
             "HIKIM" if seg.reference().is_none() => continue,
+            "HIUPA" | "HIUPD" if personalized && seg.reference() == Some(settings_reference) => {
+                continue;
+            }
             _ if is_bpd_parameter(seg, settings_reference) => continue,
             _ => {
                 return Err(AuthError::Unexpected(
@@ -51,6 +66,8 @@ fn discovery_closed(
                 "3050" if seg.reference() == Some(settings_reference) => (),
                 "0940" | "1040" | "1041"
                     if seg.reference().is_none_or(|r| r == settings_reference) => {}
+                "1050"
+                    if personalized && seg.reference().is_none_or(|r| r == settings_reference) => {}
                 "3060" | "3075" if seg.reference().is_none() => (),
                 "0901" | "3920" if seg.reference() == Some(settings_reference) => (),
                 "9800" | "9955" if seg.reference().is_none() => closed = true,
@@ -66,6 +83,9 @@ fn discovery_closed(
                 }
             }
         }
+    }
+    if personalized && (closed || !segments.iter().any(|s| s.seg_type() == "HIUPA")) {
+        return Err(AuthError::Unexpected("incomplete legacy identification"));
     }
     if !closed && !acknowledged {
         return Err(AuthError::Unexpected("missing discovery acknowledgment"));
@@ -198,9 +218,10 @@ impl<T: Transport> Client<T> {
         let reply = self.probe(builder, "999", &[3, settings_reference]).await?;
         let caps = Capabilities::from_init_for(reply.raw(), settings_reference)?;
         caps.validate_login(self.dialog.bank_code(), self.dialog.user_id())?;
+        let has_upd = reply.raw().iter().any(|s| s.seg_type() == "HIUPA");
         if self.auth.requested_function().is_none()
             && caps.allowed_functions().is_none_or(|fs| fs == [999])
-            && reply.raw().iter().any(|s| s.seg_type() == "HIUPA")
+            && has_upd
         {
             check_feedback(&reply)?;
             check_unchallenged(reply.raw())?;
@@ -222,7 +243,14 @@ impl<T: Transport> Client<T> {
             }
             return Ok(Some(caps));
         }
-        let closed = discovery_closed(reply.raw(), settings_reference)?;
+        let closed = if has_upd && legacy::only(&caps) {
+            // A legacy bank can return UPD on the probe. Validate and discard
+            // it, then close this dialog before signing a fresh identification.
+            check_feedback(&reply)?;
+            identification_closed(reply.raw(), settings_reference, true)?
+        } else {
+            discovery_closed(reply.raw(), settings_reference)?
+        };
         let allowed = caps.allowed_functions().ok_or(AuthError::NoMethod)?;
         if !closed {
             self.finish_dialog_with("999").await?;
@@ -235,6 +263,7 @@ impl<T: Transport> Client<T> {
         {
             return Err(AuthError::NoMethod.into());
         }
+        let probe = self.dialog.id().to_owned();
         self.dialog.restart();
         let bank;
         let parameters = if caps.has_bpd() {
@@ -244,6 +273,9 @@ impl<T: Transport> Client<T> {
             &bank
         };
         self.auth.select_discovered(parameters, &caps)?;
+        if self.auth.legacy_pin_only() {
+            self.auth.legacy_probe = Some(probe);
+        }
         if self.auth.requested_function().is_none() {
             // Never repeat the same 999 identification after a permission probe.
             return Err(AuthError::NoMethod.into());
@@ -262,7 +294,7 @@ impl<T: Transport> Client<T> {
         let (mut builder, settings_reference) =
             self.dialog.identification_builder(req, bpd_version)?;
         let mut refs = vec![3, settings_reference];
-        let flow = if self.auth.requested_function().is_some() {
+        let flow = if self.auth.requested_function().is_some() && !self.auth.legacy_pin_only() {
             let mut flow = self.auth.init_flow()?;
             // A login TAN is never consent to cancel a corrected order.
             flow.cancellation = false;
@@ -278,6 +310,9 @@ impl<T: Transport> Client<T> {
         let reply = self
             .send(builder, &function, Submission::Control(None), &refs)
             .await?;
+        if self.auth.legacy_probe.as_deref() == Some(self.dialog.id()) {
+            return Err(Error::Protocol("reused permission discovery dialog ID"));
+        }
         if inventory_dialog.as_deref() == Some(self.dialog.id()) {
             return Err(Error::Protocol("reused TAN inventory dialog ID"));
         }
@@ -362,6 +397,9 @@ impl<T: Transport> Client<T> {
         } else {
             check_unchallenged(reply.raw())?;
             check_login_acknowledgment(&reply, &[3, references.settings])?;
+        }
+        if sync.is_none() && self.auth.legacy_pin_only() {
+            identification_closed(reply.raw(), references.settings, true)?;
         }
         if sync.is_none()
             && self.auth.requested_function().is_none()

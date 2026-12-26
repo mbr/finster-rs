@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use sec::Secret;
 
-use super::Authorization;
+use super::{Authorization, TwoStep};
 use crate::{
     client::{
         Client, Error,
@@ -210,12 +210,7 @@ impl<T: Transport> Client<T> {
         &mut self,
         req: &InitRequest,
     ) -> Result<MediumDiscovery, Error> {
-        let Some((version, method)) = self
-            .auth
-            .two_step
-            .as_ref()
-            .and_then(|s| s.selected.as_ref())
-        else {
+        let Some((version, method)) = self.auth.two_step.as_ref().and_then(TwoStep::modern) else {
             return Ok(MediumDiscovery::Ready(None));
         };
         let preferred = method.medium_name != 0 && self.auth.preferred_medium.is_some();
@@ -275,7 +270,7 @@ impl<T: Transport> Client<T> {
             .auth
             .two_step
             .as_ref()
-            .and_then(|s| s.selected.as_ref())
+            .and_then(TwoStep::modern)
             .ok_or(AuthError::NoMethod)?;
         let candidates = Candidates::from_inventory(version, entries, method);
         let closed = self.dialog.id().to_owned();
@@ -329,7 +324,7 @@ mod tests {
         let (_, method) = auth
             .two_step
             .as_ref()
-            .and_then(|s| s.selected.as_ref())
+            .and_then(super::TwoStep::modern)
             .expect("method binding");
         let candidates = Candidates::from_inventory(version, entries, method);
         let devices = super::Inventory {

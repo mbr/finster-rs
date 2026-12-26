@@ -1,5 +1,6 @@
 //! Binds a dialog's selected security function to its bank-advertised method.
 
+pub(super) mod legacy;
 pub(crate) mod medium;
 #[cfg(test)]
 mod tests;
@@ -30,10 +31,15 @@ use crate::{
 };
 
 /// Selects one security function for the entire dialog, including login.
+///
+/// With only `HITANS:1`, function `900` supports PIN-only balance, period
+/// turnover and account enquiries, not TAN challenges or mutations.
 #[derive(Default)]
 pub struct Authorization {
     /// Absent while using the PIN-only subset of the one-step procedure.
     two_step: Option<TwoStep>,
+    /// A legacy business login must not reuse its discovery dialog.
+    pub(super) legacy_probe: Option<String>,
     /// Prefer automatic app approval and resolve device selection without a prompt.
     headless: bool,
     /// Caller's preferred name, never used without checking the inventory.
@@ -49,9 +55,28 @@ struct TwoStep {
     /// Security function selected before opening the dialog.
     function: u16,
     /// Method parameters verified against the initialization reply.
-    selected: Option<(u16, Method)>,
+    selected: Option<Binding>,
     /// Only one permitted method supports automatic app status queries.
     sole_automatic: bool,
+}
+
+/// Separates challenge-capable methods from pre-SCA PIN-only access.
+#[derive(Eq, PartialEq)]
+enum Binding {
+    /// Negotiated `HKTAN` version and method.
+    Modern((u16, Method)),
+    /// Archived advertisement pinned for read-only access.
+    Legacy(Hitans1),
+}
+
+impl TwoStep {
+    /// Returns only methods that support integrated login and TAN challenges.
+    fn modern(&self) -> Option<&(u16, Method)> {
+        match self.selected.as_ref()? {
+            Binding::Modern(method) => Some(method),
+            Binding::Legacy(_) => None,
+        }
+    }
 }
 
 impl Authorization {
@@ -109,7 +134,7 @@ impl Authorization {
         let (version, method) = self
             .two_step
             .as_ref()
-            .and_then(|s| s.selected.as_ref())
+            .and_then(TwoStep::modern)
             .ok_or(AuthError::NoMethod)?;
         if method.initialization != 0 {
             return Err(AuthError::Unsupported(
@@ -145,6 +170,14 @@ impl Authorization {
         bank: &Capabilities,
         user: &Capabilities,
     ) -> Result<(), AuthError> {
+        if legacy::only(bank)
+            && (self.two_step.is_some()
+                || user
+                    .allowed_functions()
+                    .is_some_and(|fs| !fs.contains(&999)))
+        {
+            return self.bind_legacy(bank, user);
+        }
         if self.two_step.is_some() {
             return self.prepare(bank, user);
         }
@@ -192,7 +225,7 @@ impl Authorization {
         if let Some((version, method)) = selected {
             self.two_step = Some(TwoStep {
                 function: method.function,
-                selected: Some((version, method)),
+                selected: Some(Binding::Modern((version, method))),
                 sole_automatic: automatic == 1 && decode_error.is_none(),
             });
             return Ok(());
@@ -215,6 +248,9 @@ impl Authorization {
         caps: &Capabilities,
         user: &Capabilities,
     ) -> Result<(), AuthError> {
+        if self.legacy_pin_only() {
+            return self.bind_legacy(caps, user);
+        }
         let allowed = user.allowed_functions();
         if let Some(step) = &mut self.two_step {
             if allowed.map_or(step.selected.is_none(), |fs| !fs.contains(&step.function)) {
@@ -224,7 +260,7 @@ impl Authorization {
                 || caps.has_bpd()
                 || caps.parameters("HITANS").next().is_some()
             {
-                let binding = select(caps, step.function)?;
+                let binding = Binding::Modern(select(caps, step.function)?);
                 if step.selected.as_ref().is_some_and(|old| old != &binding) {
                     return Err(AuthError::Unexpected(
                         "changed TAN method during initialization",
@@ -322,6 +358,9 @@ impl<T: Transport> Client<T> {
             .capabilities()
             .tan_required(job)?
             .ok_or(Error::Unsupported("order not advertised in HIPINS"))?;
+        if self.auth.legacy_pin_only() {
+            legacy::check_job(job, required)?;
+        }
         if !required {
             return Ok(None);
         }
