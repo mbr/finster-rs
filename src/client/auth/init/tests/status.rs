@@ -1,0 +1,135 @@
+//! Checks dialog initialization across a standalone decoupled status request.
+
+use std::{
+    convert::Infallible,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use super::{config, response};
+use crate::{
+    client::{Client, Error, capabilities::Capabilities, login::LoginStep},
+    parse_message,
+    transport::Transport,
+};
+
+/// Advertises a single app with no waiting period.
+fn bank(reference: u16, first: u16) -> String {
+    format!(
+        "HIBPA:{first}:3:{reference}+3+280:10020030+Bank+1+1:2:3+300+100'\
+         HITANS:{}:7:{reference}+1+1+1+N:N:0:900:2:APP:Decoupled::Approve:::Status:80:N:4:N:0:0:N:N:00:0:N:1:2:0:0::J'",
+        first + 1
+    )
+}
+
+/// Answers discovery and identification exactly once before the status query.
+struct Peer<'a> {
+    /// Next exchange in the script.
+    step: AtomicUsize,
+    /// Response to the standalone `HKTAN`.
+    status: &'a str,
+}
+
+impl Transport for Peer<'_> {
+    type Error = Infallible;
+
+    async fn exchange(&self, request: &[u8]) -> Result<Vec<u8>, Self::Error> {
+        let outer = parse_message(request).expect("frame");
+        let inner = parse_message(outer[2].de(0, 0).expect("container")).expect("signed payload");
+        let [signature, orders @ .., trailer] = inner.as_slice() else {
+            panic!("missing signature")
+        };
+        let step = self.step.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(
+            signature.de(1, 0),
+            Some(if step < 2 { &b"999"[..] } else { &b"900"[..] })
+        );
+        assert_eq!(trailer.de(2, 1), None);
+        Ok(match step {
+            0 => {
+                assert!(orders.iter().map(|s| s.seg_type()).eq(["HKIDN", "HKVVB"]));
+                response(
+                    "probe",
+                    1,
+                    1,
+                    &format!(
+                        "HIRMG:2:2+0010::OK'HIRMS:3:2:4+3920::Allowed:900'{}",
+                        bank(4, 4)
+                    ),
+                )
+            }
+            1 => {
+                assert_eq!(orders[0].seg_type(), "HKEND");
+                response("probe", 2, 1, "HIRMG:2:2+0100::Closed'")
+            }
+            2 => {
+                assert!(
+                    orders
+                        .iter()
+                        .map(|s| s.seg_type())
+                        .eq(["HKIDN", "HKVVB", "HKTAN"])
+                );
+                response(
+                    "login",
+                    1,
+                    2,
+                    "HIRMG:2:2+3060::Warnings'HIRMS:3:2:5+3955::Approve+0030::Required'HITAN:4:7:5+4++ref+Check app'",
+                )
+            }
+            3 => {
+                assert!(orders.iter().map(|s| s.seg_type()).eq(["HKTAN"]));
+                assert_eq!(orders[0].de(0, 0), Some(b"S".as_slice()));
+                assert_eq!(orders[0].de(4, 0), Some(b"ref".as_slice()));
+                response("login", 2, 2, self.status)
+            }
+            _ => panic!("unexpected replay"),
+        })
+    }
+}
+
+/// Runs a cached-ID login and checks that failure never activates the dialog.
+async fn login(status: &str) -> Result<Arc<Capabilities>, Error> {
+    let peer = Peer {
+        step: AtomicUsize::default(),
+        status,
+    };
+    let mut client = Client::new(peer, config(Some("owned")));
+    let LoginStep::ConfirmOnDevice(step) = client.login().await.expect("app challenge") else {
+        panic!("missing challenge")
+    };
+    let result = match step.poll().await {
+        Ok(LoginStep::Ready(caps)) => Ok(caps),
+        Ok(_) => panic!("unexpected further challenge"),
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        assert!(matches!(client.close().await, Err(Error::Poisoned)));
+        assert_eq!(client.accounts().count(), 0);
+    }
+    result
+}
+
+/// DKB summarizes a permitted-method warning on final login with `3060`.
+#[tokio::test]
+async fn method_warning_explains_login_summary() {
+    let status = concat!(
+        "HIRMG:2:2+3060::Warnings'HIRMS:3:2:3+0020::OK'",
+        "HIRMS:4:2:4+3920::Allowed:900'HITAN:5:7:3+S++ref'HIUPA:6:4:4+12345+1+0'",
+    );
+    let caps = login(status).await.expect("explained warning");
+    assert_eq!(caps.allowed_functions(), Some([900].as_slice()));
+    for wrong in [
+        "0940::Notice",
+        "3920::Allowed:900+3999::Other",
+        "3920::Allowed:998",
+        "3920::Allowed:901",
+    ] {
+        assert!(
+            login(&status.replace("3920::Allowed:900", wrong))
+                .await
+                .is_err()
+        );
+    }
+}

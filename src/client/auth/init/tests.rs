@@ -1,5 +1,7 @@
 //! Exercises permission discovery and a subsequent authenticated dialog on a synthetic transport.
 
+mod status;
+
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicUsize, Ordering},
