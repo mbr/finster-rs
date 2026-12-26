@@ -5,9 +5,9 @@
 //! orders, [`super::operation::Operation::start`] yields each approval step.
 //! Interactive methods require a single numeric or ASCII alphanumeric TAN;
 //! decoupled methods require a manual confirmation for each status query
-//! unless the bank explicitly permits automated polling. The
-//! client honors the bank's delays and caps status queries at the lesser of
-//! the bank's limit (if finite) and 20. The order itself is never retried.
+//! unless the bank explicitly permits automated polling. The client honors
+//! the bank's delays and query limit. If the bank sets no limit, the caller
+//! decides when to stop polling. The order itself is never retried.
 //!
 //! Hash-first, multi-signature, cross-dialog and push flows are
 //! not implemented. SMS billing account selection and bidirectional reader
@@ -74,8 +74,8 @@ pub enum AuthError {
     /// The caller did not provide the advertised TAN format.
     #[error("missing, unexpected or invalid TAN")]
     InvalidTan,
-    /// The local or advertised query limit is exhausted.
-    #[error("decoupled status query limit reached")]
+    /// The bank's status query limit is exhausted.
+    #[error("bank's approval query limit reached; outcome unknown; do not resubmit")]
     PollLimit,
     /// A caller's deadline expired before bank confirmation.
     #[error("approval timed out; order outcome unknown; do not resubmit")]
@@ -93,11 +93,11 @@ pub enum AuthError {
 enum Mode {
     /// TAN format and maximum length advertised by the bank.
     Interactive { numeric: bool, length: usize },
-    /// Status queries with bank delays and a finite bank and client budget.
+    /// Status queries with bank-specified delays and an optional limit.
     Decoupled {
         /// Whether the bank explicitly permits timed queries.
         automated: bool,
-        /// Maximum queries per authorization.
+        /// Maximum queries per authorization, or zero for unlimited.
         limit: u16,
         /// Minimum delay before the first query in seconds.
         first: u16,
@@ -171,7 +171,7 @@ impl AuthFlow {
                     // HITANS field 25 governs manual *early* confirmation during
                     // automated polling, not a customer's ordinary status query.
                     automated: p.automated == Some(true),
-                    limit: if p.limit == 0 { 20 } else { p.limit.min(20) },
+                    limit: p.limit,
                     first: p.initial_delay,
                     retry: p.retry_delay,
                 }
@@ -375,7 +375,8 @@ impl AuthFlow {
                 return Err(AuthError::Unexpected("wrong continuation acknowledgment"));
             }
             if codes.pending && status {
-                if matches!(self.mode, Mode::Decoupled { limit, .. } if self.polls >= limit) {
+                if matches!(self.mode, Mode::Decoupled { limit, .. } if limit != 0 && self.polls >= limit)
+                {
                     return Err(AuthError::PollLimit);
                 }
                 if text == Some("nochallenge") {
@@ -488,14 +489,11 @@ impl Pending {
                 }
                 Process::Submit
             }
-            Mode::Decoupled { limit, .. } => {
+            Mode::Decoupled { .. } => {
                 if tan.is_some() {
                     return Err(AuthError::InvalidTan);
                 }
-                if self.flow.polls >= limit {
-                    return Err(AuthError::PollLimit);
-                }
-                self.flow.polls += 1;
+                self.flow.polls = self.flow.polls.saturating_add(1);
                 Process::Status
             }
         };
