@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-use buchfink::camt::{
+use buchfink_export::camt::{
     self,
     raw::{self, Namespace},
 };
@@ -223,7 +223,7 @@ mod tests {
     /// Requires account permission and an advertised account-report schema.
     #[test]
     fn negotiates_only_booked_camt_period_orders() {
-        let report = buchfink::camt::NAMESPACE;
+        let report = buchfink_export::camt::NAMESPACE;
         let newer = report.replace(".08", ".09");
         let older = report.replace(".08", ".02");
         let statement = report.replace(".052.", ".053.");

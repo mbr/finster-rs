@@ -128,6 +128,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "buchfink"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "663540c119d444e4e3c13e40279637e48dcaa384a27aeb7ef03b9110b32c8966"
+dependencies = [
+ "jiff",
+ "rust_decimal",
+ "thiserror",
+ "xml",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -235,7 +247,8 @@ name = "finster"
 version = "1.0.0"
 dependencies = [
  "base64",
- "buchfink",
+ "buchfink 0.3.0",
+ "buchfink 0.4.0",
  "clap",
  "itoa",
  "jiff",

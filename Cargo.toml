@@ -20,12 +20,14 @@ edition = "2024"
 
 [features]
 default = ["cli"]
-cli = ["https", "dep:clap", "dep:toml", "dep:tracing-subscriber", "tokio/fs", "tokio/macros", "tokio/rt"]
+cli = ["https", "dep:buchfink-export", "dep:clap", "dep:toml", "dep:tracing-subscriber", "tokio/fs", "tokio/macros", "tokio/rt"]
 https = ["dep:reqwest"]
 
 [dependencies]
 base64 = "0.22"
+# Finster 1.x exposes Buchfink 0.3 payment types in its public API.
 buchfink = "0.3"
+buchfink-export = { package = "buchfink", version = "0.4", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 toml = { version = "1", default-features = false, features = ["parse", "serde"], optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }

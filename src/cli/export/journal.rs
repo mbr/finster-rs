@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use buchfink::{
+use buchfink_export::{
     camt::{self, AccountId, CreditDebit, DateChoice, Entry, PartyChoice, Status},
     hledger::{Posting, Record, Transaction, Writer, amount::Amount},
 };

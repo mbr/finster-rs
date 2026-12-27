@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use buchfink::camt::NAMESPACE;
+use buchfink_export::camt::NAMESPACE;
 
 use super::render;
 
@@ -88,7 +88,7 @@ fn booked_movements_and_matching_evidence() {
     );
 }
 
-/// ING sends a scalar booking status and names the creditor directly.
+/// ING can classify the transaction but leave the entry's `BkTxCd` empty.
 #[test]
 fn journal_from_camt_052_02() {
     let document = format!(
@@ -97,8 +97,9 @@ fn journal_from_camt_052_02() {
         <Rpt><Id>1</Id><CreDtTm>2025-03-03T11:00:00Z</CreDtTm>
         <Acct><Id><IBAN>DE09000000000000000001</IBAN></Id></Acct>
         <Ntry><Amt Ccy='EUR'>12.30</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts>
-        <BookgDt><Dt>2025-03-01</Dt></BookgDt><BkTxCd><Prtry><Cd>001</Cd></Prtry></BkTxCd>
-        <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Shop</Nm></Cdtr></RltdPties>
+        <BookgDt><Dt>2025-03-01</Dt></BookgDt><BkTxCd/>
+        <NtryDtls><TxDtls><BkTxCd><Prtry><Cd>001</Cd></Prtry></BkTxCd>
+        <RltdPties><Cdtr><Nm>Shop</Nm></Cdtr></RltdPties>
         </TxDtls></NtryDtls></Ntry></Rpt></BkToCstmrAcctRpt></Document>",
         NAMESPACE.replace(".08", ".02")
     );
