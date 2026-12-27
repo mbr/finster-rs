@@ -291,6 +291,37 @@ async fn sync_correction_never_yields_a_login_prompt() {
     assert_eq!(client.transport.calls.load(Ordering::SeqCst), 3);
 }
 
+/// Sparda acknowledges initialization on `HKVVB` when it waives approval.
+#[tokio::test]
+async fn exempt_login_accepts_settings_acknowledgment() {
+    let mut client = two_step(Peer {
+        login: Some(concat!(
+            "HIRMG:2:2+3060::Warnings'",
+            "HIRMS:3:2:4+3050::UPD+3050::BPD+3920::Allowed:900+0901::Valid PIN+0020::OK'",
+            "HIRMS:4:2:5+3076::Exempt'",
+            "HIBPA:5:3:4+4+280:10020030+Bank+1+1:2:3+300+100'",
+            "HITANS:6:7:4+1+1+1+N:N:0:900:2:ID:::Name:6:1:Label:80:N:4:J:0:0:N:N:00:0:N:1'",
+            "HIUPA:7:4:4+12345+5+0'HIUPD:8:6:4+01::280:10020030++12345+++Holder'",
+            "HITAN:9:7:5+4++noref+nochallenge'",
+        )),
+        ..Default::default()
+    });
+    let LoginStep::EnterTan(step) = client.login().await.expect("sync challenge") else {
+        panic!("expected sync TAN")
+    };
+    let LoginStep::Ready(caps) = step
+        .submit(Secret::new("123456".into()))
+        .await
+        .expect("exempt login")
+    else {
+        panic!("unexpected login challenge")
+    };
+    assert_eq!(caps.bpd_version(), 4);
+    assert_eq!(caps.upd_version(), 5);
+    assert_eq!(caps.accounts().count(), 1);
+    assert_eq!(client.transport.calls.load(Ordering::SeqCst), 6);
+}
+
 /// A waiver or an acknowledgment of HKTAN alone is not a login result.
 #[tokio::test]
 async fn exempt_login_needs_independent_identification_feedback() {

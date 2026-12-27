@@ -93,10 +93,10 @@ fn identification_closed(
     Ok(closed)
 }
 
-/// Requires positive feedback for the message or an identification order.
-fn check_login_acknowledgment(reply: &Responses, orders: &[u16]) -> Result<(), Error> {
+/// Requires positive feedback for the message, `HKIDN` or `HKVVB`.
+fn check_login_acknowledgment(reply: &Responses, settings: u16) -> Result<(), Error> {
     if !reply.feedback().any(|(r, c)| {
-        r.is_none_or(|r| orders.contains(&r)) && matches!(c.message.code(), "0010" | "0020")
+        r.is_none_or(|r| r == 3 || r == settings) && matches!(c.message.code(), "0010" | "0020")
     }) {
         return Err(AuthError::Unexpected("missing initialization acknowledgment").into());
     }
@@ -225,7 +225,7 @@ impl<T: Transport> Client<T> {
         {
             check_feedback(&reply)?;
             check_unchallenged(reply.raw())?;
-            check_login_acknowledgment(&reply, &[3, settings_reference])?;
+            check_login_acknowledgment(&reply, settings_reference)?;
             if reply
                 .feedback()
                 .any(|(_, c)| matches!(c.message.code(), "0100" | "3040"))
@@ -392,11 +392,11 @@ impl<T: Transport> Client<T> {
             }
             // PIN/TAN B.3: 3076 waives SCA, not the identification result.
             if sync.is_none() && reply.feedback().any(|(_, c)| c.message.code() == "3076") {
-                check_login_acknowledgment(&reply, &[3])?;
+                check_login_acknowledgment(&reply, references.settings)?;
             }
         } else {
             check_unchallenged(reply.raw())?;
-            check_login_acknowledgment(&reply, &[3, references.settings])?;
+            check_login_acknowledgment(&reply, references.settings)?;
         }
         if sync.is_none() && self.auth.legacy_pin_only() {
             identification_closed(reply.raw(), references.settings, true)?;
