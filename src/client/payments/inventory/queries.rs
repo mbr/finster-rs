@@ -262,7 +262,10 @@ impl<T: Transport> Client<T> {
         Ok(Duration::from_secs(params.mindestwartezeit))
     }
 
-    /// Queries one instant transfer, observing the wait since submission or the preceding inquiry.
+    /// Queries one instant transfer after the required wait.
+    ///
+    /// Measure `since` from submission or the preceding inquiry.
+    /// The bank may return a different order ID in the status details.
     pub fn instant_transfer_status(
         &mut self,
         id: &AccountId,
@@ -289,10 +292,10 @@ impl<T: Transport> Client<T> {
             }
             let result = status::<hi::Hiips1>(response, &["3010", "3045", "3070"])?;
             if let Some(r) = &result.details {
+                // Deutsche Bank can return a different order ID in `HIIPS`.
+                // Correlate the single result by its `HKIPS` segment reference
+                // and account, and preserve the ID the bank supplied.
                 account_matches(&r.kontoverbindung_international, &account)?;
-                if r.auftragsidentifikation != order_id {
-                    return Err(Error::Protocol("instant order ID mismatch"));
-                }
                 optional_file(
                     &formats,
                     r.sepa_descriptor.as_deref(),

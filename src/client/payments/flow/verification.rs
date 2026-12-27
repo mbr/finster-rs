@@ -104,6 +104,8 @@ struct Bank {
     confirmation: &'static str,
     /// Terminal business feedback.
     last: &'static str,
+    /// Reply to a separate instant transfer status inquiry.
+    status: String,
 }
 
 impl Transport for Bank {
@@ -167,9 +169,9 @@ impl Transport for Bank {
                 assert_eq!(tan.de(0, 0), Some(b"S".as_slice()));
                 self.last
             }
-            (6, [query]) if query.seg_type() == "HKIPS" => {
+            (2 | 6, [query]) if query.seg_type() == "HKIPS" => {
                 assert_eq!(query.de(2, 0), Some(b"ID".as_slice()));
-                "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+++ID++7'"
+                &self.status
             }
             _ => panic!("unexpected order or replay"),
         };
@@ -203,6 +205,8 @@ fn ready(initial: String, last: &'static str) -> Client<Bank> {
             legend: None,
             confirmation: "HIRMS:3:2:3+0020::Confirmed'HIRMS:4:2:4+3955::Approve in app'HITAN:5:7:5+4++ref+Check amount'",
             last,
+            status: "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+++ID++7'"
+                .into(),
         },
         DialogConfig {
             user_id: "12345".into(),
@@ -528,6 +532,32 @@ async fn instant_payment_after_review() {
             );
             assert_eq!(client.transport.sent.load(Ordering::Relaxed), 6);
         }
+    }
+}
+
+/// Deutsche Bank can return a different order ID on a correlated `HIIPS`.
+#[tokio::test]
+async fn instant_status_preserves_the_returned_order_id() {
+    let reply = "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+++OTHER++7'";
+    let inquire = async |status| {
+        let mut client = instant(2, false, "");
+        client.transport.status = status;
+        let id = *client.accounts().next().expect("account").0;
+        client
+            .instant_transfer_status(&id, "ID", Instant::now())
+            .await
+    };
+    let status = inquire(reply.into()).await.expect("correlated status");
+    let details = status.details.expect("one result");
+    assert_eq!(details.auftragsidentifikation, "OTHER");
+    assert_eq!(details.status_sepaauftrag.as_deref(), Some("7"));
+
+    for invalid in [
+        reply.replace("HIIPS:4:1:3", "HIIPS:4:1:4"),
+        reply.replace("DE09000000000000000001", "DE79000000000000000002"),
+        format!("{reply}HIIPS:5:1:3+DE09000000000000000001:TESTDEFFXXX+++ID++7'"),
+    ] {
+        assert!(inquire(invalid).await.is_err());
     }
 }
 
