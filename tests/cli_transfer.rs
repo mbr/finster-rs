@@ -54,7 +54,16 @@ fn invalid_payments_are_local() {
         ("0.001", &["--send"][..], "decimal places"),
         ("1", &["--send", "--purpose", "a\nb"], "invalid purpose"),
         ("1", &["--send", "--from", "DE123"], "invalid IBAN"),
-        ("1", &["--confirm-match", "Notice"], "--send"),
+        (
+            "1",
+            &["--send", "--confirm-match", "Notice"],
+            "unexpected argument '--confirm-match'",
+        ),
+        (
+            "1",
+            &["--send", "--show-bank-messages"],
+            "unexpected argument '--show-bank-messages'",
+        ),
     ] {
         let output = transfer(amount, args);
         assert!(!output.status.success());

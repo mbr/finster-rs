@@ -48,7 +48,12 @@ pub(super) struct Transfer {
     /// result may still be pending.
     #[arg(long, verbatim_doc_comment)]
     instant: bool,
-    /// Submit a new payment instead of previewing it.
+    /// Submit a new payment and automatically acknowledge exact payee matches.
+    ///
+    /// If the bank requires a separate acknowledgment, Finster prints the
+    /// exact match and bank notices to stderr and continues without asking
+    /// again. It never accepts a close match or overrides a failed check.
+    /// Review any approval request in your banking app.
     ///
     /// The bank may execute the transfer without app approval or a payee
     /// check. If it waives verification, Finster warns and exits with a
@@ -61,23 +66,6 @@ pub(super) struct Transfer {
     /// Bank feedback goes to stderr and may contain private information.
     #[arg(long, verbatim_doc_comment)]
     send: bool,
-    /// Accepted for compatibility. Bank feedback is always displayed.
-    #[arg(long, requires = "send", hide = true)]
-    show_bank_messages: bool,
-    /// Confirm an exact payee match after reviewing the bank's notices.
-    ///
-    /// Use only if Finster reports that the bank invalidated the initial
-    /// approval. Review the disclosure and all report notices on stderr.
-    /// These may contain private information.
-    ///
-    /// On a new --send, pass --confirm-match with the disclosure first
-    /// (use --confirm-match '' if absent). Repeat the flag for each report
-    /// notice in order, including duplicates. Use the exact text without
-    /// the surrounding display quotes.
-    ///
-    /// Finster won't confirm changed notices, a mismatch or a missing result.
-    #[arg(long, requires = "send", value_name = "NOTICE", verbatim_doc_comment)]
-    confirm_match: Vec<String>,
 }
 
 /// Accepts decimal EUR without grouping, signs, rounding or floating point.
@@ -196,37 +184,7 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
             return Err(error.into());
         }
     };
-    let failure = |error| {
-        format!(
-            "{}; check bank status before sending another transfer",
-            describe_error(error)
-        )
-    };
-    let receipt = match session::headless::run(client.send_euro_transfer(&id, payment))
-        .await
-        .map_err(failure)?
-    {
-        Outcome::Accepted(receipt) => receipt,
-        Outcome::Unverified(_) => {
-            let _ = client.close().await;
-            return Err("bank waived verification and may already have executed the payment without a payee check; check bank status, do not resubmit".into());
-        }
-        Outcome::Review(pending) => {
-            review(
-                io::stderr().lock(),
-                Some(ResultCode::Match),
-                pending.disclosure(),
-                pending.group_notices(),
-            )?;
-            let Some((disclosure, notices)) = args.confirm_match.split_first() else {
-                return Err("bank invalidated the initial approval; no confirmation sent. Review the disclosure and all report notices before using --confirm-match on a new transfer".into());
-            };
-            let disclosure = (!disclosure.is_empty()).then_some(disclosure.as_str());
-            session::headless::run(pending.confirm_after_review(disclosure, notices))
-                .await
-                .map_err(failure)?
-        }
-    };
+    let receipt = submit(&mut client, &id, payment, io::stderr()).await?;
     let result = if args.instant {
         instant_result(&mut client, &id, &receipt).await
     } else {
@@ -237,6 +195,41 @@ pub(super) async fn run(path: &Path, args: Transfer) -> Result<(), Box<dyn Error
     }
     println!("{}", result?);
     Ok(())
+}
+
+/// Acknowledges only an exact match validated by the library, in the same dialog.
+async fn submit<T: Transport>(
+    client: &mut Client<T>,
+    id: &AccountId,
+    payment: EuroTransfer<'_>,
+    mut output: impl Write,
+) -> Result<TransferReceipt, Box<dyn Error>> {
+    match session::headless::run(client.send_euro_transfer(id, payment))
+        .await
+        .map_err(|error| submission_error(error, &mut output))?
+    {
+        Outcome::Accepted(receipt) => Ok(receipt),
+        Outcome::Unverified(_) => {
+            let _ = client.close().await;
+            Err("bank waived verification and may already have executed the payment without a payee check; check bank status, do not resubmit".into())
+        }
+        Outcome::Review(pending) => {
+            let disclosure = pending.disclosure().map(str::to_owned);
+            let notices = pending.group_notices().to_vec();
+            review(
+                &mut output,
+                Some(ResultCode::Match),
+                disclosure.as_deref(),
+                &notices,
+            )
+            .and_then(|()| output.flush())
+            .map_err(|_| "could not display payee notices; no confirmation sent")?;
+            let confirmation = pending.confirm_after_review(disclosure.as_deref(), &notices);
+            Ok(session::headless::run(confirmation)
+                .await
+                .map_err(|error| submission_error(error, output))?)
+        }
+    }
 }
 
 /// Reports a single payment status. `3045` permits an inquiry, not a retry.
@@ -264,8 +257,7 @@ async fn instant_result<T: Transport>(
             .ok_or("missing instant order ID; do not resubmit")?;
         let inquiry_failed = |error| {
             format!(
-                "instant status inquiry failed: {}; payment outcome unknown, do not resubmit",
-                describe_error(error)
+                "instant status inquiry failed: {error}; payment outcome unknown, do not resubmit"
             )
         };
         let since = Instant::now();
@@ -312,7 +304,7 @@ fn describe_instant(status: Option<&str>, executed: bool) -> Result<&'static str
 }
 
 /// Payee disclosures come from the verification report, not bank feedback.
-fn describe_error(error: ClientError) -> String {
+fn submission_error(error: ClientError, output: impl Write) -> String {
     if let ClientError::PayeeReview {
         status,
         disclosure,
@@ -320,21 +312,24 @@ fn describe_error(error: ClientError) -> String {
     } = &error
     {
         let _ = review(
-            io::stderr().lock(),
+            output,
             *status,
             disclosure.as_ref().map(|t| t.reveal().as_str()),
             group_notices.reveal(),
         );
+        if matches!(status, Some(ResultCode::CloseMatch | ResultCode::NoMatch)) {
+            return "no approval sent; check bank status and verify the recipient's name and IBAN before starting a new transfer".into();
+        }
     }
-    error.to_string()
+    format!("{error}; check bank status before sending another transfer")
 }
 
 #[cfg(test)]
-mod tests {
-    use clap::Parser;
+mod submission;
 
+#[cfg(test)]
+mod tests {
     use super::{cents, describe_instant, iban, review};
-    use crate::{Cli, Command};
 
     /// Bank text cannot create a separate prompt or emit terminal escapes.
     #[test]
@@ -352,40 +347,6 @@ mod tests {
         assert!(rendered.contains("Notice\\nPrompt"));
         assert!(!rendered.contains('\x1b'));
         assert!(rendered.contains("Bank report notice 2: \"Last\""));
-    }
-
-    /// Separate arguments preserve notice boundaries, order and duplicates.
-    #[test]
-    fn confirmation_keeps_every_notice() {
-        let cli = Cli::try_parse_from([
-            "finster",
-            "bank.toml",
-            "transfer",
-            "--send",
-            "--show-bank-messages",
-            "--to",
-            "DE09000000000000000001",
-            "--amount",
-            "1",
-            "--name",
-            "Example",
-            "--confirm-match",
-            "",
-            "--confirm-match",
-            "First, second",
-            "--confirm-match",
-            " Last ",
-            "--confirm-match",
-            " Last ",
-        ])
-        .expect("repeatable consent");
-        let Command::Transfer(args) = cli.command else {
-            panic!("expected a transfer");
-        };
-        assert_eq!(
-            args.confirm_match,
-            ["", "First, second", " Last ", " Last "]
-        );
     }
 
     /// A bank response to the request is not necessarily a successful payment.

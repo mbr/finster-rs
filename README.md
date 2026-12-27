@@ -37,7 +37,7 @@ finster personal.toml transfer --to "$IBAN" --name "Alex Example" --amount 12.34
 
 If you have multiple accounts, select one with `--from <IBAN>`. See `finster personal.toml transfer --help` for SEPA Instant and other options.
 
-Review any approval requests in your banking app. If you need to enter a TAN or check the approval status manually, use an interactive client.
+With `--send`, Finster automatically acknowledges exact payee matches after displaying the bank's notices. It never accepts a close match or a mismatch. Review any approval requests in your banking app. If you need to enter a TAN or check the approval status manually, use an interactive client.
 
 ## Client API
 
@@ -59,7 +59,7 @@ async fn balances(client: &mut Client<impl Transport>) -> Result<(), Error> {
 
 To handle TAN challenges, use `client.balance(id).start().await?` instead. Finster uses the typestate pattern to give you a single-use continuation for each step.
 
-Finster uses [Buchfink](https://docs.rs/buchfink/0.2/) for ISO 20022 files.
+Finster uses [Buchfink](https://docs.rs/buchfink/0.3/) for ISO 20022 files.
 
 ## Will it work with my bank?
 
