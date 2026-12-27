@@ -53,8 +53,8 @@ pub enum TurnoverReport {
 /// One response page, preserving field and record boundaries for reassembly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnoverPage<R> {
-    /// All data segments on this page, including any `camt.052` period
-    /// documents returned with no-entries feedback.
+    /// All data segments on this page, including MT940 and `camt.052`
+    /// period statements returned with no-entries feedback.
     pub records: Vec<R>,
     /// Whether the bank has more data for this order.
     pub more: bool,
@@ -459,7 +459,7 @@ mod tests {
             request::{ResponseCode, ResponseSegments},
         },
         parse_message,
-        segments::hi::{Hican1, Hikaz7, Hivmk1},
+        segments::hi::{Hican1, Hikaz5, Hikaz6, Hikaz7, Hivmk1},
         transport::Transport,
     };
 
@@ -629,7 +629,30 @@ mod tests {
         );
     }
 
-    /// The DKB and ING `3010` exception for `HICAZ` does not apply to SWIFT.
+    /// ING returns MT940 balances without bookings alongside `3010`.
+    #[test]
+    fn preserves_hikaz_with_no_entries() {
+        let statement = concat!(
+            "\r\n:20:1\r\n:25:10020030/123\r\n:28C:1\r\n",
+            ":60F:C240101EUR1,00\r\n:62F:C240101EUR1,00\r\n-",
+        );
+        for version in [5, 6, 7] {
+            let wire = format!("HIKAZ:4:{version}:3+@{}@{statement}'", statement.len());
+            let mut reply = response(wire.as_bytes());
+            reply
+                .codes
+                .push(ResponseCode::new("3010".into(), "Empty".into()));
+            let page = match version {
+                5 => read_page(&reply, false, |r: Hikaz5| Ok(swift(r.booked, r.pending))),
+                6 => read_page(&reply, false, |r: Hikaz6| Ok(swift(r.booked, r.pending))),
+                _ => read_page(&reply, false, |r: Hikaz7| Ok(swift(r.booked, r.pending))),
+            }
+            .expect("balance-only statement");
+            assert_eq!(page.records, [swift(statement.as_bytes().to_vec(), None)]);
+        }
+    }
+
+    /// A pending-only inquiry cannot supply data alongside `3010`.
     #[test]
     fn preserves_swift_field_boundaries_and_accepts_explicitly_empty_pending_set() {
         let reply = response(b"HIKAZ:5:7:3+@2@AB+@1@P'HIKAZ:6:7:3+@1@C'");
@@ -656,7 +679,7 @@ mod tests {
                 .records
                 .is_empty()
         );
-        empty.data = reply.data;
-        assert!(read_page(&empty, false, |r: Hikaz7| Ok(swift(r.booked, r.pending))).is_err());
+        empty.data = response(b"HIVMK:4:1:3+@1@P'").data;
+        assert!(read_page(&empty, false, |r: Hivmk1| Ok(r.pending)).is_err());
     }
 }

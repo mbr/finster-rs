@@ -108,8 +108,8 @@ fn has_no_entries(response: &ResponseSegments) -> bool {
 fn records<P: SegmentPayload>(response: &ResponseSegments) -> Result<Vec<P>, Error> {
     match (response.data.is_empty(), has_no_entries(response)) {
         (true, false) => return Err(Error::Protocol("missing statement data")),
-        // A camt.052 period document can contain balances but no entries.
-        (false, true) if (P::TYPE, P::VERSION) != ("HICAZ", 1) => {
+        // Period statements can carry balances without any bookings.
+        (false, true) if !matches!((P::TYPE, P::VERSION), ("HICAZ", 1) | ("HIKAZ", 5..=7)) => {
             return Err(Error::Protocol("contradictory statement data"));
         }
         _ => (),
