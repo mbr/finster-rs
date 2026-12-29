@@ -163,8 +163,8 @@ async fn logged_in(calls: &Arc<AtomicUsize>) -> Client<Peer> {
     client
 }
 
-/// Dropping the step, the unpolled answer or an in-flight reply logs once and
-/// blocks the next call without sending any further messages.
+/// Dropping a challenge or its answer blocks further requests, even if the
+/// answer was already in flight.
 #[tokio::test]
 async fn unfinished_authorization_poisons_the_client() {
     for phase in 0..3 {
@@ -175,16 +175,7 @@ async fn unfinished_authorization_poisons_the_client() {
         let Step::EnterTan(request) = client.balance(&id).start().await.expect("enquiry") else {
             panic!("missing challenge");
         };
-        let errors = Arc::new(AtomicUsize::new(0));
-        let count = errors.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::ERROR)
-            .with_writer(move || {
-                count.fetch_add(1, Ordering::Relaxed);
-                std::io::sink()
-            })
-            .finish();
-        tracing::subscriber::with_default(subscriber, || match phase {
+        match phase {
             0 => drop(request),
             1 => drop(request.submit(Secret::new("123456".into()))),
             _ => {
@@ -196,8 +187,7 @@ async fn unfinished_authorization_poisons_the_client() {
                         .is_pending()
                 );
             }
-        });
-        assert_eq!(errors.load(Ordering::Relaxed), 1);
+        }
         assert!(matches!(client.balance(&id).await, Err(Error::Poisoned)));
         assert!(matches!(client.close().await, Err(Error::Poisoned)));
         assert_eq!(

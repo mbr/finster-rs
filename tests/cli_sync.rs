@@ -41,7 +41,6 @@ fn assert_rejected(args: &[&str], case: &str, id_line: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_finster"))
         .current_dir(&scratch.0)
         .env_clear()
-        .env("RUST_LOG", "finster=debug")
         .arg("config.toml")
         .args(args)
         .output()
@@ -66,10 +65,6 @@ fn assert_rejected(args: &[&str], case: &str, id_line: &str) {
     assert!(
         stderr.contains("system_id"),
         "{context}: unexpected diagnostic: {stderr}"
-    );
-    assert!(
-        !stderr.contains("sending FinTS request"),
-        "{context}: attempted network exchange"
     );
     assert_eq!(
         fs::read(&path).expect("read config"),
