@@ -22,6 +22,7 @@ use crate::{
     dialog::DialogConfig,
     field::administration::feedback::Scope,
     parse_message,
+    segments::hi::Hiips1,
     transport::Transport,
 };
 
@@ -170,6 +171,10 @@ impl Transport for Bank {
                 self.last
             }
             (2 | 6, [query]) if query.seg_type() == "HKIPS" => {
+                assert_eq!(
+                    query.de(1, 0),
+                    Some(b"urn:iso:std:iso:20022:tech:xsd:pain.001.001.09".as_slice())
+                );
                 assert_eq!(query.de(2, 0), Some(b"ID".as_slice()));
                 &self.status
             }
@@ -535,24 +540,51 @@ async fn instant_payment_after_review() {
     }
 }
 
+/// Queries a single instant payment against a scripted status reply.
+async fn inquire(status: String) -> Result<Hiips1, Error> {
+    let mut client = instant(2, false, "");
+    client.transport.status = status;
+    let id = *client.accounts().next().expect("account").0;
+    let result = client
+        .instant_transfer_status(&id, "ID", Instant::now())
+        .await?;
+    Ok(result.details.expect("one result"))
+}
+
+/// Deutsche Bank can return an unrequested descriptor in `HIIPS`.
+#[tokio::test]
+async fn instant_status_preserves_an_unrequested_descriptor() {
+    let descriptor = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03";
+    let xml = "<Document>+?:</Document>";
+    let binary = format!("@{}@{xml}", xml.len());
+    for (file, status) in [("", "7"), (binary.as_str(), "3"), ("", "")] {
+        let reply = format!(
+            "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+{}+{file}+ID++{status}'",
+            descriptor.replace(':', "?:"),
+        );
+        let details = inquire(reply).await.expect("correlated status");
+        assert_eq!(details.sepa_descriptor.as_deref(), Some(descriptor));
+        assert_eq!(
+            details.sepa_pain_message.as_deref(),
+            (!file.is_empty()).then_some(xml.as_bytes())
+        );
+        assert_eq!(
+            details.status_sepaauftrag.as_deref(),
+            (!status.is_empty()).then_some(status)
+        );
+    }
+}
+
 /// Deutsche Bank can return a different order ID on a correlated `HIIPS`.
 #[tokio::test]
 async fn instant_status_preserves_the_returned_order_id() {
     let reply = "HIRMS:3:2:3+0020::OK'HIIPS:4:1:3+DE09000000000000000001:TESTDEFFXXX+++OTHER++7'";
-    let inquire = async |status| {
-        let mut client = instant(2, false, "");
-        client.transport.status = status;
-        let id = *client.accounts().next().expect("account").0;
-        client
-            .instant_transfer_status(&id, "ID", Instant::now())
-            .await
-    };
-    let status = inquire(reply.into()).await.expect("correlated status");
-    let details = status.details.expect("one result");
+    let details = inquire(reply.into()).await.expect("correlated status");
     assert_eq!(details.auftragsidentifikation, "OTHER");
     assert_eq!(details.status_sepaauftrag.as_deref(), Some("7"));
 
     for invalid in [
+        reply.replace("+++OTHER", "++@1@x+OTHER"),
         reply.replace("HIIPS:4:1:3", "HIIPS:4:1:4"),
         reply.replace("DE09000000000000000001", "DE79000000000000000002"),
         format!("{reply}HIIPS:5:1:3+DE09000000000000000001:TESTDEFFXXX+++ID++7'"),

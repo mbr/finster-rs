@@ -24,6 +24,11 @@ fn optional_file(
     if let Some(descriptor) = descriptor {
         check_descriptor(formats, descriptor)?;
     }
+    require_descriptor(descriptor, file)
+}
+
+/// Rejects an unlabeled file without interpreting its contents.
+fn require_descriptor(descriptor: Option<&str>, file: Option<&[u8]>) -> Result<(), Error> {
     if file.is_some() && descriptor.is_none() {
         return Err(Error::Protocol("payment file without descriptor"));
     }
@@ -266,6 +271,8 @@ impl<T: Transport> Client<T> {
     ///
     /// Measure `since` from submission or the preceding inquiry.
     /// The bank may return a different order ID in the status details.
+    /// Any attached payment file is returned unchanged. Check its descriptor
+    /// before parsing it: the bank may use a format not listed in the inquiry.
     pub fn instant_transfer_status(
         &mut self,
         id: &AccountId,
@@ -296,11 +303,9 @@ impl<T: Transport> Client<T> {
                 // Correlate the single result by its `HKIPS` segment reference
                 // and account, and preserve the ID the bank supplied.
                 account_matches(&r.kontoverbindung_international, &account)?;
-                optional_file(
-                    &formats,
-                    r.sepa_descriptor.as_deref(),
-                    r.sepa_pain_message.as_deref(),
-                )?;
+                // Deutsche Bank can return an unrequested descriptor. The
+                // status is a separate `HIIPS` field, not part of the XML.
+                require_descriptor(r.sepa_descriptor.as_deref(), r.sepa_pain_message.as_deref())?;
             }
             Ok(result)
         })
